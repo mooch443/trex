@@ -185,7 +185,7 @@ TrackingState::~TrackingState() {
 
 bool TrackingState::stage_0(ConnectedTasks::Type && ptr) {
     auto idx = ptr->index();
-    auto range = tracker->analysis_range();
+    auto range = tracker->frames().analysis_range();
     if(not range.contains(idx)
        && idx != range.end()
        && (not tracker->frames().end_frame().valid()
@@ -234,7 +234,7 @@ bool TrackingState::stage_1(ConnectedTasks::Type && ptr) {
     if(BOOL_SETTING(terminate))
         return false;
     
-    auto range = Tracker::analysis_range();
+    auto range = tracker->frames().analysis_range();
 
     auto idx = ptr->index();
     if (idx >= range.start()
@@ -390,7 +390,7 @@ void TrackingState::init_video() {
                 currentID = endframe; // update current as well
             }
         
-            auto range = Tracker::analysis_range();
+            auto range = tracker->frames().analysis_range();
             if(not currentID.load().valid()
                or currentID.load() < range.start())
                 currentID = range.start() - 1_f;

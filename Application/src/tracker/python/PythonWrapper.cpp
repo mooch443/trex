@@ -984,7 +984,9 @@ public:
             // only call this if we are still talking about the same data
             if (_data == data) {
                 std::unique_lock queue_guard(_data->_queue_mutex);
-                fail_pending_tasks(_data->_queue);
+                if(_data && not _data->_queue.empty()) {
+                    fail_pending_tasks(_data->_queue);
+                }
                 queue_guard.unlock();
                 _data->_exit_promise.set_value();
                 _data->_initialized = false;

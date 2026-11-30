@@ -87,7 +87,7 @@ int main(int argc, char**argv) {
             auto data = std::make_shared<TrainingData>();
             FrameRange range(Range<Frame_t>{0_f, 1000_f});
             auto individuals_per_frame = Accumulation::generate_individuals_per_frame(range.range, data.get(), nullptr);
-            if(data->generate("test", *video, individuals_per_frame, [](float) {}, nullptr)) {
+            if(data->generate("test", tracker, *video, individuals_per_frame, [](float) {}, nullptr)) {
                 float worst_accuracy_per_class = 0;
                 visual->train(data, range, py::TrainingMode::Continue, 5, true, &worst_accuracy_per_class, 0);
             }

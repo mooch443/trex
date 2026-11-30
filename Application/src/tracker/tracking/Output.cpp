@@ -589,7 +589,7 @@ Individual* Output::ResultsFormat::read_individual(const data::FrameRepository& 
     uint64_t N;
     ref.read<uint64_t>(N);
     
-    auto analysis_range = Tracker::analysis_range();
+    auto analysis_range = frames.analysis_range();
 
     const auto range = READ_SETTING_WITH_DEFAULT(analysis_range, Range<long_t>(-1, -1));
     bool check_analysis_range = range.start != -1 || range.end != -1;
@@ -1741,7 +1741,7 @@ FrameProperties CompatibilityFrameProperties::convert(Frame_t frame) const {
         const auto range = READ_SETTING_WITH_DEFAULT(analysis_range, Range<long_t>(-1, -1));
         bool check_analysis_range = range.start != -1 || range.end != -1;
         
-        auto analysis_range = Tracker::analysis_range();
+        auto analysis_range = _tracker->frames().analysis_range();
         _tracker->frames().clear();
         
         for (uint64_t i=0; i<L; i++) {

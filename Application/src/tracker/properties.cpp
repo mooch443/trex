@@ -208,7 +208,7 @@ void async_main(void*) {
 				//graph.image(Vec2(0), std::make_unique<Image>(background), Vec2(1), White.alpha(150));
 				graph.image(Vec2(0), std::make_unique<Image>(tracker.average().get()), Vec2(1), White.alpha(150));
 				//graph.image(Vec2(0), std::make_unique<Image>(mat), Vec2(1), White.alpha(150));
-				frameinfo.analysis_range = tracker.analysis_range();
+				frameinfo.analysis_range = tracker.frames().analysis_range();
 				frameinfo.video_length = file.length().get();
 				frameinfo.consecutive = tracker.consecutive();
 				frameinfo.current_fps = fps;

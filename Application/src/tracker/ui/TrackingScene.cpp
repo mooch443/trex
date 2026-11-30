@@ -111,7 +111,6 @@ struct TrackingScene::Data {
     
     std::unordered_map<Idx_t, std::optional<sprite::Map>> _cache_maps;
     
-    std::function<void(Vec2, bool, std::string)> _clicked_background;
     double _time_since_last_frame{0};
 
     sprite::Map _primary_selection;
@@ -285,10 +284,15 @@ TrackingScene::Data::Data(Image::Ptr&& average, pv::File& video)
     
     _background->add_event_handler(EventType::MBUTTON, [this](Event e){
         if(e.mbutton.pressed == false && e.mbutton.started_here) {
-            if(_clicked_background)
+            SceneManager::enqueue([this, e](auto, auto& graph) {
+                if(_cache)
+                    gui::tracker::clicked_background(graph, *_cache, e, "");
+            });
+
+            /*if(_clicked_background)
                 _clicked_background(Vec2(e.mbutton.x, e.mbutton.y).map<round>(), e.mbutton.button == 1, "");
             else
-                Print("Clicked, but nobody is around.");
+                Print("Clicked, but nobody is around.");*/
         }
     });
     
@@ -638,7 +642,7 @@ bool TrackingScene::on_global_event(Event event) {
                 _state->load_state(SceneManager::getInstance().gui_task_queue(), Output::TrackingResults::expected_filename());
                 break;
             case Keyboard::Z:
-                if(not graph->is_system_pressed()) {
+                if(not graph->is_system_pressed(event)) {
                     _state->save_state(SceneManager::getInstance().gui_task_queue(), false);
                     break;
                 } else {
@@ -715,8 +719,8 @@ bool TrackingScene::on_global_event(Event event) {
             }
                 
             case Keyboard::F: {
-                SceneManager::enqueue([](IMGUIBase* base, DrawStructure& graph){
-                    if(graph.is_system_pressed())
+                SceneManager::enqueue([event](IMGUIBase* base, DrawStructure& graph){
+                    if(graph.is_system_pressed(event))
                     {
                         base->toggle_fullscreen(graph);
                     }
@@ -828,7 +832,7 @@ void TrackingScene::settings_callback(std::string_view key) {
             }
         });*/
     } else if(key == "analysis_range") {
-        _data->_analysis_range = Tracker::analysis_range();
+        _data->_analysis_range = _state && _state->tracker ? _state->tracker->frames().analysis_range() : FrameRange{};
         
     } else if(is_in(key, "track_ignore_bdx", "manual_splits", "manual_matches")
               && _data
@@ -1014,7 +1018,7 @@ void TrackingScene::activate() {
         });
     });
     
-    _data->_analysis_range = Tracker::analysis_range();
+    _data->_analysis_range = _state && _state->tracker ? _state->tracker->frames().analysis_range() : FrameRange{};
     _state->init_video();
     
     _state->tracker->register_add_callback([this](Frame_t frame){
@@ -1505,10 +1509,6 @@ void TrackingScene::_draw(DrawStructure& graph) {
         _data->_bowl = std::make_unique<Bowl>(_data->_cache.get());
         _data->_bowl->set_video_aspect_ratio(_state->video->size().width, _state->video->size().height);
         _data->_bowl->fit_to_screen(coords.screen_size());
-        
-        _data->_clicked_background = [&](const Vec2& pos, bool v, std::string key) {
-            gui::tracker::clicked_background(graph, *_data->_cache, pos, v, key);
-        };
         
         if(_data->dynGUI && _data->dynGUI.context.custom_elements.contains("drawsegments"))
         {
@@ -3021,7 +3021,7 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
             }),
             
             VarFunc("analysis_range", [this](const VarProps&) -> Range<Frame_t> {
-                auto range = _state->tracker->analysis_range().range;
+                auto range = _state->tracker->frames().analysis_range().range;
                 range.end += 1_f;
                 return range;
             }),
@@ -3147,37 +3147,6 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
         }
     };
     
-    dyn::Modules::add(Modules::Module{
-        ._name = "draggable",
-        ._apply = [](size_t hash, const glz::generic& obj, const Context&, State& state, const Layout::Ptr& o) {
-            if(obj.contains("initial_pos")) {
-                auto initial_pos = dyn::get(state, obj.get_object(), Vec2(), "initial_pos", hash, "draggable_");
-                if(initial_pos == Vec2()) {
-                    o->add_custom_data("initial_pos_set", nullptr);
-                } else {
-                    o->set(Loc{initial_pos});
-                    o->remove_custom_data("initial_pos_set");
-                }
-            } else if(o->custom_data("initial_pos_set")) {
-                o->remove_custom_data("initial_pos_set");
-            }
-            o->set_draggable();
-        },
-        ._update = [](HashedObject& obj, const Context& context, State& state, const Layout::Ptr& o) {
-            if(o->custom_data("initial_pos_set") == nullptr) {
-                auto it = obj.patterns.find("draggable_initial_pos");
-                if(it != obj.patterns.end()) {
-                    auto str = it->second.realize(context, state);
-                    auto initial_pos = Meta::fromStr<Vec2>(str);
-                    if(initial_pos != Vec2()) {
-                        o->set(Loc{initial_pos});
-                        o->add_custom_data("initial_pos_set", (void*)0x1);
-                    }
-                }
-            }
-        }
-    });
-
     g.context.custom_elements["label"] = std::unique_ptr<CustomElement>(
             new LabelElement(&_data->_unassigned_labels, &_data->_labels, [this]() -> double {
                 if(_data

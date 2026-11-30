@@ -138,6 +138,9 @@ class Segmenter {
     ThreadGroupId _ffmpeg_group;
 #endif
     
+    std::function<void(Frame_t)> _destroy_callback;
+    Frame_t _written_frames;
+
 public:
     Segmenter(std::function<void()> eof_callback, std::function<void(std::string)> error = nullptr);
     ~Segmenter();
@@ -146,6 +149,8 @@ public:
     void open_camera();
     void start();
     
+    void set_destroy_callback(std::function<void(Frame_t)>&&);
+
     bool is_average_generating() const;
     
     void set_progress_callback(std::function<void(float)>);
@@ -162,6 +167,7 @@ public:
     double write_fps() const;
     std::tuple<SegmentationData, track::PPFrame, std::vector<pv::BlobPtr>> grab();
     Frame_t current_frame() const;
+    Frame_t written_frame() const;
     
 private:
     void open_output_file();

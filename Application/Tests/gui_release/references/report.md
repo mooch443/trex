@@ -39,12 +39,19 @@ cases and subcases to pass; report failures and incomplete coverage separately.
 | --- | --- | --- | --- |
 | GUI-01 | Startup | NOT_RUN | |
 | GUI-02 | Fresh conversion and tracking | NOT_RUN | |
+| GUI-02 | Empty annotation marker | NOT_RUN | Record the annotated and observation frames and the three timeline captures. |
+| GUI-02 | Pose creation | NOT_RUN | Record the modifier and whether the pending points and **Annotate guppy** appeared. |
+| GUI-02 | Pose zoom, point menu, and removal | NOT_RUN | Record how the pose was created or prepared, the frame, and the selected point's visibility before and after. |
+| GUI-02 | Box annotation | NOT_RUN | Record drag, zoom, corner menu, and label removal. |
 | GUI-03 | Cancel reconversion twice | NOT_RUN | |
 | GUI-04 | Start over | NOT_RUN | |
 | GUI-05 | Stop and Continue | NOT_RUN | Record PV lengths and saved tracking ranges before and after Continue. |
 | GUI-06 | Paths, saved state, and configuration | NOT_RUN | |
-| GUI-07 | Property editing, undo/redo, validation | NOT_RUN | |
-| GUI-08 | Reset between files and resize | NOT_RUN | |
+| GUI-07 | Property editing and validation | NOT_RUN | |
+| GUI-07 | Native Undo/Redo | NOT_RUN | |
+| GUI-08 | Reset between files | NOT_RUN | |
+| GUI-08 | Resize and restore | NOT_RUN | Record image dimensions, Parameters width, and timeline height. |
+| GUI-08 | Move at restored size | NOT_RUN | Record screen origins, window size, display scale, and control dimensions. |
 | GUI-09 | Outline alignment | NOT_RUN | |
 | GUI-10 | Hole-outline alignment | NOT_RUN | |
 | GUI-11 | Error recovery | NOT_RUN | |

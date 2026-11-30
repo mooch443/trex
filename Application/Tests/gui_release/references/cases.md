@@ -37,16 +37,87 @@ are readable and usable; resources load without a blocking error. Capture
 3. Click **Convert**. Observe progress and wait for completion. Open the resulting
    PV for tracking through the UI if the build does not transition automatically.
 4. Wait for analysis, play and pause, and scrub near the start, middle, and end.
-5. On this unannotated recording, check the log for an unexpected
-   `Failed to resolve FOI id for type annotated` error. In annotation mode,
-   use **Add ∅ annotation** on one frame. Select **FOIs → annotated** and verify
-   that frame is marked on the timeline. Use **Remove ∅ annotation** and verify
-   the marker disappears.
 
 Assert: conversion produces a readable PV in the displayed target, tracking shows
 moving objects, the timeline changes, and the last source frame is reachable.
 Record frame count and output path. Capture `02-conversion` and `02-tracking`.
 Keep this PV as the baseline for subsequent cases.
+
+### GUI-02 empty annotation marker
+
+1. On the unannotated baseline, check the log for an unexpected
+   `Failed to resolve FOI id for type annotated` error. Pause in **Annotate**.
+   Record the FOI selections, and turn off other selectable overlays. Use a
+   frame in a clear stretch of the timeline, such as frame 246 in the guppy
+   fixture. Record its playhead position.
+2. Move to a nearby frame far enough away to separate the two marks (e.g. 260).
+   Use this same observation frame for all captures. Capture
+   `02-empty-before` and verify there is no marker at the recorded position.
+3. Go back to the chosen frame, click **Add ∅ annotation**, and enable
+   **FOIs → annotated** once it appears. Return to the observation frame.
+   Compare the same timeline region and verify a new marker at the annotated
+   frame. Capture `02-empty-marked`.
+4. Go back to the annotated frame and click **Remove ∅ annotation**. Return to
+   the observation frame and verify the marker is gone. Capture
+   `02-empty-removed` and restore the starting FOI selections.
+
+### GUI-02 pose annotation
+
+Automated pose-point placement is unblocked on macOS. The November 28 Debug
+probe placed three pending points while zoomed in and opened the class menu.
+Run the full workflow below in the next suite run.
+
+1. Pause on frame 246 of the baseline guppy PV in **Annotate**. Verify the
+   frame has no annotations. Record the starting `detect_format` and
+   `detect_classes`. Select `poses`, add the class `guppy`, and verify both
+   values. Zoom in with the wheel over the isolated, roughly horizontal guppy
+   in the lower right, just above the cluster of fish.
+2. Hold **Command** on macOS or **Ctrl** elsewhere and left-click the head,
+   midbody, and tail in that order. Check for a pending point after the first
+   click and that the view stays zoomed. Release the modifier, then choose
+   **Annotate guppy**. Verify one **POSE** with points 0, 1, and 2 on the three
+   landmarks of the same frame. Capture `02-pose-created`.
+3. If the automated click resets zoom and leaves no pending point, capture
+   the result for that build and continue with the editing check on this
+   unannotated fixture. Open **Parameters → track_detect_annotations**,
+   replace `null` with `{246:[[0,1,[[1718,2024,1],[1701,2026,1],[1684,2028,1]]]]}`,
+   and commit. Verify the three visible landmarks and **guppy POSE** label.
+   These are video coordinates for this fixture. Record that the pose was
+   prepared in the editor.
+4. Scroll over the annotated fish until the zoom changes. Verify the three
+   points stay on their landmarks on frame 246. Capture `02-pose-zoomed`.
+   Use the driver's modified click on point 0 and verify the menu opens beside
+   that point with **Remove point** and **Toggle visibility**. Capture
+   `02-pose-point-menu`. Choose **Toggle visibility**. Check that point 0 turns
+   dark with a red outline, its coordinates stay the same, and points 1 and 2
+   stay visible. The annotation editor can confirm the first point's visibility
+   flag changes from 1 to 0.
+5. Click the **guppy POSE** label and choose **Remove annotation**. Verify the
+   label and all three points disappear. Capture `02-pose-removed`, restore
+   the starting settings, reset zoom, and return to **Track**.
+
+### GUI-02 box annotation
+
+1. Stay on the baseline PV. Pause on an unannotated frame with a clearly visible
+   guppy away from the timeline, record the frame number, and click **Annotate**.
+   Record the starting `detect_format` and `detect_classes`, select `boxes`,
+   and add the class `guppy` if it is missing. Verify the selection and class.
+   Drag from above and to the left of the fish to below and to its right.
+   Verify a single **BOX** annotation with four numbered corners surrounds
+   the fish. Capture `02-box`. If the driver leaves no box,
+   preserve the observation and repeat with a physical drag in a manual run.
+   Run the pose editing check independently.
+2. Put the pointer over the fish inside the box and scroll up with the mouse
+   wheel until the fish is visibly larger. Verify the box remains aligned with
+   the fish on the same frame. Capture `02-box-zoomed`.
+3. Locate a numbered corner in the zoomed view. Hold **Command** on macOS or
+   **Ctrl** elsewhere, left-click that corner, then release the key. Verify the
+   point menu opens beside the clicked corner and offers **Remove point** and
+   **Toggle visibility**. Verify the frame and box geometry stay the same.
+   Capture `02-box-modifier-click`.
+4. Choose **Deselect**, then open the **BOX** label menu and choose **Remove
+   annotation**. Verify the box disappears. Click a clear area of the video to
+   reset the zoom, restore the starting settings, and click **Track**.
 
 ## GUI-03 — Cancel reconversion twice
 
@@ -141,8 +212,8 @@ file choosers and verify the same recording and settings values.
 
 ## GUI-07 — Property editing, undo, redo, and invalid input
 
-Pause on a tracked guppy frame with outlines visible. Show the timeline and
-History panel. Record the starting values before changing the fish selection.
+Pause on a tracked guppy frame with outlines and the timeline visible.
+Record the starting values before changing the fish selection.
 Commit one edit at a time.
 
 | Kind | Setting | Exercise |
@@ -153,7 +224,7 @@ Commit one edit at a time.
 | List | `categories_ordered` | Change `[]` to `["resting","swimming"]` and verify the order. |
 | Nested list | `output_fields` | Set `[["X",["wcentroid"]],["SPEED",["wcentroid"]]]` and read it back. |
 
-For each setting, verify the edit appears in TRex's History. Click an empty
+For each setting, read back the committed value in its editor. Click an empty
 part of the video to defocus the editor. Press Command+Z on macOS or Ctrl+Z
 elsewhere, then read back the original value. Defocus again, add Shift to
 the same shortcut, and read back the edited value. TRex logs `* reverted`
@@ -163,9 +234,11 @@ If the first shortcut has no effect, use a disposable PV with an existing
 `.results` file to check which key the tracking window receives as Z. With
 the editor defocused, an unmodified Z opens **Overwrite** for Save State.
 Cancel it. The active keyboard layout can map the driver's physical Y to Z.
-Retry the modified shortcut with the confirmed key. If it also opens
-**Overwrite**, cancel and stop retrying that chord. Record shortcut delivery
-in the action trace and continue testing the remaining editors.
+Use explicit modifier down/up events if the native driver supports them.
+On macOS Computer Use, `Super_L+y` with a held duration can still open
+**Overwrite**, and a standalone `Super_L` press may be rejected. If the
+confirmed key with the modifier opens **Overwrite**, cancel it, record the
+keyboard subcase as blocked, and continue testing the remaining editors.
 
 For that fallback, use the matching prepared test executables. Run `test_strings` with
 `'--gtest_filter=GlobalSettingsTests.UnduOperation:GlobalSettingsTests.ComplexUnduOperation:GlobalSettingsTests.RemovesHistorySimple:GlobalSettingsTests.RemovesHistory:GlobalSettingsTests.DoesNotCrashWithEmptyHistory'`.
@@ -177,10 +250,9 @@ end-to-end shortcut only after the window shows the original value on Undo
 and the edited value on Redo. A handled shortcut that restores an incorrect
 value is a product failure.
 
-The tracking scene excludes `gui_*` and `heatmap_ids` from History. Toggle
+The tracking scene excludes `gui_*` and `heatmap_ids` from undo history. Toggle
 `gui_show_outline` off and on and verify the fish outline disappears and
 reappears. Set `heatmap_ids` to `[0,1]`, then `[]`, and read each value back.
-Verify neither key appears in History after its edit.
 
 Enter `not-a-number` for `track_threshold` and `[0,broken` for `heatmap_ids`.
 Commit, defocus and reopen each editor. Its effective value must still be the
@@ -197,15 +269,22 @@ values through the UI. Capture `07-edits`, `07-undo-redo` and `07-validation`.
 
 1. While tracking the first PV, change `individual_prefix` to `first-video` and
    `track_threshold` to 13 without saving those changes to the second fixture.
-2. Pause playback and close menus/parameter popups. Capture `08-before-resize`
-   and record the window dimensions, display scale, Parameters field width, and
-   timeline height. Resize smaller (`08-smaller`), then restore the exact original
-   dimensions on the same display (`08-restored-size`). Capture each result before
-   moving the window or opening another file. The field width and timeline height
-   must return to their original sizes, allowing only pixel rounding. Move the
-   restored window without resizing it and capture `08-after-move`; control sizes
-   must remain unchanged. A later recovery does not pass the restored-size check.
-   Record `gui_interface_scale` at each checkpoint if exposed by the settings editor.
+2. Pause playback and close menus/parameter popups. Capture `08-before-resize`.
+   Record the screenshot's full pixel dimensions, the Parameters field's
+   left/right edges on its centerline, and the timeline's top/bottom edges
+   away from the playhead. Keep the same display. Drag the bottom-right
+   window resize corner inward (`08-smaller`), verify smaller dimensions, then
+   reverse the drag and verify the exact starting dimensions (`08-restored-size`).
+   Measure the same controls at each checkpoint. Their widths/heights must
+   return to their original values, allowing only pixel rounding. Capture the
+   restored state before moving the window or changing recordings. Record
+   `gui_interface_scale` and display scale if the observer exposes them.
+   Report resize/restoration separately from the window-move check.
+   For the move, drag the title bar and capture `08-after-move`. Confirm the
+   outer window's screen origin changed at the same size and scale, and the
+   control sizes stayed the same. Use native window bounds or a desktop
+   capture with fixed screen landmarks. If the observer supplies only
+   window-relative screenshots, record the move check as blocked.
 3. Press **R** to start screen recording. Wait for a `[rec] frame` line in the
    log, then choose **Menu → Close file** while recording. Verify that the log
    reports the clip was stopped and that the starting screen responds to input.

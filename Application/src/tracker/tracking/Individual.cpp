@@ -1018,7 +1018,7 @@ int64_t Individual::add(const AssignInfo& info, const pv::Blob& blob, prob_t cur
     
     // find valid previous frame
     //!TODO: can probably use tracklet ptr here
-    auto prev_frame = frameIndex > Tracker::analysis_range().start()
+    auto prev_frame = frameIndex > info.repo->analysis_range().start()
                         ? frameIndex - 1_f
                         : Frame_t();
     const MotionRecord* prev_prop = nullptr;
@@ -1106,7 +1106,7 @@ int64_t Individual::add(const AssignInfo& info, const pv::Blob& blob, prob_t cur
     _basic_stuff.emplace_back(std::move(stuff));
     _matched_using.push_back(info.match_mode);
     
-    const auto video_length = Tracker::analysis_range().end();
+    const auto video_length = info.repo->analysis_range().end();
     if(frameIndex >= video_length) {
         update_midlines(*info.repo, *info.settings, &_hints);
     }
@@ -1282,7 +1282,7 @@ void Individual::update_midlines(const data::FrameRepository& frames, const Cach
     }*/
     
     const auto smooth_range = Frame_t(settings.posture_direction_smoothing);
-    const auto video_length = Tracker::analysis_range().end();
+    const auto video_length = frames.analysis_range().end();
     auto end_frame = frames.end_frame();
     
     //! find the first frame that needs to be cached, but hasnt been yet
@@ -2789,7 +2789,7 @@ std::optional<std::tuple<size_t, std::map<Idx_t, float>, Range<Frame_t>>> Indivi
         const auto &[ segment, usable] = sit->second;
         
         if(segment.end >= _endFrame
-           && tracker.frames().end_frame() != Tracker::analysis_range().end())
+           && tracker.frames().end_frame() != tracker.frames().analysis_range().end())
         {
             return std::nullopt;
         }

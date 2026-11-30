@@ -185,10 +185,10 @@ TEST(PointerEventsTest, NonClickableHoverCirclePassesClicksThroughAfterAdvanceWr
 
     EXPECT_EQ(scene.graph.mouse_move(20, 20), &scene.circle);
     EXPECT_TRUE(scene.circle.hovered());
-    EXPECT_EQ(scene.graph.mouse_down(true), &scene.click_target);
+    EXPECT_EQ(scene.graph.mouse_down(true, false), &scene.click_target);
     EXPECT_EQ(scene.graph.selected_object(), &scene.click_target);
     EXPECT_FALSE(scene.circle.selected());
-    EXPECT_EQ(scene.graph.mouse_up(true), &scene.click_target);
+    EXPECT_EQ(scene.graph.mouse_up(true, false), &scene.click_target);
     EXPECT_EQ(clicks, 1);
 }
 
@@ -198,8 +198,8 @@ TEST(PointerEventsTest, RetainedCircleKeepsHoverButClearsSelection) {
     CirclePointerScene scene(Events::All, true);
 
     ASSERT_EQ(scene.graph.mouse_move(20, 20), &scene.circle);
-    ASSERT_EQ(scene.graph.mouse_down(true), &scene.circle);
-    ASSERT_EQ(scene.graph.mouse_up(true), &scene.circle);
+    ASSERT_EQ(scene.graph.mouse_down(true, false), &scene.circle);
+    ASSERT_EQ(scene.graph.mouse_up(true, false), &scene.circle);
     ASSERT_TRUE(scene.circle.hovered());
     ASSERT_TRUE(scene.circle.selected());
 
@@ -238,7 +238,7 @@ TEST(PointerEventsTest, ShortSplitGestureCommitsUnderlyingClick) {
     graph.wrap_object(drag_overlay);
 
     ASSERT_EQ(graph.mouse_move(20, 20), &drag_overlay);
-    ASSERT_NE(graph.mouse_down(true), nullptr);
+    ASSERT_NE(graph.mouse_down(true, false), nullptr);
     EXPECT_TRUE(click_target.pressed());
     EXPECT_TRUE(drag_overlay.pressed());
     EXPECT_EQ(mouse_downs, 0);
@@ -248,7 +248,7 @@ TEST(PointerEventsTest, ShortSplitGestureCommitsUnderlyingClick) {
     EXPECT_TRUE(click_target.pressed());
     EXPECT_FALSE(drag_overlay.being_dragged());
 
-    ASSERT_EQ(graph.mouse_up(true), &click_target);
+    ASSERT_EQ(graph.mouse_up(true, false), &click_target);
     EXPECT_EQ(mouse_downs, 1);
     EXPECT_EQ(clicks, 1);
     EXPECT_EQ(graph.selected_object(), &click_target);
@@ -283,10 +283,10 @@ TEST(PointerEventsTest, ClickReleaseUsesDragThreshold) {
     graph.wrap_object(background);
 
     ASSERT_EQ(graph.mouse_move(20, 20), &background);
-    ASSERT_EQ(graph.mouse_down(true), &background);
+    ASSERT_EQ(graph.mouse_down(true, false), &background);
     ASSERT_EQ(graph.mouse_move(30, 20), &background);
     ASSERT_EQ(graph.mouse_move(20, 20), &background);
-    ASSERT_EQ(graph.mouse_up(true), &background);
+    ASSERT_EQ(graph.mouse_up(true, false), &background);
 
     EXPECT_EQ(mouse_downs, 1);
     EXPECT_EQ(mouse_ups, 1);
@@ -294,9 +294,9 @@ TEST(PointerEventsTest, ClickReleaseUsesDragThreshold) {
     EXPECT_EQ(clicks, 0);
 
     ASSERT_EQ(graph.mouse_move(20, 20), &background);
-    ASSERT_EQ(graph.mouse_down(true), &background);
+    ASSERT_EQ(graph.mouse_down(true, false), &background);
     ASSERT_EQ(graph.mouse_move(23, 20), &background);
-    ASSERT_EQ(graph.mouse_up(true), &background);
+    ASSERT_EQ(graph.mouse_up(true, false), &background);
 
     EXPECT_EQ(mouse_downs, 2);
     EXPECT_EQ(mouse_ups, 2);
@@ -325,9 +325,9 @@ TEST(PointerEventsTest, ShortSplitGestureDoesNotClickAfterLeavingTarget) {
     graph.wrap_object(drag_overlay);
 
     ASSERT_EQ(graph.mouse_move(1, 10), &drag_overlay);
-    ASSERT_NE(graph.mouse_down(true), nullptr);
+    ASSERT_NE(graph.mouse_down(true, false), nullptr);
     ASSERT_EQ(graph.mouse_move(4, 10), &drag_overlay);
-    ASSERT_EQ(graph.mouse_up(true), &click_target);
+    ASSERT_EQ(graph.mouse_up(true, false), &click_target);
     EXPECT_EQ(clicks, 0);
 }
 
@@ -339,13 +339,13 @@ TEST(PointerEventsTest, BeingDraggedOnlyTracksMovableDrawables) {
     graph.wrap_object(movable);
 
     ASSERT_EQ(graph.mouse_move(20, 20), &movable);
-    ASSERT_EQ(graph.mouse_down(true), &movable);
+    ASSERT_EQ(graph.mouse_down(true, false), &movable);
     EXPECT_TRUE(movable.being_dragged());
 
     ASSERT_EQ(graph.mouse_move(30, 20), &movable);
     EXPECT_EQ(movable.pos(), Vec2(10, 0));
 
-    ASSERT_EQ(graph.mouse_up(true), &movable);
+    ASSERT_EQ(graph.mouse_up(true, false), &movable);
     EXPECT_FALSE(movable.being_dragged());
 }
 
@@ -374,13 +374,13 @@ TEST(PointerEventsTest, DragReleaseDoesNotBubbleMouseUpToParent) {
     graph.wrap_object(parent);
 
     ASSERT_EQ(graph.mouse_move(20, 20), child.get());
-    ASSERT_EQ(graph.mouse_down(true), child.get());
+    ASSERT_EQ(graph.mouse_down(true, false), child.get());
     EXPECT_TRUE(child->pressed());
     EXPECT_FALSE(parent.pressed());
     ASSERT_EQ(graph.mouse_move(30, 20), child.get());
     EXPECT_EQ(child->pos(), Vec2(10, 0));
 
-    ASSERT_EQ(graph.mouse_up(true), child.get());
+    ASSERT_EQ(graph.mouse_up(true, false), child.get());
     EXPECT_EQ(parent_mouse_ups, 0);
     EXPECT_EQ(parent_clicks, 0);
     EXPECT_FALSE(parent.pressed());
@@ -403,12 +403,12 @@ TEST(PointerEventsTest, ClickChildRetainsDraggableParentBehavior) {
     graph.wrap_object(parent);
 
     ASSERT_EQ(graph.mouse_move(20, 20), child.get());
-    ASSERT_EQ(graph.mouse_down(true), child.get());
+    ASSERT_EQ(graph.mouse_down(true, false), child.get());
     ASSERT_EQ(graph.mouse_move(30, 20), &parent);
     EXPECT_EQ(parent.pos(), Vec2(10, 0));
     EXPECT_TRUE(parent.being_dragged());
 
-    ASSERT_EQ(graph.mouse_up(true), child.get());
+    ASSERT_EQ(graph.mouse_up(true, false), child.get());
     EXPECT_EQ(child_mouse_ups, 0);
     EXPECT_FALSE(parent.being_dragged());
 }
@@ -452,7 +452,7 @@ TEST(PointerEventsTest, CapturedDragSuppressesCrossedTargetsAndClick) {
     graph.wrap_object(crossed_target);
 
     ASSERT_EQ(graph.mouse_move(20, 20), &drag_overlay);
-    ASSERT_NE(graph.mouse_down(true), nullptr);
+    ASSERT_NE(graph.mouse_down(true, false), nullptr);
     EXPECT_TRUE(graph.has_active_pointer_gesture());
     ASSERT_EQ(graph.mouse_move(26, 20), &drag_overlay);
     EXPECT_TRUE(graph.has_active_pointer_gesture());
@@ -469,7 +469,7 @@ TEST(PointerEventsTest, CapturedDragSuppressesCrossedTargetsAndClick) {
     EXPECT_EQ(crossed_drags, 0);
     EXPECT_EQ(clicks, 0);
 
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
     EXPECT_FALSE(graph.has_active_pointer_gesture());
     EXPECT_FALSE(drag_overlay.pressed());
     EXPECT_FALSE(drag_overlay.being_dragged());
@@ -500,14 +500,14 @@ TEST(PointerEventsTest, RemovingGestureTargetCancelsPendingAndCapturedState) {
         graph.wrap_object(drag_overlay);
 
         ASSERT_EQ(graph.mouse_move(20, 20), &drag_overlay);
-        ASSERT_NE(graph.mouse_down(true), nullptr);
+        ASSERT_NE(graph.mouse_down(true, false), nullptr);
         EXPECT_TRUE(click_target.pressed());
         EXPECT_TRUE(drag_overlay.pressed());
     }
 
     EXPECT_FALSE(click_target.pressed());
     EXPECT_EQ(clicks, 0);
-    EXPECT_NO_THROW(graph.mouse_up(true));
+    EXPECT_NO_THROW(graph.mouse_up(true, false));
     EXPECT_EQ(clicks, 0);
 
     {
@@ -517,13 +517,13 @@ TEST(PointerEventsTest, RemovingGestureTargetCancelsPendingAndCapturedState) {
         graph.wrap_object(drag_overlay);
 
         ASSERT_EQ(graph.mouse_move(20, 20), &drag_overlay);
-        ASSERT_NE(graph.mouse_down(true), nullptr);
+        ASSERT_NE(graph.mouse_down(true, false), nullptr);
         ASSERT_EQ(graph.mouse_move(26, 20), &drag_overlay);
         EXPECT_FALSE(drag_overlay.being_dragged());
     }
 
     EXPECT_FALSE(click_target.pressed());
-    EXPECT_NO_THROW(graph.mouse_up(true));
+    EXPECT_NO_THROW(graph.mouse_up(true, false));
     EXPECT_EQ(clicks, 0);
 }
 
@@ -549,11 +549,11 @@ TEST(PointerEventsTest, RightButtonUsesClickTargetWithoutDragArbitration) {
     graph.wrap_object(drag_overlay);
 
     ASSERT_EQ(graph.mouse_move(20, 20), &drag_overlay);
-    EXPECT_EQ(graph.mouse_down(false), &click_target);
+    EXPECT_EQ(graph.mouse_down(false, false), &click_target);
     EXPECT_FALSE(drag_overlay.pressed());
     EXPECT_FALSE(drag_overlay.being_dragged());
 
-    EXPECT_EQ(graph.mouse_up(false), &click_target);
+    EXPECT_EQ(graph.mouse_up(false, false), &click_target);
     EXPECT_EQ(right_events, 2);
 }
 
@@ -571,41 +571,41 @@ TEST(ButtonTest, DisabledButtonsSuppressActionsAndCancelPendingClicks) {
 
     for(bool left_button : {true, false}) {
         SCOPED_TRACE(left_button ? "Left click on disabled button" : "Right click on disabled button");
-        graph.mouse_down(left_button);
+        graph.mouse_down(left_button, false);
         EXPECT_FALSE(button.pressed());
-        graph.mouse_up(left_button);
+        graph.mouse_up(left_button, false);
         EXPECT_EQ(clicks, 0u);
         EXPECT_FALSE(button.toggled());
     }
 
     button.set(Disabled_t{false});
-    graph.mouse_down(true);
+    graph.mouse_down(true, false);
     EXPECT_TRUE(button.pressed());
-    graph.mouse_up(true);
+    graph.mouse_up(true, false);
     EXPECT_EQ(clicks, 1u);
     EXPECT_TRUE(button.toggled());
     button.set_toggle(false);
 
     // Disabling during a press cancels it, even if the button is enabled again before release.
-    graph.mouse_down(true);
+    graph.mouse_down(true, false);
     button.set(Disabled_t{true});
     EXPECT_FALSE(button.pressed());
     button.set(Disabled_t{false});
-    graph.mouse_up(true);
+    graph.mouse_up(true, false);
     EXPECT_EQ(clicks, 1u);
     EXPECT_FALSE(button.toggled());
 
     // Enabling after mouse-down cannot turn a press that started disabled into a click.
     button.set(Disabled_t{true});
-    graph.mouse_down(true);
+    graph.mouse_down(true, false);
     button.set(Disabled_t{false});
-    graph.mouse_up(true);
+    graph.mouse_up(true, false);
     EXPECT_EQ(clicks, 1u);
     EXPECT_FALSE(button.toggled());
 
     // A new press after re-enabling still works.
-    graph.mouse_down(true);
-    graph.mouse_up(true);
+    graph.mouse_down(true, false);
+    graph.mouse_up(true, false);
     EXPECT_EQ(clicks, 2u);
     EXPECT_TRUE(button.toggled());
     EXPECT_FALSE(button.pressed());
@@ -752,11 +752,11 @@ TEST(TestGuiScroll, HorizontalScrollbarDragPreservesVerticalOffset) {
     parent.update([](Entangled&) {});
 
     ASSERT_NE(graph.mouse_move(30, 116), nullptr);
-    ASSERT_NE(graph.mouse_down(true), nullptr);
+    ASSERT_NE(graph.mouse_down(true, false), nullptr);
     ASSERT_NE(graph.mouse_move(90, 116), nullptr);
     EXPECT_EQ(parent.scroll_offset().y, 20);
     EXPECT_NE(parent.scroll_offset().x, 50);
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
 }
 
 TEST(TestGuiScroll, VerticalScrollbarDragPreservesHorizontalOffset) {
@@ -770,11 +770,11 @@ TEST(TestGuiScroll, VerticalScrollbarDragPreservesHorizontalOffset) {
     parent.update([](Entangled&) {});
 
     ASSERT_NE(graph.mouse_move(108, 30), nullptr);
-    ASSERT_NE(graph.mouse_down(true), nullptr);
+    ASSERT_NE(graph.mouse_down(true, false), nullptr);
     ASSERT_NE(graph.mouse_move(108, 90), nullptr);
     EXPECT_EQ(parent.scroll_offset().x, 20);
     EXPECT_NE(parent.scroll_offset().y, 50);
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
 }
 
 TEST(TestGuiScroll, VerticalScrollbarClickJumpsImmediately) {
@@ -788,9 +788,9 @@ TEST(TestGuiScroll, VerticalScrollbarClickJumpsImmediately) {
     parent.update([](Entangled&) {});
 
     ASSERT_NE(graph.mouse_move(108, 90), nullptr);
-    ASSERT_NE(graph.mouse_down(true), nullptr);
+    ASSERT_NE(graph.mouse_down(true, false), nullptr);
     EXPECT_EQ(parent.scroll_offset(), Vec2(20, 75));
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
 }
 
 TEST(TestGuiScroll, DropdownScrollbarDragSurvivesListRebuilds) {
@@ -848,7 +848,7 @@ TEST(TestGuiScroll, DropdownScrollbarDragSurvivesListRebuilds) {
     const auto drag_end_y = dropdown_bounds.y + dropdown_bounds.height * 0.375_F;
 
     ASSERT_EQ(graph.mouse_move(drag_x, drag_start_y), scrollbar);
-    ASSERT_EQ(graph.mouse_down(true), scrollbar);
+    ASSERT_EQ(graph.mouse_down(true, false), scrollbar);
     ASSERT_TRUE(graph.has_active_pointer_gesture());
 
     // Open dropdowns rebuild their visible rows after the initial scrollbar
@@ -864,7 +864,7 @@ TEST(TestGuiScroll, DropdownScrollbarDragSurvivesListRebuilds) {
     EXPECT_LT(dropdown->scroll_offset().y, after_first_drag);
     EXPECT_EQ(list.last_selected_item(), -1);
     EXPECT_TRUE(graph.has_active_pointer_gesture());
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
 }
 
 TEST(TestGuiScroll, DropdownScrollbarBlocksBorderSideItemClicks) {
@@ -921,8 +921,8 @@ TEST(TestGuiScroll, DropdownScrollbarBlocksBorderSideItemClicks) {
     auto* border_side = graph.mouse_move(border_side_x, border_side_y);
     ASSERT_NE(border_side, nullptr);
     ASSERT_NE(border_side->custom_data("scrollbar"), nullptr);
-    ASSERT_EQ(graph.mouse_down(true), border_side);
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_EQ(graph.mouse_down(true, false), border_side);
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
     EXPECT_EQ(list.last_selected_item(), -1);
     EXPECT_FALSE(list.folded());
 }

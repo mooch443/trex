@@ -14,6 +14,8 @@ namespace track {
 using namespace constraints;
 using namespace cmn;
 
+class Tracker;
+
 class TrainingData {
 public:
     struct DataRange {
@@ -215,7 +217,7 @@ public:
     std::tuple<std::vector<Image::SPtr>, std::vector<Idx_t>> join_arrays() const;
     std::tuple<std::vector<Image::SPtr>, std::vector<Idx_t>, std::vector<Frame_t>, std::map<Frame_t, Range<size_t>>> join_arrays_ordered() const;
     
-    bool generate(const std::string& step_description, const Background& background, const data::FrameRepository& frames, pv::File& video_file, std::map<Frame_t, std::set<Idx_t> > individuals_per_frame, const std::function<void(float)>& callback, const TrainingData* source);
+    bool generate(const std::string& step_description, const Tracker& tracker, pv::File& video_file, std::map<Frame_t, std::set<Idx_t> > individuals_per_frame, const std::function<void(float)>& callback, const TrainingData* source);
     
     //bool generate(pv::File& video_file, const std::map<long_t, std::set<FrameRange>>&, const std::function<void(float)>& callback);
     
@@ -231,7 +233,7 @@ public:
     //! used as an override for when data is just used to initialize the network and nothing more.
     void set_classes(const std::set<Idx_t>& classes);
     
-    Image::Ptr draw_coverage(const std::map<Frame_t, float>& uniquenesses = {}, const std::vector<Range<Frame_t>>& = {}, const std::vector<Range<Frame_t>>& added_ranges = {}, const std::map<Frame_t, float>& uniquenesses_temp = {}, std::shared_ptr<DataRange> current_salt = nullptr, const std::map<Range<Frame_t>, std::tuple<double, FrameRange>>& assigned_unique_averages = {}) const;
+    Image::Ptr draw_coverage(const Tracker& tracker, const std::map<Frame_t, float>& uniquenesses = {}, const std::vector<Range<Frame_t>>& = {}, const std::vector<Range<Frame_t>>& added_ranges = {}, const std::map<Frame_t, float>& uniquenesses_temp = {}, std::shared_ptr<DataRange> current_salt = nullptr, const std::map<Range<Frame_t>, std::tuple<double, FrameRange>>& assigned_unique_averages = {}) const;
 };
 
 }

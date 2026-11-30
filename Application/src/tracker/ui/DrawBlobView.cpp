@@ -188,7 +188,7 @@ struct BlobView {
     void draw(const DisplayParameters&);
     void set_clicked_blob_id(pv::bid v) { _clicked_blob_id = v; }
     void set_clicked_blob_frame(Frame_t v) { _clicked_blob_frame = v; }
-    void clicked_background(DrawStructure& base, GUICache& cache, const Vec2& pos, bool v, std::string key);
+    void clicked_background(DrawStructure& base, GUICache& cache, Event, std::string key);
     void draw_boundary_selection(DrawStructure& base, Base* window, GUICache& cache, SectionInterface* bowl);
     std::string label_for_blob(const DisplayParameters& parm, const pv::Blob& blob, float real_size, bool active, float d, bool register_label, BlobObjects&);
 };
@@ -1226,8 +1226,8 @@ void BlobView::draw(const DisplayParameters& parm)
     }
 }
 
-void clicked_background(DrawStructure& base, GUICache& cache, const Vec2& pos, bool v, std::string key) {
-    blob_view().clicked_background(base, cache, pos, v, key);
+void clicked_background(DrawStructure& base, GUICache& cache, Event e, std::string key) {
+    blob_view().clicked_background(base, cache, e, key);
 }
 
 void auto_update_parameters(const std::string& text, Float2_t D,  Dialog::Result auto_change_parameters) {
@@ -1295,7 +1295,9 @@ void auto_update_parameters(const std::string& text, Float2_t D,  Dialog::Result
 }
 
 
-void BlobView::clicked_background(DrawStructure& base, GUICache& cache, const Vec2& pos, bool v, std::string key) {
+void BlobView::clicked_background(DrawStructure& base, GUICache& cache, Event e, std::string key) {
+    auto pos = Vec2(e.mbutton.x, e.mbutton.y).map<round>();
+    bool v = e.mbutton.button == 1;
     //const std::string chosen = settings_dropdown.has_selection() ? settings_dropdown.selected_item().name() : "";
     //if (key.empty())
     //    key = chosen;
@@ -1442,7 +1444,7 @@ void BlobView::clicked_background(DrawStructure& base, GUICache& cache, const Ve
         _current_boundary.clear();
         
     } else {
-        if(not base.is_system_pressed()) {
+        if(not base.is_system_pressed(e)) {
             if(_current_boundary.empty()) {
                 if(not GUI_SETTINGS(gui_zoom_polygon).empty()) {
                     SETTING(gui_zoom_polygon) = std::vector<Vec2>();
@@ -1561,7 +1563,7 @@ void BlobView::draw_boundary_selection(DrawStructure& base, Base* window, GUICac
                 }
             }
             
-            const bool is_system_pressed = base.is_system_pressed();
+            const bool is_system_pressed = base._is_system_pressed();
             
             if(top_left.x != FLT_MAX) {
                 Bounds bds{
@@ -1604,7 +1606,11 @@ void BlobView::draw_boundary_selection(DrawStructure& base, Base* window, GUICac
                     button = Layout::Make<Button>{Str(name), Box(Vec2(), bds.size()), Font_t(0.6, Align::Center), FillClr{60,60,60,200}, LineClr{100,175,250,200}, TextClr{225,225,225}};
                     button->set_scroll_enabled(false);
                     button->on_click([&](auto){
-                        clicked_background(base, cache, Vec2(), true, "");
+                        Event e{EventType::MBUTTON};
+                        e.mbutton.x = e.mbutton.y = 0;
+                        e.mbutton.button = 1;
+                        e.mbutton.system = false;
+                        clicked_background(base, cache, e, "");
                     });
                     
                 } else {
@@ -1814,7 +1820,11 @@ void BlobView::draw_boundary_selection(DrawStructure& base, Base* window, GUICac
                         }
                     };
                     dropdown->on_select([&](auto, const Dropdown::TextItem & item){
-                        clicked_background(base, cache, Vec2(), true, item.name());
+                        Event e{EventType::MBUTTON};
+                        e.mbutton.x = e.mbutton.y = 0;
+                        e.mbutton.button = 1;
+                        e.mbutton.system = false;
+                        clicked_background(base, cache, e, item.name());
                     });
                     dropdown->textfield()->set_scroll_enabled(false);
                     dropdown->textfield()->set_placeholder("Add shape to...");

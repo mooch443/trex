@@ -302,17 +302,11 @@ _on_deactivate(on_deactivate)
 { }
 
 ConvertScene::~ConvertScene() {
-    if (_data && _data->_segmenter)
-        deactivate();
-    else if(_scene_active.valid()) {
-        auto status = _scene_active.wait_for(std::chrono::seconds(0));
-        if (status == std::future_status::deferred) {
-            std::cout << "Task has been deferred.\n";
-        } else if (status == std::future_status::ready) {
-            std::cout << "Task has finished.\n";
-        } else {
-            std::cout << "Task is still running.\n";
-            _scene_active.wait();
+    if (_data && _data->_segmenter) {
+        try {
+            deactivate();
+        } catch(const std::exception& ex) {
+            SceneManager::getInstance().back_to_default_after(SceneManager::AlwaysAsync{}, ex.what());
         }
     }
 }
@@ -370,53 +364,98 @@ void ConvertScene::update_progress_callback() {
 }
 
 void ConvertScene::deactivate() {
+    /// catch early exceptions but finish cleanup first
+    std::exception_ptr exception;
+
+    /// we want to know if we had written anything
+    Frame_t written_frame;
+
     try {
-        if(_data)
+        if(_data) {
+            if(_data->_segmenter) {
+                _data->_segmenter->set_destroy_callback([&written_frame](Frame_t f)
+                                                        {
+                    written_frame = f;
+                });
+            }
+
             GlobalSettings::unregister_callbacks(std::move(_data->callback));
 
-        if(_data && _data->_recorder.recording())
-            _data->_recorder.stop_recording(nullptr);
+            if(_data->_recorder.recording())
+                _data->_recorder.stop_recording(nullptr);
 
-        _data->bar.set_progress(100);
-        _data->bar.mark_as_completed();
-        
-        _data->spinner.set_option(ind::option::ForegroundColor{ind::Color::green});
-        _data->spinner.set_option(ind::option::PrefixText{"✔"});
-        _data->spinner.set_option(ind::option::ShowSpinner{false});
-        _data->spinner.set_option(ind::option::PostfixText{"Done."});
-        _data->spinner.set_progress(100);
-        _data->spinner.mark_as_completed();
-        
-        _data->_closed_loop.reset();
-        
-        if (_data) {
+            _data->bar.set_progress(100);
+            _data->bar.mark_as_completed();
+
+            _data->spinner.set_option(ind::option::ForegroundColor{ind::Color::green});
+            _data->spinner.set_option(ind::option::PrefixText{"✔"});
+            _data->spinner.set_option(ind::option::ShowSpinner{false});
+            _data->spinner.set_option(ind::option::PostfixText{"Done."});
+            _data->spinner.set_progress(100);
+            _data->spinner.mark_as_completed();
+
+            _data->_closed_loop.reset();
+
             _data->_object_blobs.clear();
             _data->_current_data = {};
             _data->dynGUI.clear();
         }
+
         /// save the last settings used
         auto current_defaults_with_config = GlobalSettings::read([](const auto&, const sprite::Map& with_config) {
             return with_config;
         });
         RecentItems::open(READ_SETTING(source, file::PathArray), current_defaults_with_config);
         
-        if(_data && _data->_segmenter)
-            segmenter().force_stop();
-        if(_data)
+    } catch(...) {
+        exception = std::current_exception();
+    }
+
+    if(_data
+       && _data->_segmenter)
+    {
+        try {
+            _data->_segmenter->force_stop();
+        } catch(...) {
+            if(not exception)
+                exception = std::current_exception();
+        }
+    }
+
+    if(_data) {
+        try {
             _data->check_video_info(true, nullptr);
-        
+        } catch(...) {
+            if(not exception)
+                exception = std::current_exception();
+        }
+    }
+
+    try {
         if(_on_deactivate)
             _on_deactivate(*this);
         
+    } catch(...){
+        if(not exception)
+            exception = std::current_exception();
+    }
+
+    try {
         _data = nullptr;
-        _scene_promise.set_value();
-        
-    } catch(const std::exception& e){
-        FormatExcept(e.what());
-        _scene_promise.set_exception(std::current_exception());
+    } catch(...){
+        if(not exception)
+            exception = std::current_exception();
     }
     
     WorkProgress::stop();
+
+    if(exception)
+        std::rethrow_exception(exception);
+
+    if(not exception && not written_frame.valid()) {
+        /// we did not generate any frames. throw to get back to welcome screen
+        throw RuntimeError("Conversion did not generate any frames, or we did not receive any callback. Either the process was stopped too early there was a different problem.");
+    }
 }
 
 void ConvertScene::Data::check_video_info(bool wait, std::set<std::string_view>* result) {
@@ -488,8 +527,6 @@ glz::generic sprite_map_to_json(const sprite::Map& map) {
 
 void ConvertScene::activate()  {
     auto start_over = force_start_over.read();
-    _scene_promise = {};
-    _scene_active = _scene_promise.get_future().share();
 
     if(_on_activate)
         _on_activate(*this);
@@ -521,8 +558,6 @@ void ConvertScene::activate()  {
     }
     catch (const std::exception& ex) {
         FormatExcept(ex.what());
-        _scene_promise.set_exception(std::current_exception());
-        _scene_promise = {};
         segmenter().error_stop(ex.what());
         throw;
     }
@@ -906,6 +941,27 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
     dyn::Context context;
     check_video_info(true, nullptr);
     retry_video_info();
+
+    const auto ffmpeg_fix = GlobalSettings::read([](const Configuration& config) -> std::string {
+        const auto source = config.at("source").value<file::PathArray>();
+        if(source.empty_or_invalid() || settings::is_camera_source(source))
+            return {};
+
+        const auto files = file::DataLocation::parse("input", source, &config.values);
+        if(not files.has_single_match() || not files[0].is_regular())
+            return {};
+
+        const auto& input = files[0];
+        const auto output = file::Path(input.filename()).remove_extension().str() + "_fixed.mp4";
+        const auto quote = [](std::string_view arg) {
+#ifdef _WIN32
+            return "'" + utils::find_replace(arg, "'", "''") + "'";
+#else
+            return "'" + utils::find_replace(arg, "'", "'\\''") + "'";
+#endif
+        };
+        return "ffmpeg -i " + quote(input.str()) + " -c copy " + quote("./" + output);
+    });
     
     context.actions = {
         ActionFunc("terminate", [this](auto) {
@@ -930,11 +986,13 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
                 ref.get().set_value_from_string(value);
             }
         }),
-        ActionFunc("set_clipboard", [](const Action& action) {
-            auto text = action.parameters.at(0);
-            gui::set_clipboard(text);
-            SceneManager::enqueue([text](auto, DrawStructure& graph) {
-                graph.dialog("Copied to clipboard:\n<c><str>"+text+"</str></c>");
+        ActionFunc("copy_ffmpeg_fix", [ffmpeg_fix](const Action&) {
+            if(ffmpeg_fix.empty())
+                return;
+
+            gui::set_clipboard(ffmpeg_fix);
+            SceneManager::enqueue([ffmpeg_fix](auto, DrawStructure& graph) {
+                graph.dialog("Copied to clipboard:\n<c><str>"+ffmpeg_fix+"</str></c>");
             });
         }),
         
@@ -1015,6 +1073,20 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
             if (_segmenter)
                 return _segmenter->output_file_path();
             return READ_SETTING(filename, file::Filename).path();
+        }),
+        VarFunc("source_name", [](const VarProps& ) -> std::string {
+            const auto source = READ_SETTING(source, file::PathArray);
+            if (const auto expression = source.expression())
+                return file::Path(*expression).filename();
+
+            return source.empty() ? std::string{} : source[0].filename();
+        }),
+        VarFunc("source_folder", [](const VarProps& ) -> file::Path {
+            const auto source = READ_SETTING(source, file::PathArray);
+            if (const auto expression = source.expression())
+                return file::Path(*expression).remove_filename();
+
+            return source.empty() ? file::Path{} : source[0].remove_filename();
         }),
         VarFunc("output_base", [](const VarProps& ) -> file::Path {
             return READ_SETTING(filename, file::Filename).path();
@@ -1103,6 +1175,9 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
             else if(_recovered_error.size() == 1)
                 return (std::string)*_recovered_error.begin();
             return Meta::toStr(_recovered_error);
+        }),
+        VarFunc("ffmpeg_fix", [ffmpeg_fix](const VarProps&) {
+            return ffmpeg_fix;
         }),
         VarFunc("is_initializing", [](const VarProps&) {
             return Detection::is_initializing();

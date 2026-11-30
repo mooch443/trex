@@ -808,7 +808,7 @@ void export_data(pv::File& video, Tracker& tracker, Idx_t fdx, const Range<Frame
         
         if(tracker.has_vi_predictions()) {
             std::vector<float> vi_probabilities;
-            vi_probabilities.reserve(SQR(tracker.identities().size()) * tracker.analysis_range().length().get());
+            vi_probabilities.reserve(SQR(tracker.identities().size()) * tracker.frames().analysis_range().length().get());
             Print("* assumed ", vi_probabilities.capacity());
             
             size_t items = 0;

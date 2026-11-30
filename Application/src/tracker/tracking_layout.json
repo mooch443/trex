@@ -9,7 +9,7 @@
 "vars":{
   "start":"{analysis_range.start}",
   "end":"{-:{analysis_range.end}:1}",
-  "length":"{-:{global.video_length}:1}",
+  "length":"{max:1:{-:{global.video_length}:1}}",
   "width":"{-:{window_size.x}:20}",
   "width23":"{-:{window_size.x}:22}",
 

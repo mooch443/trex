@@ -81,7 +81,18 @@ void SceneManager::set_active(Scene* scene, std::function<void()> prepare, std::
                     dialogs_closed = true;
                 }
                 
-                active_scene->deactivate();
+                try {
+                    active_scene->deactivate();
+                } catch(const std::exception& ex) {
+                    prepare = {};
+                    activated = {};
+
+                    prefixed_print("SceneManager", "Scene deactivation failed with ",ex.what(),".");
+                    SceneManager::set_switching_error(ex.what());
+
+                    if(fallback_scene && scene)
+                        scene = fallback_scene;
+                }
                 
                 {
                     /// tasks across scene boundaries are disallowed
@@ -126,6 +137,20 @@ void SceneManager::set_active(Scene* scene, std::function<void()> prepare, std::
         }
     };
     _enqueue(AlwaysAsync{}, std::move(fn));
+}
+
+void SceneManager::back_to_default_after([[maybe_unused]] AlwaysAsync, const std::string& error) {
+    _enqueue(AlwaysAsync{}, [error](){
+        SceneManager::set_switching_error(error);
+
+        if (auto scene = SceneManager::getInstance().fallback_scene) {
+            prefixed_print("SceneManager", "Scene failed with ",error,".");
+            SceneManager::getInstance().set_active(scene);
+        }
+        else {
+            prefixed_print("SceneManager", "No fallback scene for error: ", error);
+        }
+    });
 }
 
 Scene* SceneManager::last_active() const {

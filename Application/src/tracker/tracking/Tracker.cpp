@@ -51,7 +51,6 @@
 
 namespace track {
 
-FrameRange _analysis_range;
 
 std::mutex _identities_mutex;
 std::set<Idx_t> _fixed_identities;
@@ -102,29 +101,36 @@ void Tracker::initialize_slows() {
         DEF_CALLBACK(posture_direction_smoothing);
         DEF_CALLBACK(output_min_frames);
         
-        static const auto update_range = [](){
+        const auto update_range = [self = weak_from_this()](){
+            auto tracker = self.lock();
+            if(not tracker)
+                return;
+
             const auto video_length = narrow_cast<long_t>(READ_SETTING(video_length, Settings::video_length_t))-1;
             //auto analysis_range = FAST_SETTING(analysis_range);
             const auto analysis_range = READ_SETTING(analysis_range, Settings::analysis_range_t);
             const auto& [start, end] = analysis_range;
             
-            _analysis_range = FrameRange(Range<Frame_t>{
+            const FrameRange range(Range<Frame_t>{
                 Frame_t((uint32_t)max(0, start)),
                 Frame_t((uint32_t)max(end > -1
                             ? min(video_length, end)
                             : video_length, max(0, start)))
             });
             
-            assert(_analysis_range.start().valid()
-                   && _analysis_range.end().valid());
+            assert(range.start().valid() && range.end().valid());
+            tracker->frames().set_analysis_range(range);
+#if !COMMONS_NO_PYTHON
+            Categorize::DataStore::set_tracker_start_frame(range.start());
+#endif
         };
         
-        Settings::set_callback(Settings::analysis_range, [](auto&, auto& value) {
+        Settings::set_callback(Settings::analysis_range, [update_range](auto&, auto& value) {
             SLOW_SETTING(analysis_range) = value.template value<Settings::analysis_range_t>();
             update_range();
         });
         
-        Settings::set_callback(Settings::video_length, [](auto&, auto&) {
+        Settings::set_callback(Settings::video_length, [update_range](auto&, auto&) {
             update_range();
         });
         
@@ -224,10 +230,6 @@ const set_of_individuals_t& Tracker::active_individuals(Frame_t frame) {
         return *result.value();
     
     throw U_EXCEPTION("active_individuals(",frame,") reporting: ", result.error());
-}
-
-const FrameRange& Tracker::analysis_range() {
-    return _analysis_range;
 }
 
 void Tracker::clear_vi_predictions() {
@@ -430,7 +432,6 @@ Tracker::~Tracker() {
         _fixed_identities.clear();
     }
     _global_tracklet_order.clear();
-    //_analysis_range = {};
     
     AutoAssign::clear_automatic_ranges();
     IndividualManager::clear();
@@ -2352,7 +2353,7 @@ void Tracker::update_consecutive(const CachedSettings& s, const set_of_individua
         }
     }
     
-    if(frameIndex == analysis_range().end()
+    if(frameIndex == frames().analysis_range().end()
        && update_dataset)
     {
         global_tracklet_order_changed();
@@ -2472,7 +2473,7 @@ void Tracker::update_consecutive(const CachedSettings& s, const set_of_individua
         }
         
         if(not frames().end_frame().valid()
-           or frames().end_frame() < analysis_range().start())
+           or frames().end_frame() < frames().analysis_range().start())
         {
             frames().set_end_frame(Frame_t{});
             frames().set_start_frame(Frame_t{});
@@ -3370,7 +3371,7 @@ void Tracker::set_vi_data(const decltype(_vi_predictions)& predictions) {
                 
                 {
                     LockGuard guard(w_t{}, "check_tracklets_identities::auto_correct");
-                    lock->_remove_frames(!after_frame.valid() ? Tracker::analysis_range().start() : after_frame);
+                    lock->_remove_frames(!after_frame.valid() ? lock->frames().analysis_range().start() : after_frame);
                     IndividualManager::transform_all([](auto, auto fish){
                         fish->clear_recognition();
                     });

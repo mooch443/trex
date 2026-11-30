@@ -2,7 +2,6 @@
 
 #include "gtest/gtest.h"
 
-//#define TREX_TEST_SEGMENTER_DEBUG_PLAYBACK 1
 #include "segmenter_test_utils.h"
 
 #include <core/SettingsInitializer.h>

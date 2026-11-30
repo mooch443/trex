@@ -87,35 +87,6 @@ inline void register_data_locations_once() {
     (void)registered;
 }
 
-#ifdef TREX_TEST_SEGMENTER_DEBUG_PLAYBACK
-inline void debug_play_synthetic_sequence_once(const std::vector<cmn::file::Path>& paths,
-                                                bool grayscale)
-{
-    static std::once_flag color_once;
-    static std::once_flag grayscale_once;
-    auto& once = grayscale ? grayscale_once : color_once;
-
-    std::call_once(once, [&] {
-        const std::string window_name = grayscale
-            ? "Synthetic Segmenter input (grayscale)"
-            : "Synthetic Segmenter input (color)";
-
-        for(const auto& path : paths) {
-            const auto frame = cv::imread(path.str(), cv::IMREAD_UNCHANGED);
-            if(frame.empty())
-                continue;
-
-            cv::imshow(window_name, frame);
-            const int key = cv::waitKey(140);
-            if(key == 27 || key == 'q' || key == 'Q')
-                break;
-        }
-
-        cv::destroyWindow(window_name);
-    });
-}
-#endif
-
 inline std::vector<cmn::file::Path> create_synthetic_sequence(const fs::path& source_dir,
                                                           size_t frame_count,
                                                           bool grayscale = false)
@@ -160,10 +131,6 @@ inline std::vector<cmn::file::Path> create_synthetic_sequence(const fs::path& so
         }
         paths.push_back(file_path.string());
     }
-
-#ifdef TREX_TEST_SEGMENTER_DEBUG_PLAYBACK
-    debug_play_synthetic_sequence_once(paths, grayscale);
-#endif
 
     return paths;
 }

@@ -291,8 +291,8 @@ TEST(DynamicGUILocalSettings, SetLocalSystemActionUpdatesDeclaredValue) {
 
     const auto button_center = center_of(*button);
     ASSERT_NO_THROW(graph.mouse_move(button_center.x, button_center.y));
-    ASSERT_NO_THROW(graph.mouse_down(true));
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_down(true, false));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
 
     EXPECT_EQ(local_value<int>(gui.context, "local.tab"), 1);
 }
@@ -514,8 +514,8 @@ TEST(EventBindingTest, ResolvesCommandsOnceAcrossWidgetHandlers) {
                 graph.wrap_object(*root);
                 const auto target_center = center_of(*root);
                 ASSERT_NO_THROW(graph.mouse_move(target_center.x, target_center.y));
-                ASSERT_NO_THROW(graph.mouse_down(true));
-                ASSERT_NO_THROW(graph.mouse_up(true));
+                ASSERT_NO_THROW(graph.mouse_down(true, false));
+                ASSERT_NO_THROW(graph.mouse_up(true, false));
             }
 
             ASSERT_EQ(received_actions.size(), 1u);
@@ -574,8 +574,8 @@ TEST(DynamicGUIButtonTest, RoutesConditionalActionFromCurrentLocalValue) {
         graph.wrap_object(*root);
         const auto button_center = center_of(*root);
         EXPECT_NO_THROW(graph.mouse_move(button_center.x, button_center.y));
-        EXPECT_NO_THROW(graph.mouse_down(true));
-        EXPECT_NO_THROW(graph.mouse_up(true));
+        EXPECT_NO_THROW(graph.mouse_down(true, false));
+        EXPECT_NO_THROW(graph.mouse_up(true, false));
     };
 
     /// reset counters
@@ -634,8 +634,8 @@ TEST(DynamicGUIButtonTest, KeepsInlineConditionTextAndActionInSyncAcrossMissingS
     auto click_button = [&]() {
         const auto button_center = center_of(*root);
         EXPECT_NO_THROW(graph.mouse_move(button_center.x, button_center.y));
-        EXPECT_NO_THROW(graph.mouse_down(true));
-        EXPECT_NO_THROW(graph.mouse_up(true));
+        EXPECT_NO_THROW(graph.mouse_down(true, false));
+        EXPECT_NO_THROW(graph.mouse_up(true, false));
     };
 
     /// reset actions counter
@@ -811,8 +811,8 @@ TEST(DynamicGUISystemVariables, RelativeMouseUsesCurrentOrNamedElementTransform)
     const Vec2 event_expected{31, 19};
     const auto event_global_mouse = target->global_transform().transformPoint(event_expected);
     ASSERT_NO_THROW(graph.mouse_move(event_global_mouse.x, event_global_mouse.y));
-    ASSERT_NO_THROW(graph.mouse_down(true));
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_down(true, false));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
     EXPECT_EQ(local_value<int>(gui.context, "local.tab"), 31);
 
     EXPECT_EQ(
@@ -869,11 +869,11 @@ TEST(DynamicGUIEventCapture, DragActionPreventsParentDragAction) {
     const auto moved = child->global_transform().transformPoint(Vec2{30, 20});
 
     ASSERT_NO_THROW(graph.mouse_move(start.x, start.y));
-    ASSERT_NO_THROW(graph.mouse_down(true));
+    ASSERT_NO_THROW(graph.mouse_down(true, false));
     EXPECT_TRUE(child->pressed());
     EXPECT_FALSE(parent->pressed());
     ASSERT_NO_THROW(graph.mouse_move(moved.x, moved.y));
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
 
     EXPECT_EQ(child_drags, 1);
     EXPECT_EQ(parent_drags, 0);
@@ -1751,8 +1751,8 @@ TEST(DynamicGUISettingsTest, BooleanSelectionDoesNotLeaveTooltipHovered) {
     ASSERT_NE(handler->_tooltip_object, nullptr);
     ASSERT_EQ(handler->_tooltip_object->other().lock().get(), combo.get());
 
-    ASSERT_EQ(graph.mouse_down(true), true_row);
-    graph.mouse_up(true);
+    ASSERT_EQ(graph.mouse_down(true, false), true_row);
+    graph.mouse_up(true, false);
     EXPECT_TRUE(GlobalSettings::read_value<bool>("dyngui_test_hover_bool").value());
     EXPECT_TRUE(list->folded());
 
@@ -3533,8 +3533,8 @@ TEST(ListElementTest, DynamicListTemplateDispatchesActionsOnSelection) {
     ASSERT_EQ(root.to<Layout>()->objects().size(), 1u);
     auto target = root.to<Layout>()->objects().front();
     EXPECT_EQ(target->width(), 10);
-    target->mdown(1, 1, true);
-    target->mup(1, 1, true, true);
+    target->mdown(1, 1, true, false);
+    target->mup(1, 1, true, true, false);
     ASSERT_EQ(selected, "10");
 
     items.get_array().front()["value"] = 20;
@@ -3543,8 +3543,8 @@ TEST(ListElementTest, DynamicListTemplateDispatchesActionsOnSelection) {
     EXPECT_EQ(target->width(), 20);
     ASSERT_TRUE(handler->capture_scoped_variable_values().empty());
     selected.clear();
-    target->mdown(1, 1, true);
-    target->mup(1, 1, true, true);
+    target->mdown(1, 1, true, false);
+    target->mup(1, 1, true, true, false);
     EXPECT_EQ(selected, "20");
 }*/
 
@@ -3612,10 +3612,10 @@ TEST(EventBindingTest, ClickActionsOnlyFireOnMouseButtonWithScopedContext) {
     ASSERT_NO_THROW(graph.mouse_move(target_center.x, target_center.y));
     ASSERT_EQ(received_actions.size(), 0u);
 
-    ASSERT_NO_THROW(graph.mouse_down(true));
+    ASSERT_NO_THROW(graph.mouse_down(true, false));
     ASSERT_EQ(received_actions.size(), 0u);
 
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
     ASSERT_EQ(received_actions.size(), 1u);
     EXPECT_EQ(received_actions.at(0).name, "select");
     ASSERT_EQ(received_actions.at(0).parameters.size(), 2u);
@@ -3709,10 +3709,10 @@ TEST(EventBindingTest, NestedEachClickPreservesOuterAndInnerScopedContext) {
         ambient_scope.set("pindex", "98");
         const auto ambient_snapshot = handler->capture_scoped_variable_values();
 
-        ASSERT_NO_THROW(graph.mouse_down(true));
+        ASSERT_NO_THROW(graph.mouse_down(true, false));
         ASSERT_EQ(received_actions.size(), 0u);
 
-        ASSERT_NO_THROW(graph.mouse_up(true));
+        ASSERT_NO_THROW(graph.mouse_up(true, false));
         ASSERT_EQ(received_actions.size(), 1u);
         EXPECT_EQ(received_actions.front().name, "select");
         EXPECT_THAT(
@@ -4823,14 +4823,14 @@ TEST(TagListTest, OnlyTheTrailingCrossRequestsRemoval) {
 
     const auto label_center = center_of(*label);
     ASSERT_NE(graph.mouse_move(label_center.x, label_center.y), nullptr);
-    ASSERT_NO_THROW(graph.mouse_down(true));
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_down(true, false));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
     EXPECT_TRUE(removals.empty());
 
     const auto cross_center = center_of(*cross);
     ASSERT_EQ(graph.mouse_move(cross_center.x, cross_center.y), cross);
-    ASSERT_NO_THROW(graph.mouse_down(true));
-    ASSERT_NO_THROW(graph.mouse_up(true));
+    ASSERT_NO_THROW(graph.mouse_down(true, false));
+    ASSERT_NO_THROW(graph.mouse_up(true, false));
     EXPECT_THAT(removals,
                 ::testing::ElementsAre(std::pair<size_t, std::string>{0, "alpha"}));
     EXPECT_THAT(serialized_tags(tags.tags()), ::testing::ElementsAre("alpha"));

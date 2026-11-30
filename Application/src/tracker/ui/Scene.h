@@ -85,6 +85,8 @@ public:
     void register_scene(Scene* scene);
     void unregister_scene(Scene* scene);
 
+    void back_to_default_after(AlwaysAsync, const std::string&);
+
     void set_active(std::string name, std::function<void()> prepare = {}, std::function<void()> activated = {});
     Scene* last_active() const;
 

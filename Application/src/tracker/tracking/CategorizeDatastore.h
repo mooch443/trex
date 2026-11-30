@@ -235,7 +235,9 @@ struct DataStore {
     static bool remove_currently_processed_tracklet(std::thread::id);
     static std::vector<Range<Frame_t>> currently_processed_tracklets();
     
-    static Frame_t& tracker_start_frame();
+    static void set_tracker_start_frame(Frame_t);
+    //! Caller holds cache_mutex() while accessing the frame offset and cache.
+    static Frame_t tracker_start_frame();
 };
 
 #endif

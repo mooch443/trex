@@ -947,7 +947,8 @@ int main(int argc, char**argv) {
     }
     
     std::string last_error;
-    if(BOOL_SETTING(nowindow)) {
+    auto nowindow = BOOL_SETTING(nowindow);
+    if(nowindow) {
         try {
             auto task = READ_SETTING(task, TRexTask);
             if(task == TRexTask_t::none)
@@ -1032,6 +1033,16 @@ int main(int argc, char**argv) {
         FormatExcept("Unknown deinit() error, quitting normally anyways. ", e.what());
     }
     
+    if(not nowindow) {
+        /// possibly throw if something was left here
+        SceneManager::getInstance().update_queue();
+        if(auto error_str = SceneManager::getInstance().switching_error().read())
+        {
+            Print("Returning 1 since switching_error was set: ", *error_str);
+            return 1;
+        }
+    }
+
     if(BOOL_SETTING(error_terminate)) {
         if(not last_error.empty())
             FormatError(last_error.c_str());

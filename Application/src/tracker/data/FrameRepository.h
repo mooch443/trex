@@ -4,6 +4,7 @@
 #include <data/MotionRecord.h>
 #include <core/TrackingSettings.h>
 #include <misc/frame_t.h>
+#include <misc/ranges.h>
 #include <data/CacheHints.h>
 
 namespace cmn::data {
@@ -15,6 +16,7 @@ namespace cmn::data {
 class FrameRepository : public std::enable_shared_from_this<FrameRepository> {
 private:
     track::Settings::frame_rate_t _frame_rate;
+    std::atomic<FrameRange> _analysis_range;
     
     mutable std::shared_mutex _mutex;
     std::vector<track::FrameProperties::Ptr> _added_frames;
@@ -35,6 +37,9 @@ public:
     Frame_t end_frame() const { return _end_frame.load(); }
     void set_start_frame(Frame_t f) { _start_frame = f; }
     void set_end_frame(Frame_t f) { _end_frame = f; }
+    //! Configured analysis bounds for the video.
+    FrameRange analysis_range() const { return _analysis_range.load(); }
+    void set_analysis_range(const FrameRange& range) { _analysis_range = range; }
     
 public:
     struct SafeReadAccess {

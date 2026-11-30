@@ -878,6 +878,26 @@ TYPED_TEST(ParseAndResolveTest, MaintainsEscapedBracePrefixes)
     });
 }
 
+TYPED_TEST(ParseAndResolveTest, UnsetCollectionsHaveNoElements)
+{
+    State state;
+    Context ctx{
+        VarFunc("optional_classes", [](const VarProps&) {
+            return std::optional<std::map<std::string, std::string>>{};
+        })
+    };
+
+    EXPECT_EQ(run_parser<TypeParam>("{empty:{optional_classes}}", ctx, state), "true");
+    EXPECT_EQ(run_parser<TypeParam>("{contains:guppy:{optional_classes}}", ctx, state), "false");
+    EXPECT_EQ(run_parser<TypeParam>("{keys:{optional_classes}}", ctx, state), "[]");
+    EXPECT_EQ(run_parser<TypeParam>("{array_length:{optional_classes}}", ctx, state), "0");
+    EXPECT_EQ(run_parser<TypeParam>("{in:guppy:null}", ctx, state), "false");
+    EXPECT_THROW(run_parser<TypeParam>("{at:0:null}", ctx, state), std::invalid_argument);
+
+    EXPECT_EQ(run_parser<TypeParam>(R"({array_length:"null"})", ctx, state), "4");
+    EXPECT_EQ(run_parser<TypeParam>(R"({at:0:"null"})", ctx, state), "n");
+}
+
 TYPED_TEST(ParseAndResolveTest, ArrayLengthTestQuotes)
 {
     State   state;

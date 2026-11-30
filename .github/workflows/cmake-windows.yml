@@ -1,6 +1,18 @@
 name: CondaBuildWindows
 
-on: [push]
+on:
+  push:
+    paths:
+      - '**'
+      - '!**.md'
+      - '!**.rst'
+      - '!**.ipynb'
+      - '!docs/**/*.json'
+      - '!.vscode/**/*.json'
+      - '!videos/README.txt'
+      # Keep licenses and the packaged extension README eligible.
+      - '**/LICENSE.md'
+      - 'tools/vscode-commons-layout/README.md'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

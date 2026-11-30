@@ -29,9 +29,6 @@ class ConvertScene : public Scene {
     Timer last_tick;
     struct Data;
     
-    std::shared_future<void> _scene_active;
-    std::promise<void> _scene_promise;
-    
     std::function<void(ConvertScene&)> _on_activate, _on_deactivate;
     
     std::unique_ptr<Data> _data;

@@ -248,8 +248,6 @@ public:
     
     static const set_of_individuals_t& active_individuals(Frame_t frame);
     
-    static const FrameRange& analysis_range();
-    
     void update_history_log();
     
     Frame_t update_with_manual_matches(const Settings::manual_matches_t& manual_matches);

@@ -93,6 +93,7 @@ Segmenter::Segmenter(std::function<void()> eof_callback, std::function<void(std:
                 const auto length = _output_file->length();
                 SETTING(video_length) = uint64_t(length.get());
                 _output_file->close();
+                _written_frames = length > 0_f ? length - 1_f : Frame_t{};
                 _output_file = nullptr;
                 if(_stopped_successfully) {
                     if(length > 0_f)
@@ -363,6 +364,16 @@ Segmenter::~Segmenter() {
     
     std::unique_lock vlock(_mutex_general);
     _output_file = nullptr;
+
+    if(_destroy_callback)
+        _destroy_callback(_written_frames);
+}
+
+void Segmenter::set_destroy_callback(std::function<void(Frame_t)>&& fn) {
+    std::unique_lock vlock(_mutex_general);
+    if(_destroy_callback)
+        throw RuntimeError("Can only add one destroy callback.");
+    _destroy_callback = std::move(fn);
 }
 
 Size2 Segmenter::size() const {
@@ -1469,6 +1480,7 @@ void Segmenter::serialize_thread() {
             
             // copy the frame to the file:
             _output_file->add_individual(data.frame);
+            _written_frames = data.frame.index();
         }
         catch (const std::exception& ex) {
             // we cannot write to the file for some reason!
@@ -1612,6 +1624,11 @@ void Segmenter::force_stop() {
             mgr->close_input();
         _generating_step.notify();
     }
+}
+
+Frame_t Segmenter::written_frame() const {
+    std::unique_lock g{_mutex_general};
+    return _written_frames;
 }
 
 void Segmenter::error_stop(std::string_view error) {

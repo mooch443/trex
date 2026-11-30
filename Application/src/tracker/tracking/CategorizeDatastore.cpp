@@ -79,23 +79,19 @@ std::unordered_map<Idx_t, std::unordered_map<const TrackletInformation*, Label::
 //std::unordered_map<Frame_t, std::vector<std::tuple<uint32_t, Label::Ptr>>> _probability_cache;
 std::vector<std::vector<BlobLabel>> _probability_cache; // frame - start_frame => index in this array
 
-Frame_t& DataStore::tracker_start_frame() {
-    static Frame_t start_frame = [](){
-        track::Settings::set_callback(track::Settings::Variables::analysis_range,
-        [](const std::string_view&, const sprite::PropertyType&){
-            auto start = Tracker::analysis_range().start();
-            if(std::unique_lock guard(DataStore::cache_mutex());
-               start != start_frame)
-            {
-                start_frame = start;
-                _probability_cache.clear();// since this breaks the datastore for probability cache
-            }
-        });
-        return Tracker::analysis_range().start();
-    }();
-    
-    assert(start_frame == (FAST_SETTING(analysis_range).start == -1 ? Frame_t(Frame_t::number_t(0)) : Frame_t(FAST_SETTING(analysis_range).start)));
-    return start_frame;
+static Frame_t _tracker_start_frame = 0_f;
+
+void DataStore::set_tracker_start_frame(Frame_t start) {
+    if(std::unique_lock guard(cache_mutex());
+       start != _tracker_start_frame)
+    {
+        _tracker_start_frame = start;
+        _probability_cache.clear(); // Cached indices use the previous start frame.
+    }
+}
+
+Frame_t DataStore::tracker_start_frame() {
+    return _tracker_start_frame;
 }
 
 inline size_t cache_frame_index(Frame_t frame) {
@@ -1390,7 +1386,6 @@ void DataStore::write(cmn::DataFormat& data, int /*version*/) {
 void DataStore::read(cmn::DataFormat& data, int /*version*/) {
     //clear();
 
-    const auto start_frame = tracker_start_frame();
     // assume wants_to_read has been called first...
 
     {
@@ -1421,6 +1416,7 @@ void DataStore::read(cmn::DataFormat& data, int /*version*/) {
     // read contents
     {
         std::unique_lock guard(cache_mutex());
+        const auto start_frame = tracker_start_frame();
         _probability_cache.clear();
 
         uint64_t N_frames;

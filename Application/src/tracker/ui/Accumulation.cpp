@@ -501,7 +501,7 @@ std::tuple<bool, std::map<Idx_t, Idx_t>> Accumulation::check_additional_range(co
             }
         }
         
-        data.generate("acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(range), *_tracker->background(), _tracker->frames(), *_video, coverage, [](float percent) { gui::WorkProgress::set_progress("", percent); }, _generated_data.get());
+        data.generate("acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(range), *_tracker, *_video, coverage, [](float percent) { gui::WorkProgress::set_progress("", percent); }, _generated_data.get());
     } /*else {
         auto str = Meta::toStr(data);
         Print("Dont need to generate images for ",str,".");
@@ -690,7 +690,7 @@ void Accumulation::update_coverage(const TrainingData &data) {
         tmp[k] = v;
     for(auto &[k,v] : temp_unique)
         temp_tmp[k] = v;
-    auto image = data.draw_coverage(tmp, _next_ranges, _added_ranges, temp_tmp, current_salt, assigned_unique_averages);
+    auto image = data.draw_coverage(*_tracker, tmp, _next_ranges, _added_ranges, temp_tmp, current_salt, assigned_unique_averages);
     
     //if(GUI::instance())
     //    GUI::work().set_image("coverage", image);
@@ -737,7 +737,7 @@ std::tuple<std::shared_ptr<TrainingData>, std::vector<Image::SPtr>, std::map<Fra
         
         Print("Generating discrimination data.");
         
-        auto analysis_range = Tracker::analysis_range();
+        auto analysis_range = tracker.frames().analysis_range();
         std::map<Frame_t, std::set<Idx_t>> disc_individuals_per_frame;
         
         for(Frame_t frame = analysis_range.start();
@@ -768,7 +768,7 @@ std::tuple<std::shared_ptr<TrainingData>, std::vector<Image::SPtr>, std::map<Fra
             });
         }
         
-        if(!data->generate("generate_discrimination_data"+Meta::toStr((uint64_t)data.get()), *tracker.background(), tracker.frames(), video, disc_individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, source ? source.get() : nullptr))
+        if(!data->generate("generate_discrimination_data"+Meta::toStr((uint64_t)data.get()), tracker, video, disc_individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, source ? source.get() : nullptr))
         {
             FormatWarning("Couldnt generate proper training data (see previous warning messages).");
             return {nullptr, {}, {}};
@@ -1020,7 +1020,7 @@ bool Accumulation::start() {
         
         individuals_per_frame = generate_individuals_per_frame(_initial_range, _collected_data.get(), nullptr);
         
-        if(!_collected_data->generate("initial_acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(_initial_range), *_tracker->background(), _tracker->frames(), *_video, individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, NULL)) {
+        if(!_collected_data->generate("initial_acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(_initial_range), *_tracker, *_video, individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, NULL)) {
             
             const char* text = "Couldnt generate proper training data (see previous warning messages).";
             if(BOOL_SETTING(auto_train_on_startup)) {
@@ -1222,7 +1222,7 @@ bool Accumulation::start() {
         ranges.erase(it);
     
     const float good_uniqueness = READ_SETTING(accumulation_sufficient_uniqueness, float);//this->good_uniqueness();
-    auto analysis_range = Tracker::analysis_range();
+    auto analysis_range = _tracker ? _tracker->frames().analysis_range() : FrameRange{};
     
     if(!ranges.empty()
        && is_in(_mode, TrainingMode::Continue, TrainingMode::Restart)
