@@ -276,44 +276,6 @@ bool TrackingState::stage_1(ConnectedTasks::Type && ptr) {
 }
 
 void TrackingState::init_video() {
-    /*SettingsMaps combined;
-    const auto set_combined_access_level = [&combined](auto& name, AccessLevel level) {
-        combined.access_levels[name] = level;
-    };
-    
-    default_config::get(combined.map, combined.docs, nullptr);
-    
-    std::vector<std::string> save = combined.map.has("meta_write_these") ? combined.map.at("meta_write_these").value<std::vector<std::string>>() : std::vector<std::string>{};
-    Print("Have these keys:", combined.map.keys());
-    std::set<std::string> deleted_keys;
-    for(auto key : combined.map.keys()) {
-        if(not contains(save, key)) {
-            deleted_keys.insert(key);
-            combined.map.erase(key);
-        }
-    }
-    Print("Deleted keys:", deleted_keys);
-    Print("Remaining:", combined.map.keys());
-
-    thread_print("source = ", READ_SETTING(source, file::PathArray), " ", (uint64_t)&GlobalSettings::map());
-    GlobalSettings::map().set_print_by_default(true);
-    //default_config::get(GlobalSettings::map(), GlobalSettings::docs(), &GlobalSettings::set_access_level);
-    //default_config::get(GlobalSettings::set_defaults(), GlobalSettings::docs(), &GlobalSettings::set_access_level);
-    
-    auto&cmd = CommandLine::instance();
-    for(auto &option : cmd.settings()) {
-        if(utils::lowercase(option.name) == "output_prefix") {
-            SETTING(output_prefix) = option.value;
-        }
-    }
-    
-    //cmd.load_settings(&combined);
-    
-    //! TODO: have to delegate this to another thread
-    //! otherwise we will get stuck here
-    bool executed_a_settings{false};
-    thread_print("source = ", READ_SETTING(source, file::PathArray), " ", (uint64_t)&GlobalSettings::map());*/
-    
     if(video->header().version <= pv::Version::V_2) {
         SETTING(crop_offsets) = CropOffsets();
         
@@ -326,19 +288,6 @@ void TrackingState::init_video() {
         }
     }
     
-    /*
-    Print("meta_source_path = ", READ_SETTING(meta_source_path, file::PathArray));
-    Print("track_max_individuals = ", READ_SETTING(track_max_individuals, uint32_t));
-    Print("exclude_parameters = ", exclude_parameters);
-
-    try {
-        if (!video->header().metadata.empty()) {
-            sprite::parse_values(GlobalSettings::map(), video->header().metadata, &combined, exclude_parameters);
-        }
-    } catch(const UtilsException& e) {
-        // dont do anything, has been printed already
-    }*/
-    
     SETTING(video_size) = Size2(video->size());
     SETTING(video_mask) = video->has_mask();
     SETTING(video_length) = uint64_t(video->length().get());
@@ -350,26 +299,6 @@ void TrackingState::init_video() {
         SETTING(frame_rate) = (uint32_t)max(1, int(video->framerate()));
     }
     
-    //Output::Library::InitVariables();
-    //Output::Library::Init(*tracker);
-    
-    /*auto settings_file = file::DataLocation::parse("settings");
-    if(settings_file.exists()) {
-        if(default_config::execute_settings_file(settings_file, AccessLevelType::STARTUP, exclude_parameters))
-            executed_a_settings = true;
-        else {
-            SETTING(settings_file) = file::Path();
-            FormatWarning("Settings file ",settings_file," does not exist.");
-        }
-    }*/
-    
-    /**
-     * Try to load Settings from the command-line that have been
-     * ignored previously.
-     */
-    //cmd.load_settings(&combined);
-    
-    //SETTING(gui_interface_scale) = Float2_t(1);
     Print("cm_per_pixel = ", READ_SETTING(cm_per_pixel, Float2_t));
     if(not tracker->background())
         throw InvalidArgumentException("Tracker background is required in init_video in order to generate PPFrames.");

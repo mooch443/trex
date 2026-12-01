@@ -100,6 +100,44 @@ TEST(SpriteMapTests, SelfMovePreservesCallbacks) {
     EXPECT_EQ(before_calls, 1);
 }
 
+TEST(SpriteMapTests, NewlyCopiedPropertyUsesMapPrintDefault) {
+    cmn::sprite::Map source, destination;
+    source.insert("frame_rate", 30);
+    destination.set_print_by_default(true);
+
+    destination = source;
+
+    EXPECT_TRUE(destination.print_by_default());
+    EXPECT_TRUE(destination.at("frame_rate")->do_print());
+}
+
+TEST(SpriteMapTests, CopyConstructionInheritsPrintDefault) {
+    cmn::sprite::Map source;
+    source.insert("frame_rate", 30);
+    source.set_print_by_default(true);
+    EXPECT_FALSE(source.at("frame_rate")->do_print());
+
+    cmn::sprite::Map copy(source);
+
+    EXPECT_TRUE(copy.print_by_default());
+    EXPECT_TRUE(copy.at("frame_rate")->do_print());
+}
+
+TEST(SpriteMapTests, MutingExistingPropertiesPreservesPrintDefaultForNewProperties) {
+    cmn::sprite::Map map;
+    map.set_print_by_default(true);
+    map.insert("frame_rate", 30);
+    map.insert("gui_run", true);
+
+    map.set_all_print_values_to(false);
+
+    EXPECT_FALSE(map.at("frame_rate")->do_print());
+    EXPECT_FALSE(map.at("gui_run")->do_print());
+    EXPECT_TRUE(map.print_by_default());
+    map.insert("gui_frame", 12);
+    EXPECT_TRUE(map.at("gui_frame")->do_print());
+}
+
 TEST(SpriteMapTests, CopyAssignmentPreservesBeforeWriteCallbacksOnce) {
     cmn::sprite::Map source, destination;
     source.insert("value", 1);

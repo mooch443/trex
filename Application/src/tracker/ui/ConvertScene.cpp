@@ -531,10 +531,6 @@ void ConvertScene::activate()  {
     if(_on_activate)
         _on_activate(*this);
 
-    GlobalSettings::write([](Configuration& config){
-        config.values.set_print_by_default(true);
-    });
-    
     auto source = READ_SETTING(source, file::PathArray);
     if(READ_SETTING(filename, file::Filename).path().empty()) {
         const auto name = settings::choose_output_name();

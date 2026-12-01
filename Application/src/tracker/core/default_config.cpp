@@ -708,9 +708,6 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
     
     void get(Configuration& config)
     {
-        //auto old = config.print_by_default();
-        //config.set_print_by_default(true);
-        //constexpr auto PUBLIC = AccessLevelType::PUBLIC;
         constexpr auto STARTUP = AccessLevelType::STARTUP;
         constexpr auto SYSTEM = AccessLevelType::SYSTEM;
         constexpr auto LOAD = AccessLevelType::LOAD;

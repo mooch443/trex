@@ -232,9 +232,6 @@ void launch_gui(std::future<void>& f) {
             }
             else {
                 if(not terminate) {
-                    GlobalSettings::write([](Configuration& config) {
-                        config.values.set_print_by_default(true);
-                    });
                     thread_print("Segmenter terminating and switching to tracking scene: ", segmenter->output_file_path());
                     if(READ_SETTING(gui_frame, Frame_t).valid())
                         SETTING(gui_frame) = SETTING(gui_frame).value<Frame_t>().try_sub(10_f);
@@ -777,6 +774,9 @@ int main(int argc, char**argv) {
 
     GlobalSettings::write([](Configuration& config){
         ::default_config::get(config);
+        
+        config.values.set_print_by_default(true);
+        config.values.set_all_print_values_to(true);
     });
     
     gui::init_errorlog();
@@ -898,10 +898,6 @@ int main(int argc, char**argv) {
     
     using namespace track;
     
-    GlobalSettings::write([](Configuration& config) {
-        config.values.set_print_by_default(true);
-        config.values["gui_frame"].get().set_do_print(false);
-    });
     SETTING(app_name) = std::string("TRex");
     //SETTING(meta_real_width) = 1000_F;
     

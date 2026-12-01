@@ -221,6 +221,47 @@ struct G {
     }
 };
 
+/// Restores quiet flags before a copy. Uses the target map to identify what needs to be changed.
+struct RAIIQuietRestore {
+    std::vector<std::pair<std::string, bool>> printed_before;
+    bool by_default{true};
+    Configuration* config{nullptr};
+    
+    RAIIQuietRestore(bool quiet, Configuration* config) 
+        : config(quiet ? nullptr : config)
+    {
+        if(not this->config) {
+            return;
+        }
+        
+        auto& values = this->config->values;
+        by_default = values.print_by_default();
+
+        values.apply([&](std::string_view key, const auto& property) {
+            const bool before = property->do_print();
+            if(before != by_default)
+                printed_before.emplace_back(key, before);
+        });
+
+        values.set_print_by_default(true);
+        values.set_all_print_values_to(true);
+    }
+    
+    ~RAIIQuietRestore() {
+        if(not config)
+            return;
+        
+        auto& values = config->values;
+        values.set_print_by_default(by_default);
+        values.set_all_print_values_to(by_default);
+        for(const auto& [key, before] : printed_before)
+            values.do_print(key, before);
+    }
+
+    RAIIQuietRestore(const RAIIQuietRestore&) = delete;
+    RAIIQuietRestore& operator=(const RAIIQuietRestore&) = delete;
+};
+
 void LoadContext::init() {
     combined.values.set_print_by_default(false);
     
@@ -254,6 +295,7 @@ void LoadContext::init() {
             if(not str.empty()) {
 #ifndef NDEBUG
                 G g(default_path.str(), quiet);
+                RAIIQuietRestore r{quiet, &combined};
 #endif
                 auto rejected = GlobalSettings::load_from_string(str, {
                     .source = default_path.str(),
@@ -391,6 +433,7 @@ void LoadContext::load_settings_from_source() {
             {
 #ifndef NDEBUG
                 G g(path.str(), quiet);
+                RAIIQuietRestore r{quiet, &combined};
 #endif
                 try {
                     sprite::Map tmp;
@@ -446,6 +489,7 @@ void LoadContext::load_settings_from_source() {
             } else {
 #ifndef NDEBUG
                 G g(path.str(), quiet);
+                RAIIQuietRestore r{quiet, &combined};
 #endif
                 try {
                     sprite::Map tmp;
@@ -618,6 +662,7 @@ void LoadContext::load_task_defaults() {
     {
 #ifndef NDEBUG
         G g(Meta::toStr(type) + "-defaults", quiet);
+        RAIIQuietRestore r{quiet || not type, &combined};
 #endif
         const sprite::Map values {
             [this](){
@@ -662,6 +707,7 @@ void LoadContext::load_settings_file() {
     {
 #ifndef NDEBUG
         G g(settings_file.str(), quiet);
+        RAIIQuietRestore r{quiet, &combined};
 #endif
         try {
             sprite::Map map;
@@ -776,7 +822,8 @@ void LoadContext::load_gui_settings() {
     /// -------------------------------------
     if(not source_map.empty()) {
 #ifndef NDEBUG
-        G g("GUI settings", quiet);
+        G g("GUI settings", quiet || source_map.empty());
+        RAIIQuietRestore r{quiet || source_map.empty(), &combined};
 #endif
         //Print("gui settings contains: ", source_map.keys());
         
@@ -958,6 +1005,7 @@ void LoadContext::estimate_meta_variables() {
     } else if(meta_video_size_empty) {
 #ifndef NDEBUG
         G g{source, quiet};
+        RAIIQuietRestore r{quiet, &combined};
 #endif
         if(info) {
             combined.values["meta_video_size"] = info->resolution;
@@ -1008,22 +1056,10 @@ void LoadContext::finalize() {
     auto keys = combined.values.keys();
     const bool q = quiet || not contains(keys, "source") || combined.at("source").value<file::PathArray>().empty_or_invalid();
     G g("FINAL CONFIG", q);
-    std::unordered_map<std::string_view, bool> printed_before;
-    bool by_default{true};
     
-    if(not q and output_map) {
-        for(auto key : output_map->config.values.keys()) {
-            bool b = combined.values.at(key)->do_print();
-            if(not b)
-                printed_before[key] = b;
-            output_map->config.values[key].get().set_do_print(true);
-        }
-        
-        if(not output_map->config.values.print_by_default()) {
-            output_map->config.values.set_print_by_default(true);
-            by_default = false;
-        }
-    }
+    /// Restore quiet properties of the target map after we're done.
+    /// But while we copy, set them to true... only if we're not directly writing to GlobalSettings.
+    RAIIQuietRestore r{q, output_map ? &output_map->config : nullptr};
 
     for(auto &key : keys) {
         try {
@@ -1043,7 +1079,21 @@ void LoadContext::finalize() {
                             combined.at(key).get().copy_to(output_map->config.values);
                         } else {
                             GlobalSettings::write([&](Configuration& config){
+                                bool by_default = config.values.print_by_default();
+                                bool before = config.values.has(key)
+                                        ? config.values[key].get().do_print()
+                                        : config.values.print_by_default();
+                                
+                                if(filename.empty()) {
+                                    if(config.values.has(key)) {
+                                        config.values[key].get().set_do_print(false);
+                                    } else {
+                                        config.values.set_print_by_default(false);
+                                    }
+                                }
                                 combined.at(key).get().copy_to(config.values);
+                                config.values[key].get().set_do_print(before);
+                                config.values.set_print_by_default(by_default);
                             });
                         }
                     }
@@ -1055,12 +1105,6 @@ void LoadContext::finalize() {
             if(output_map)
                 throw;
         }
-    }
-    
-    if(not by_default)
-        output_map->config.values.set_print_by_default(false);
-    for(auto &[key, p] : printed_before) {
-        output_map->config.values[key].get().set_do_print(p);
     }
 }
 
@@ -1277,30 +1321,13 @@ void load(LoadContext ctx) {
             ctx.combined.map["calculate_posture"] = false;
         }
     }*/
-
-    bool before;
-    if(ctx.output_map) {
-        before = ctx.output_map->config.values.print_by_default();
-        if(ctx.quiet)
-            ctx.output_map->config.values.set_print_by_default(false);
-    } else {
-        before = GlobalSettings::write([&ctx](Configuration& config){
-            bool before = config.values.print_by_default();
-            if(ctx.quiet)
-                config.values.set_print_by_default(false);
-            return before;
-        });
-    }
-    
     
     // Step 14: Finalize settings: copy combined map to GlobalSettings and preserve print state.
     ctx.finalize();
     
     //Print("current defaults = ", current_defaults.keys());
     
-    auto write_defaults = [before](Configuration& config){
-        config.values.set_print_by_default(before);
-
+    auto write_defaults = [](Configuration& config){
         // Suppress printing of transient GUI-related settings to reduce log noise.
         config.values["gui_frame"].get().set_do_print(false);
         config.values["gui_mode"].get().set_do_print(false);

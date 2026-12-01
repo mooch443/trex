@@ -204,6 +204,7 @@ void run_headless_segmenter_case(meta_encoding_t::Class encoding,
 
     GlobalSettings::write([](Configuration& config) {
         config.values.set_print_by_default(true);
+        config.values.set_all_print_values_to(true);
     });
 
     const TempWorkspace ws = make_workspace();

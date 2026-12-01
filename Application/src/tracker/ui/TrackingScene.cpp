@@ -2808,8 +2808,6 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
                     }
                     
                     auto& map = _data->tracklets.at(i);
-                    //if(map.print_by_default())
-                    //    map.set_print_by_default(false);
                     map["color"] = cmap::ColorMap::value<cmap::CMaps::viridis>(1.0 - double(i) / double(max_items));
                     map["percentage"] = 1.0 - double(i) / double(max_items); //wheel.next();
                     map["start"] = consec.at(i).start;
