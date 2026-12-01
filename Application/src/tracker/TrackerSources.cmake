@@ -387,6 +387,7 @@ set(TREX_PYTHON_STAGING_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/python/PrecomuptedDetection.cpp
     ${CMAKE_CURRENT_LIST_DIR}/python/PythonWrapper.cpp
     ${CMAKE_CURRENT_LIST_DIR}/python/Network.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/python/SAM3Preview.cpp
     ${CMAKE_CURRENT_LIST_DIR}/python/SAM3PromptState.cpp
 )
 

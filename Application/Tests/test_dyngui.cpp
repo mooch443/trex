@@ -1164,6 +1164,66 @@ TEST(DynamicGUISettingsTest, PathFieldRefreshesAfterSettingChanges) {
     EXPECT_EQ(field._dropdown->textfield()->text(), "after");
 }
 
+TEST(DynamicGUISettingsTest, OptionalPathCommitsTypedCheckpointOnEnterOrFocusLoss) {
+    sprite::Map settings;
+    const file::Path original("original.pt");
+    settings["detect_sam3_model"] = std::optional{original};
+    GUITaskQueue_t queue;
+    DrawStructure graph(640, 480);
+    LabeledPath field(&queue, "detect_sam3_model", "", original, &settings);
+    auto dropdown = field._dropdown;
+    graph.wrap_object(*dropdown);
+    graph.collect();
+    graph.select(dropdown->textfield().get());
+
+    dropdown->textfield()->set_text("sam3.p");
+    ASSERT_TRUE(graph.text_entered('t'));
+    EXPECT_EQ(settings.at("detect_sam3_model").value<std::optional<file::Path>>(), original);
+    graph.key_down(Keyboard::Return, false);
+    graph.key_up(Keyboard::Return, false);
+    EXPECT_EQ(settings.at("detect_sam3_model").value<std::optional<file::Path>>(), file::Path("sam3.pt"));
+
+    graph.select(dropdown->textfield().get());
+    dropdown->textfield()->set_text("updated.p");
+    ASSERT_TRUE(graph.text_entered('t'));
+    EXPECT_EQ(settings.at("detect_sam3_model").value<std::optional<file::Path>>(), file::Path("sam3.pt"));
+    graph.select(nullptr);
+    EXPECT_EQ(settings.at("detect_sam3_model").value<std::optional<file::Path>>(), file::Path("updated.pt"));
+}
+
+TEST(DynamicGUISettingsTest, PathDropdownNavigatesFoldersAndCommitsSelectedFile) {
+    sprite::Map settings;
+    const file::Path original("original.pt");
+    settings["path"] = original;
+    GUITaskQueue_t queue;
+    DrawStructure graph(640, 480);
+    LabeledPath field(&queue, "path", "", original, &settings);
+    auto dropdown = field._dropdown;
+    graph.wrap_object(*dropdown);
+    graph.collect();
+    graph.select(dropdown->textfield().get());
+    dropdown->set_opened(true);
+
+    const file::Path folder(TREX_TEST_FOLDER);
+    const auto folder_text = folder.str() + file::Path::os_sep();
+    dropdown->textfield()->set_text("Test");
+    ASSERT_TRUE(graph.text_entered('s'));
+    dropdown->set_items({Dropdown::TextItem{folder_text}});
+    dropdown->before_draw();
+    dropdown->select_item(Dropdown::RawIndex{0});
+    graph.key_down(Keyboard::Return, false);
+    graph.key_up(Keyboard::Return, false);
+    EXPECT_EQ(settings.at("path").value<file::Path>(), original);
+    EXPECT_EQ(dropdown->text(), folder_text);
+    EXPECT_TRUE(dropdown->textfield()->selected());
+
+    const auto file = folder / "test_dyngui.cpp";
+    dropdown->set_items({Dropdown::TextItem{file.str()}});
+    dropdown->before_draw();
+    dropdown->list().select_item(0);
+    EXPECT_EQ(settings.at("path").value<file::Path>(), file);
+}
+
 TEST(DynamicGUISettingsTest, FilenameFieldDisplaysUnquotedValues) {
     sprite::Map settings;
     settings["filename"] = file::Filename("first clip.pv");

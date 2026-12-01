@@ -11,6 +11,7 @@
 #include <python/BackgroundSubtraction.h>
 #include <python/PipelineRegistry.h>
 #include <python/PythonWrapper.h>
+#include <python/SAM3.h>
 #include <video/AveragingAccumulator.h>
 #include <video/VideoSource.h>
 #include <misc/ranges.h>
@@ -93,6 +94,8 @@ struct DetectionPreview::Data {
         }
 
         if(model) {
+            if(model->type == ObjectDetectionType::sam3)
+                SAM3::is_preview() = false;
             backend(model->type)->deinit();
             model.reset();
             configs.clear();
@@ -146,6 +149,8 @@ struct DetectionPreview::Data {
 
             model = key;
             try {
+                if(type == ObjectDetectionType::sam3)
+                    SAM3::is_preview() = true;
                 configs = hooks->init();
             } catch(...) {
                 unload();

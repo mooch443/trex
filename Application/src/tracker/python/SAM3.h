@@ -38,6 +38,9 @@ struct TREX_EXPORT SAM3 {
     /** Register the backend pipeline and initialize the Python SAM3 module. */
     static void init();
 
+    /** Set by the settings pane while it owns the SAM3 detector. */
+    static std::atomic_bool& is_preview();
+
     /** Tear down the backend pipeline and unload the Python SAM3 module. */
     static void deinit();
     

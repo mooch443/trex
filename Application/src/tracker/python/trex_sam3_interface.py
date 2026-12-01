@@ -80,6 +80,7 @@ class Sam3VideoSession:
     active_texts: list[str] = field(default_factory=list)
     duplicate_mask_iou: float | None = 0.95
     timeline_slack: int = 10
+    preview: bool = False
 
     def set_conf_threshold(self, conf: float) -> float:
         """Update the confidence threshold used for future predictions."""
@@ -760,15 +761,17 @@ def _suppress_near_duplicate_masks(
 
 def _run_one_frame(
     session: Sam3VideoSession,
-    frame_index: int,
+    source_frame_index: int,
     image: npt.NDArray[np.uint8],
     prompt_state: PromptState,
     geometry: object,
 ) -> "TRex.Result":
     """Run one frame through the active SAM3 video predictor runtime."""
     _sync_runtime_settings(session)
-    # A rewind starts a new forward pass. Tracker memory belongs to the previous pass.
-    if session.last_processed_frame is not None and frame_index < session.last_processed_frame:
+    # Each preview tile has a one-image timeline. Its result keeps the source frame index.
+    frame_index = 0 if session.preview else source_frame_index
+    # A rewind also starts a new forward pass. Tracker memory belongs to the previous pass.
+    if session.preview or (session.last_processed_frame is not None and frame_index < session.last_processed_frame):
         session.reset_runtime(frame_index)
     else:
         session._ensure_runtime_capacity(frame_index)
@@ -819,11 +822,11 @@ def _run_one_frame(
             )
         else:
             session.last_processed_frame = frame_index
-            return _empty_result(frame_index)
+            return _empty_result(source_frame_index)
 
     if output is None:
         session.last_processed_frame = frame_index
-        return _empty_result(frame_index)
+        return _empty_result(source_frame_index)
 
     masks_np, conf_np, cls_np = _postprocess_video_output(session, output, image)
     keep_indices = None
@@ -831,11 +834,11 @@ def _run_one_frame(
         keep_indices = _select_masks_matching_points(masks_np, image.shape[:2], prompt_state.points)
         if keep_indices.size == 0:
             session.last_processed_frame = frame_index
-            return _empty_result(frame_index)
+            return _empty_result(source_frame_index)
 
     session.last_processed_frame = frame_index
     return _build_result(
-        frame_index=frame_index,
+        frame_index=source_frame_index,
         geometry=geometry,
         image_shape=image.shape[:2],
         masks_np=masks_np,
@@ -927,6 +930,7 @@ def create_session(request: Mapping[str, object]) -> CreateSessionResponse:
         conf=float(overrides["conf"]),
         timeline_capacity=explicit_video_capacity,
         duplicate_mask_iou=_resolve_iou_threshold(request),
+        preview=bool(request.get("preview", False)),
     )
 
     video_capacity_text = str(explicit_video_capacity) if explicit_video_capacity is not None else f"adaptive(+{_SESSION.timeline_slack})"

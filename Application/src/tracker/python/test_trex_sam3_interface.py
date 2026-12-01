@@ -368,6 +368,24 @@ class Sam3InterfaceTest(unittest.TestCase):
         self.assertEqual(len(result0.masks), 1)
         self.assertEqual(len(result1.masks), 1)
 
+    def test_preview_discards_prompts_between_frames_and_tiles(self):
+        self.create_session(preview=True)
+        prompted = sam3.predict_frame(self.frame_input(20, [text_prompt("fish")]))[0]
+        self.assertEqual(len(prompted.masks), 1)
+
+        # The prompt was cleared for the next frame. Only its second tile has a box prompt.
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+        tiles = FakeSam3Input(
+            [image, image, image], [21, 21, 21],
+            [FakeOffset(), FakeOffset(), FakeOffset()], [FakeScale(), FakeScale(), FakeScale()],
+            [[], [box_prompt(0.1, 0.1, 0.4, 0.4)], []],
+        )
+        first, prompted_tile, last = sam3.predict_frame(tiles)
+        self.assertEqual(len(first.masks), 0)
+        self.assertEqual(len(prompted_tile.masks), 1)
+        self.assertEqual(len(last.masks), 0)
+        self.assertEqual(prompted_tile.frame_index, 21)
+
     def test_rewinding_video_discards_future_tracking_state(self):
         self.create_session()
         tracked = sam3.predict_frame(self.frame_input(24, [text_prompt("whaleshark")]))[0]

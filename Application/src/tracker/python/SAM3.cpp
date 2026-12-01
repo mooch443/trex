@@ -52,6 +52,7 @@ void SAM3::reinit(track::ModuleProxy& proxy) {
         })},
         {"conf", static_cast<float>(READ_SETTING(detect_conf_threshold, Float2_t))},
         {"half", true},
+        {"preview", is_preview().load()},
         {"verbose", true}
     };
 
