@@ -420,6 +420,7 @@ target_link_libraries(test_threadpool PUBLIC
         pv)
 
 target_link_libraries(test_tiling PUBLIC
+        tracker_gui
         tracker_ml
         tracker_tracking
         tracker_misc

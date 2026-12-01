@@ -358,11 +358,12 @@ std::optional<DetectionPreview::Result> DetectionPreview::preprocess(Frame_t ind
         return std::nullopt;
     }
 
-    _data->used = true;
     try {
         std::optional<Result> result;
 
         Python::schedule([&] -> void {
+            // Once the worker starts, close() must wait for it before releasing any backend.
+            _data->used = true;
             if(_data->closed || _data->source.get() != path || detection_type() != type)
                 return;
 

@@ -17,6 +17,7 @@
 #include <core/TileBuffers.h>
 #include <processing/ResizeImage.h>
 #include <ui/Coordinates.h>
+#include <ui/DetectionPreview.h>
 
 #include <opencv2/core.hpp>
 
@@ -1453,6 +1454,20 @@ TEST(ImageResizeTest, LetterboxReusesDestinationAllocationForMatchingTargetSize)
     (void)resize_image_into(source, Size2(8, 8), dst, ImageResizeMode::letterbox);
 
     EXPECT_EQ(dst.data, first_data);
+}
+
+TEST(DetectionPreviewTest, SettingsCanCloseWhenPythonCannotStart) {
+    FakePythonImplScope scope;
+    FakePythonImplScope::install(scope);
+    resetGlobalSettings();
+    scope.init_error = "Preview interpreter unavailable";
+    SETTING(detect_type) = detect::ObjectDetectionType_t{detect::ObjectDetectionType::yolo};
+
+    const auto camera = file::PathArray::from_input("webcam");
+    DetectionPreview preview(camera);
+    preview.set_source(camera);
+    EXPECT_FALSE(preview.preprocess(0_f, cv::Mat::zeros(8, 8, CV_8UC3)));
+    EXPECT_NO_THROW(preview.close());
 }
 
 TEST(PythonWrapperShutdownTest, DeinitFailsQueuedTasksInsteadOfLeavingThemPending) {
