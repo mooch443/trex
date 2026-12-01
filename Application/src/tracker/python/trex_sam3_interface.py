@@ -453,9 +453,9 @@ def _collect_prompt_state(prompt_list: Sequence[object]) -> PromptState:
             continue
         raise ValueError(f"Unsupported SAM3 prompt type: {ptype}")
 
-    _session_log(
-        f"received_prompts texts={len(texts)} boxes={len(boxes)} points={len(points)}"
-    )
+    #_session_log(
+    #    f"received_prompts texts={len(texts)} boxes={len(boxes)} points={len(points)}"
+    #)
 
     return PromptState(
         texts=texts,

@@ -420,43 +420,6 @@
     },
 
     {
-      "type":"list",
-      "initial_pos":"[{-:{window_size.x}:10},100]",
-      "origin":[1,0],
-      "var":"{global_history}",
-      "z-index": 5,
-      "list":{
-        "size":"[400,200]",
-        "fill":[25,25,25,220],
-        "line":[120,120,120,220]
-      },
-      "label":{
-        "fill":[40,40,40,220],
-        "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
-        "font":{"size":0.6},
-        "text":"History",
-        "corners":["left"]
-      },
-      "item":{
-        "color":[60,60,60,100],
-        "pad":[8,0],
-        "font":{"size":0.6,"align":"vcenter"}
-      },
-      "corners":["bottom","topleft"],
-      "clickable":true,
-      "foldable":false,
-      "folded":false,
-
-      "template":{
-        "text":"<small>{shorten:{i}:65}</small>",
-        "action":"test",
-        "tooltip":"{shorten:{i}:1000}"
-      },
-      "modules":["draggable"]
-
-    },
-
-    {
       "type": "each",
       "var": "{detect_annotations:1}",
       "as":"a",
