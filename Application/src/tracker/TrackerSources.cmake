@@ -352,6 +352,7 @@ set(TREX_PYTHON_STAGING_PUBLIC_HEADERS
     ${CMAKE_CURRENT_LIST_DIR}/python/OverlayedVideo.h
     ${CMAKE_CURRENT_LIST_DIR}/python/PipelineRegistry.h
     ${CMAKE_CURRENT_LIST_DIR}/python/PrecomuptedDetection.h
+    ${CMAKE_CURRENT_LIST_DIR}/python/SAM3Preview.h
     ${CMAKE_CURRENT_LIST_DIR}/python/SAM3InteractiveSession.h
     ${CMAKE_CURRENT_LIST_DIR}/python/SAM3PromptState.h
     ${CMAKE_CURRENT_LIST_DIR}/python/PythonWrapper.h

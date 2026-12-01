@@ -1,4 +1,5 @@
 #include "SAM3.h"
+#include "SAM3Preview.h"
 
 #include <core/DetectionTypes.h>
 #include <python/PythonWrapper.h>
@@ -52,7 +53,7 @@ void SAM3::reinit(track::ModuleProxy& proxy) {
         })},
         {"conf", static_cast<float>(READ_SETTING(detect_conf_threshold, Float2_t))},
         {"half", true},
-        {"preview", is_preview().load()},
+        {"preview", detect::sam3::is_preview().load()},
         {"verbose", true}
     };
 
