@@ -614,7 +614,7 @@ std::string start_converting(std::future<void>& f) {
     segmenter.start_over().set(true);
     
     Print("Loading source = ",
-          utils::ShortenText(READ_SETTING(source, file::PathArray).toStr(), 1000));
+          no_quotes(utils::ShortenText(READ_SETTING(source, file::PathArray).toStr(), 1000)));
     
     bar.set_progress(0);
     

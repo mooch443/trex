@@ -940,7 +940,7 @@ void LoadContext::estimate_meta_variables() {
         if(success) {
 #ifndef NDEBUG
             if(not quiet)
-                Print("// Successfully found meta_source_path at ", combined.values["meta_source_path"].value<file::PathArray>());
+                Print("// Successfully found meta_source_path at ", no_quotes(utils::ShortenText(combined.values["meta_source_path"].value<file::PathArray>().toStr(), 250)));
 #endif
         } else if(not quiet && not original.empty_or_invalid()) {
             FormatWarning("Was unable to find meta_source_path video, tried ", tests);
@@ -1006,7 +1006,24 @@ void LoadContext::estimate_meta_variables() {
 void LoadContext::finalize() {
     /// --------------------------------------
     auto keys = combined.values.keys();
-    G g("FINAL CONFIG", quiet || not contains(keys, "source") || combined.at("source").value<file::PathArray>().empty_or_invalid());
+    const bool q = quiet || not contains(keys, "source") || combined.at("source").value<file::PathArray>().empty_or_invalid();
+    G g("FINAL CONFIG", q);
+    std::unordered_map<std::string_view, bool> printed_before;
+    bool by_default{true};
+    
+    if(not q and output_map) {
+        for(auto key : output_map->config.values.keys()) {
+            bool b = combined.values.at(key)->do_print();
+            if(not b)
+                printed_before[key] = b;
+            output_map->config.values[key].get().set_do_print(true);
+        }
+        
+        if(not output_map->config.values.print_by_default()) {
+            output_map->config.values.set_print_by_default(true);
+            by_default = false;
+        }
+    }
 
     for(auto &key : keys) {
         try {
@@ -1038,6 +1055,12 @@ void LoadContext::finalize() {
             if(output_map)
                 throw;
         }
+    }
+    
+    if(not by_default)
+        output_map->config.values.set_print_by_default(false);
+    for(auto &[key, p] : printed_before) {
+        output_map->config.values[key].get().set_do_print(p);
     }
 }
 
