@@ -368,6 +368,14 @@ class Sam3InterfaceTest(unittest.TestCase):
         self.assertEqual(len(result0.masks), 1)
         self.assertEqual(len(result1.masks), 1)
 
+    def test_rewinding_video_discards_future_tracking_state(self):
+        self.create_session()
+        tracked = sam3.predict_frame(self.frame_input(24, [text_prompt("whaleshark")]))[0]
+        self.assertEqual(len(tracked.masks), 1)
+
+        restarted = sam3.predict_frame(self.frame_input(0, []))[0]
+        self.assertEqual(len(restarted.masks), 0)
+
     def test_frame_local_bbox_persists_forward(self):
         self.create_session()
 

@@ -37,12 +37,11 @@ AnimatedBackground::AnimatedBackground(Image::Ptr&& image, const pv::File* video
         _video_offset = 0;
     }
     
-    for(auto &[test, offset] : result.tests) {
-        const auto source = file::PathArray::from_input(test);
+    for(auto &[source, offset] : result.tests) {
         if(auto result = VideoSource::TestVideoSource(source);
            not result)
         {
-            FormatError("Cannot open ", test, ": ", no_quotes(result.error()));
+            FormatError("Cannot open ", source, ": ", no_quotes(result.error()));
             continue;
         }
         
@@ -100,13 +99,13 @@ BackgroundVideoConfig AnimatedBackground::configure_video_source(const pv::File 
     BackgroundVideoConfig result;
     
     const auto video_conversion_range = READ_SETTING_WITH_DEFAULT(video_conversion_range, Range<long_t>(-1, -1));
-    const std::string meta_source_path = READ_SETTING_WITH_DEFAULT(meta_source_path, std::string{});
+    const auto meta_source_path = READ_SETTING_WITH_DEFAULT(meta_source_path, file::PathArray{});
     std::optional<int> offset;
     
     if(video_conversion_range.start > -1)
         offset = video_conversion_range.start;
 
-    std::string meta_source_path_from_video;
+    file::PathArray meta_source_path_from_video;
     std::optional<int> video_offset_from_video;
     std::optional<file::Path> video_output_dir;
     file::RelativePath video_prefix_path;
@@ -127,21 +126,25 @@ BackgroundVideoConfig AnimatedBackground::configure_video_source(const pv::File 
         }
         
         if(video->header().source) {
-            meta_source_path_from_video = video->header().source.value();
+            try {
+                meta_source_path_from_video = file::PathArray::from_input(*video->header().source);
+            } catch(const std::exception& ex) {
+                FormatWarning("Cannot parse background video source ", *video->header().source, ": ", ex.what());
+            }
             
             if(video->header().conversion_range.start) {
                 video_offset_from_video = video->header().conversion_range.start.value();
             }
             
         } else {
-            /*if ((meta_source_path.empty() || (not combined.map.has("meta_source_path") || meta_source_path == combined.map.at("meta_source_path").value<std::string>()))
+            /*if ((meta_source_path.empty_or_invalid() || (not combined.map.has("meta_source_path") || meta_source_path == combined.map.at("meta_source_path").value<file::PathArray>()))
              && combined.map.has("meta_video_scale"))
              {
              _source_scale = combined.map.at("meta_video_scale").value<float>();
              }*/
             
             if (combined.has("meta_source_path")) {
-                meta_source_path_from_video = combined.at("meta_source_path").value<std::string>();
+                meta_source_path_from_video = combined.at("meta_source_path").value<file::PathArray>();
             }
             auto range = combined.values.value_with_default("video_conversion_range", Range<long_t>(-1, -1));
             if(range.start > -1)
@@ -161,23 +164,16 @@ BackgroundVideoConfig AnimatedBackground::configure_video_source(const pv::File 
         offset = video_offset_from_video;
 
     for(bool from_video : {false, true}) {
-        const auto& text = from_video ? meta_source_path_from_video : meta_source_path;
-        if(text.empty() || settings::is_camera_source(text))
+        const auto& source = from_video ? meta_source_path_from_video : meta_source_path;
+        if(source.empty_or_invalid() || settings::is_camera_source(source))
             continue;
         const auto source_offset = from_video ? video_offset_from_video : offset;
-        file::PathArray source;
-        try {
-            source = file::PathArray::from_input(text);
-        } catch(const std::exception& ex) {
-            FormatWarning("Cannot parse background video source ", text, ": ", ex.what());
-            continue;
-        }
-        result.tests.emplace(text, source_offset);
+        result.tests.emplace(source, source_offset);
         const auto expression = source.expression();
         if(not expression && not source.has_single_match()) {
             const auto input = file::DataLocation::parse("input", source);
             if(not input.empty())
-                result.tests.emplace(input.toStr(), source_offset);
+                result.tests.emplace(input, source_offset);
             continue;
         }
 
@@ -214,7 +210,7 @@ BackgroundVideoConfig AnimatedBackground::configure_video_source(const pv::File 
             }
         }
         for(const auto& path : candidates) {
-            result.tests.emplace(expression ? path.str() : file::PathArray::from_files({path}).toStr(), source_offset);
+            result.tests.emplace(expression ? file::PathArray::from_input(path.str()) : file::PathArray::from_file(path), source_offset);
         }
     }
     

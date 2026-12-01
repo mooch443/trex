@@ -13,7 +13,7 @@ test('known fields depend on the owning control even when type comes last', () =
     assert.deepEqual(fields('{"text":"Run","action":"go","radius":2,"on_text_changed":"go","type":"button"}'),
         ['text', 'action', 'type']);
     assert.deepEqual(fields('{"type":"textfield","text":"","on_text_changed":"go","placeholder":"hint"}'),
-        ['type', 'text', 'on_text_changed']);
+        ['type', 'text', 'on_text_changed', 'placeholder']);
     assert.deepEqual(fields('{"type":"circle","radius":2,"text":"no","pos":[0,0]}'),
         ['type', 'radius', 'pos']);
     assert.deepEqual(fields('{"type":"custom_widget","text":"custom","radius":2}'), []);

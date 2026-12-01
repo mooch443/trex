@@ -69,6 +69,10 @@ if(auto region_model = detect::yolo::current_region_model_path();
      outside the build tree.
 
 ### Dynamic GUI capabilities in this repo
+- When changing layout syntax or control fields, update the matching tokenizer
+  or field definitions in `tools/vscode-commons-layout/`. Repackage the extension
+  after these changes or after adding or renaming TRex settings so its parameter
+  suggestions reflect the current registrations.
 - Layout files use a top-level `"objects"` array plus optional `"defaults"`.
   Most TRex layouts live beside `Application/src/tracker/tracking_layout.json`
   and are good references for production patterns.

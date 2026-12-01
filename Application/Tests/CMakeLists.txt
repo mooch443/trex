@@ -635,6 +635,7 @@ trex_prepend_test_path(test-tracking-export-e2e trex_check_python)
 set_tests_properties(test-tracking-export-e2e PROPERTIES TIMEOUT 600)
 add_test(NAME test-tracking-filename-resolution COMMAND test_tracking_filename_resolution
     "--gtest_filter=-PathTable/*:OutputSettingsDelta/*:OutputSettingsRoundTripTest.*")
+trex_prepend_test_path(test-tracking-filename-resolution trex_check_python)
 add_test(NAME test-path-resolution-rules COMMAND test_tracking_filename_resolution
     "--gtest_filter=PathTable/*")
 add_test(NAME test-output-settings-delta COMMAND test_tracking_filename_resolution
@@ -644,16 +645,15 @@ add_test(NAME test-output-settings-round-trip COMMAND test_tracking_filename_res
     "--gtest_filter=OutputSettingsRoundTripTest.*")
 set_tests_properties(test-output-settings-round-trip PROPERTIES DEPENDS test-output-settings-delta)
 add_test(NAME test-pvinfo-blob-detail-quiet
-    COMMAND $<TARGET_FILE:pvinfo>
-        -i "${CMAKE_SOURCE_DIR}/../videos/test.pv"
-        -blob_detail
-        -quiet
+    COMMAND ${CMAKE_COMMAND}
+        "-DPVINFO_EXECUTABLE=$<TARGET_FILE:pvinfo>"
+        "-DPVINFO_INPUT=${CMAKE_SOURCE_DIR}/../videos/test.pv"
+        "-DPVINFO_OPTION=-blob_detail"
+        "-DEXPECTED_OUTPUT=bytes .* of blob data"
+        "-DUNEXPECTED_OUTPUT=Finding blobs"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_pvinfo_report.cmake"
 )
-set_tests_properties(test-pvinfo-blob-detail-quiet PROPERTIES
-    PASS_REGULAR_EXPRESSION "bytes .* of blob data"
-    FAIL_REGULAR_EXPRESSION "Finding blobs"
-    TIMEOUT 180
-)
+set_tests_properties(test-pvinfo-blob-detail-quiet PROPERTIES TIMEOUT 180)
 add_test(NAME test-pvinfo-ffmpeg-support-quiet
     COMMAND ${CMAKE_COMMAND}
         "-DPVINFO_EXECUTABLE=$<TARGET_FILE:pvinfo>"

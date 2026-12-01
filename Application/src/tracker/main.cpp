@@ -170,7 +170,7 @@ void check_pause() {
 
 void launch_gui(std::future<void>& f) {
     gui::dyn::LabeledPathArray::set_literal_value_filter([](std::string_view parameter, std::string_view text) {
-        return parameter == "source" && settings::is_camera_source(text);
+        return is_in(parameter, "source", "meta_source_path") && settings::is_camera_source(text);
     });
     IMGUIBase base(cmn::settings::window_title(), {1024,850}, [&, ptr = &base](DrawStructure&)->bool {
         UNUSED(ptr);
@@ -807,7 +807,7 @@ int main(int argc, char**argv) {
         else if(key == "source")
             Print("Changed source to ", READ_SETTING(source, file::PathArray));
         else if(key == "meta_source_path")
-            Print("Changed meta_source_path to ", READ_SETTING(meta_source_path, std::string));
+            Print("Changed meta_source_path to ", READ_SETTING(meta_source_path, file::PathArray));
         else if(key == "filename")
             Print("Changed filename to ", READ_SETTING(filename, file::Filename).path());
         else if(key == "detect_type")

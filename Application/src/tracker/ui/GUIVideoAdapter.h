@@ -44,7 +44,7 @@ private:
 public:
     GUIVideoAdapter(const file::PathArray& array, IMGUIBase* queue, std::function<void(VideoInfo)> callback);
     
-    ~GUIVideoAdapter();
+    virtual ~GUIVideoAdapter();
     
     void update() override;
     

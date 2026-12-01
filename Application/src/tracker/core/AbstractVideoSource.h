@@ -19,17 +19,17 @@ using UnexpectedError_t = std::string;
 
 /// \brief Result of the preprocessing stage (resize/convert/undistort, etc.).
 ///
-/// Bundles together the frame index, the low-level image buffer (usually GPU-backed),
-/// and an optional high-level `Image` wrapper. This is what downstream components
-/// consume right before running inference.
+/// Bundles the frame index, the preprocessed matrix, and an optional `Image` copy
+/// for downstream components to consume before inference.
 struct PreprocessedFrame {
     /// Logical *pipeline* frame index (post-source).
     /// The original decode index from the source can differ; consumers that need it
     /// should read it from the owning wrapper (e.g. `PPFrame::source_index()`).
     Frame_t index;
-    /// Backing image buffer holding the preprocessed pixels (typically GPU memory).
+    /// Matrix holding the preprocessed pixels.
     useMatPtr_t buffer;
-    /// Pooled high-level `Image` wrapper associated with `buffer` (may be null).
+    /// Optional pooled `Image` with its own copy of the pixels from `buffer`.
+    /// Either buffer can be moved or recycled independently.
     Image::Ptr ptr;
 };
 

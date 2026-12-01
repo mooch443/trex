@@ -54,6 +54,7 @@ set_defaults_for(detect::ObjectDetectionType_t detect_type,
         
         const sprite::Map values {
             "track_threshold", 15,
+            "detect_threshold", 15,
             "track_posture_threshold", 15,
             "track_background_subtraction", true,
             "calculate_posture", true,
@@ -324,24 +325,25 @@ void LoadContext::init_filename() {
         /// we did get a source as function parameter,
         /// which means this is to be prioritized. set
         /// it in the target map
-        const std::string expression(source.expression().value_or(""));
         const bool camera = is_camera_source(source);
         auto resolved = camera ? source : file::DataLocation::parse("input", source, &combined.values);
         const bool has_files = not camera && not resolved.empty();
 
         // Keep an unmatched expression in settings so the source editor can show it.
-        combined.values["source"] = has_files ? resolved : source;
-        source = std::move(resolved);
+        const auto& selected = has_files ? resolved : source;
+        combined.values["source"] = selected;
         set_config_if_different("source", combined.values);
         
         if(not contains(exclude.toVector(), "meta_source_path")) {
             /// dont accidentally promote .pv files to "source" out of desparation
-            const bool contains_pv = has_files ? source.any_files_are("pv") : file::Path(expression).has_extension("pv");
+            const bool contains_pv = has_files ? selected.any_files_are("pv")
+                                               : file::Path(selected.expression().value_or("")).has_extension("pv");
             if(not contains_pv) {
-                combined.values["meta_source_path"] = has_files ? source.toStr() : expression;
+                combined.values["meta_source_path"] = selected;
                 set_config_if_different("meta_source_path", combined.values);
             }
         }
+        source = std::move(resolved);
     }
     
     /// ---------------------------------------------------------------------
@@ -686,21 +688,19 @@ void LoadContext::load_settings_file() {
             deprecations().warn_deprecated(settings_file.str(), cmn::extract_keys(rejected));
             
             if(rejected.contains("meta_source_path")) {
-                sprite::Map tmp;
-                tmp["meta_source_path"] = Meta::fromStr<std::string>(std::string(rejected.at("meta_source_path")));
-                if(not set_config_if_different("meta_source_path", tmp)
+                if(not set_config_if_different("meta_source_path", map)
                    && not quiet)
                 {
 #ifndef NDEBUG
-                    Print("// meta_source_path = ",no_quotes(tmp.at("meta_source_path").value<std::string>())," not set");
+                    Print("// meta_source_path = ", map.at("meta_source_path").value<file::PathArray>(), " not set");
 #endif
                 }
                 
                 if(output_map) {
-                    tmp.at("meta_source_path").get().copy_to(output_map->current_defaults_with_config);
+                    map.at("meta_source_path").get().copy_to(output_map->current_defaults_with_config);
                 } else {
                     GlobalSettings::write([&](sprite::Map&, sprite::Map& with_config) {
-                        tmp.at("meta_source_path").get().copy_to(with_config);
+                        map.at("meta_source_path").get().copy_to(with_config);
                     });
                 }
             }
@@ -893,11 +893,9 @@ void LoadContext::estimate_meta_variables() {
         }
     }
     
-    if(auto value = combined.values.at("meta_source_path");
-       value.valid() && not source.resolves_to_empty() && not value.value<std::string>().empty()
-       && not is_camera_source(value.value<std::string>()))
+    if(auto original = combined.values.value_with_default("meta_source_path", file::PathArray{});
+       not original.empty_or_invalid() && not is_camera_source(original) && not source.resolves_to_empty())
     {
-        const auto original = file::PathArray::from_input(value.value<std::string>());
         const auto expression = original.expression();
         std::vector tests{original};
         if(expression || original.has_single_match()) {
@@ -920,7 +918,7 @@ void LoadContext::estimate_meta_variables() {
                 
                 try {
                     VideoSource video(input);
-                    combined.values["meta_source_path"] = input.toStr();
+                    combined.values["meta_source_path"] = input;
 
                     if(is_in(task, TRexTask_t::convert, TRexTask_t::none)
                        && not info && (source.needs_resolving() || not source.any_files_are("pv"))) /// only replace invalid raw input
@@ -942,7 +940,7 @@ void LoadContext::estimate_meta_variables() {
         if(success) {
 #ifndef NDEBUG
             if(not quiet)
-                Print("// Successfully found meta_source_path at ", combined.values["meta_source_path"].value<std::string>());
+                Print("// Successfully found meta_source_path at ", combined.values["meta_source_path"].value<file::PathArray>());
 #endif
         } else if(not quiet && not original.empty_or_invalid()) {
             FormatWarning("Was unable to find meta_source_path video, tried ", tests);
@@ -1191,8 +1189,8 @@ void load(LoadContext ctx) {
         } else if(key == "filename") {
             Print("Changed filename to ", ctx.combined.values.at("filename"));
         } else if(key == "meta_source_path") {
-            auto path = ctx.combined.values.at("meta_source_path").value<std::string>();
-            if(path.contains(".pv")) {
+            auto path = ctx.combined.values.at("meta_source_path").value<file::PathArray>();
+            if(path.resolve_if().any_files_are("pv")) {
                 Print("We have a .pv in ", path);
             }
             Print("Changed meta_source_path to ", ctx.combined.values.at("meta_source_path"));

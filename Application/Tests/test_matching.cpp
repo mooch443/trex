@@ -1472,6 +1472,25 @@ TEST_P(TestPairing, TestOrder) {
     initialize.operator()(table_->switch_order);
 }
 
+TEST(TestLines, IsolatedPixelsUseTheSameStorageInSparseAndCrowdedRows) {
+    cv::Mat frame = cv::Mat::zeros(3, 1024, CV_8UC1);
+    frame.at<uchar>(0, 0) = 255;
+    for(int x = 0; x < frame.cols; x += 2)
+        frame.at<uchar>(2, x) = 255;
+
+    CPULabeling::DLList list;
+    auto blobs = CPULabeling::run(list, frame);
+    ASSERT_EQ(blobs.size(), 513u);
+
+    // The cache retains the line and pixel-pointer allocations after labeling.
+    const auto& components = list.cache()._brotos;
+    ASSERT_EQ(components.size(), blobs.size());
+    for(const auto& component : components) {
+        EXPECT_EQ(component->lines().capacity(), components.front()->lines().capacity());
+        EXPECT_EQ(component->pixel_starts().capacity(), components.front()->pixel_starts().capacity());
+    }
+}
+
 TEST(TestLines, Threshold) {
     SETTING(track_background_subtraction) = false;
     

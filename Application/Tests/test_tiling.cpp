@@ -1643,8 +1643,9 @@ TEST(YoloReceiveTest, NonMergeSingleTileInstanceMaskRoutesThroughProcessInstance
     data.tiles.emplace_back(track::SourceRect(0, 0, 160, 160));
     data.image->set_index(0);
 
+    // The mask includes the last row and column of the source image.
     auto boxes = makeBoxes({
-        {40.f, 40.f, 80.f, 80.f, 0.9f, 1.f}
+        {120.f, 120.f, 160.f, 160.f, 0.9f, 1.f}
     });
     std::vector<track::detect::MaskData> masks;
     masks.emplace_back(makeOwnedMaskData(
@@ -1665,7 +1666,7 @@ TEST(YoloReceiveTest, NonMergeSingleTileInstanceMaskRoutesThroughProcessInstance
     ASSERT_EQ(data.frame.n(), 1u);
     ASSERT_FALSE(data.frame.mask().empty());
     EXPECT_EQ(exclusiveLineBounds(*data.frame.mask().front()),
-              (std::array<int, 4>{40, 40, 80, 80}));
+              (std::array<int, 4>{120, 120, 160, 160}));
     ASSERT_FALSE(data.predictions.empty());
     EXPECT_FLOAT_EQ(data.predictions.front().p, 0.9f);
     EXPECT_EQ(data.predictions.front().clid, 1u);

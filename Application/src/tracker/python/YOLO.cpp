@@ -765,10 +765,10 @@ std::optional<std::tuple<SegmentationData::Assignment, blob::Pair>> YOLO::proces
     // Extract bounding box from the detection row
     Bounds bounds = row.box;
 
-    //assert(bounds.x < mask.mat.cols && bounds.y < mask.mat.rows);
-    assert(bounds.x < w && bounds.y < h);
-    assert(bounds.x + bounds.width <= w);
-    assert(bounds.y + bounds.height <= h);
+    // Box ends are exclusive. A mask touching an image edge can end at cols or rows.
+    assert(bounds.x < r3.cols && bounds.y < r3.rows);
+    assert(bounds.x + bounds.width <= r3.cols);
+    assert(bounds.y + bounds.height <= r3.rows);
     return process_instance_image(list, w, h, r3, row, bounds, mask.mat, settings);
 }
 

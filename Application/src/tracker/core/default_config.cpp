@@ -773,7 +773,7 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
                 }}}
             }
         }});
-        CONFIG("meta_source_path", std::string(""), "Path of the original video file for conversions (saved as debug info).", LOAD);
+        CONFIG("meta_source_path", file::PathArray(), "Original conversion source (a video path, pattern, ordered file list, or camera name), saved as recording metadata.", LOAD);
         CONFIG("meta_species", std::string(""), "Name of the species used.");
         CONFIG("meta_age_days", long_t(-1), "Age of the individuals used in days.");
         CONFIG("meta_conditions", std::string(""), "Treatment name.");
@@ -944,8 +944,9 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         CONFIG("tracklet_punish_speeding", true, "Sometimes individuals might be assigned to blobs that are far away from the previous position. This could indicate wrong assignments, but not necessarily. If this variable is set to true, tracklets will end whenever high speeds are reached, just to be on the safe side. For scenarios with lots of individuals (and no recognition) this might spam yellow bars in the timeline and may be disabled.");
         CONFIG("track_consistent_categories", false, "Utilise categories (if present) when tracking. This may break trajectories in places with imperfect categorization, but only applies once categories have been applied.");
         CONFIG("track_max_individuals", uint32_t(1024), "The maximal number of individual that are assigned at the same time (infinite if set to zero). If the given number is below the actual number of individual, then only a (random) subset of individual are assigned and a warning is shown.");
-        CONFIG("detect_size_filter", SizeFilters(), "During video conversion, detections whose effective area (`num_pixels * cm_per_pixel^2`) falls outside this range are discarded and are not stored in the PV file. If empty, no detections are filtered by size. Reconversion is required to recover detections rejected here.");
-        CONFIG("track_size_filter", SizeFilters(), "During tracking, a blobs effective area is `num_pixels * cm_per_pixel^2`. Objects below the lower bound are recognized as noise; blobs above the upper bound are candidates for splitting. Press `D` to inspect blobs in RAW view, where filtered blob labels show the rejection reason in brackets.");
+        const SizeFilters size_filter_example({Ranged(0.1, 1.0)});
+        CONFIG("detect_size_filter", SizeFilters(), "During video conversion, detections whose effective area (`num_pixels * cm_per_pixel^2`) falls outside this range are discarded and are not stored in the PV file. If empty, no detections are filtered by size. Reconversion is required to recover detections rejected here.", PUBLIC, {size_filter_example});
+        CONFIG("track_size_filter", SizeFilters(), "During tracking, a blobs effective area is `num_pixels * cm_per_pixel^2`. Objects below the lower bound are recognized as noise; blobs above the upper bound are candidates for splitting. Press `D` to inspect blobs in RAW view, where filtered blob labels show the rejection reason in brackets.", PUBLIC, {size_filter_example});
         CONFIG("blob_split_max_shrink", float(0.2), "The minimum percentage of the starting blob size (after thresholding), that a blob is allowed to be reduced to during splitting. If this value is set too low, the program might start recognizing parts of individual as other individual too quickly.");
         CONFIG("blob_split_global_shrink_limit", float(0.2), "The minimum percentage of the minimum in `track_size_filter`, that a blob is allowed to be reduced to during splitting. If this value is set too low, the program might start recognizing parts of individual as other individual too quickly.");
         CONFIG("blob_split_algorithm", blob_split_algorithm_t::threshold, "The default splitting algorithm used to split objects that are too close together.");
@@ -1518,7 +1519,7 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
                     });
                 }
                 /*if(tmp.has("meta_source_path")
-                   //&& tmp.at("meta_source_path").value<std::string>() != READ_SETTING(meta_source_path, std::string)
+                   //&& tmp.at("meta_source_path").value<file::PathArray>() != READ_SETTING(meta_source_path, file::PathArray)
                    )
                 {
                     explicitly_include.insert("meta_source_path");

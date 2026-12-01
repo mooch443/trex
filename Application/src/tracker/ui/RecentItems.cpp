@@ -83,7 +83,7 @@ void RecentItemJSON::load() const {
     auto options = _options;
     auto source = options.value_with_default("source", file::PathArray{});
     if(source.empty_or_invalid())
-        source = file::PathArray::from_input(options.value_with_default("meta_source_path", std::string{}));
+        source = options.value_with_default("meta_source_path", file::PathArray{});
 
     const file::Path recording(name);
     auto directory = file::Path(output_dir);

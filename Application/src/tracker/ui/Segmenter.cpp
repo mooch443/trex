@@ -493,8 +493,11 @@ void Segmenter::set_metadata() {
     if(video_conversion_range.end != -1)
         conversion_range.end = video_conversion_range.end;
     
-    auto meta_source_path = READ_SETTING(meta_source_path, std::string);
-    _output_file->set_source(meta_source_path.empty() ? Meta::fromStr<std::string>(READ_SETTING(source, file::PathArray).toStr()) : meta_source_path);
+    auto meta_source_path = READ_SETTING(meta_source_path, file::PathArray);
+    if(meta_source_path.empty_or_invalid())
+        meta_source_path = READ_SETTING(source, file::PathArray);
+    const auto expression = meta_source_path.expression();
+    _output_file->set_source(expression ? std::string(*expression) : meta_source_path.toStr());
     _output_file->set_conversion_range(conversion_range);
 }
 
@@ -877,7 +880,7 @@ void Segmenter::open_camera() {
         if(BOOL_SETTING(save_raw_movie)) {
             const auto path = raw_movie_path(output_file_path());
             SETTING(save_raw_movie_path) = path;
-            SETTING(meta_source_path) = path.str();
+            SETTING(meta_source_path) = file::PathArray::from_file(path);
             SETTING(meta_video_scale) = 1.f;
         }
         
@@ -1020,7 +1023,7 @@ void Segmenter::start_recording_ffmpeg() {
         try {
             const auto path = raw_movie_path(output_file_path());
             SETTING(save_raw_movie_path) = path;
-            SETTING(meta_source_path) = path.str();
+            SETTING(meta_source_path) = file::PathArray::from_file(path);
             SETTING(meta_video_scale) = 1.f;
         
             _queue = std::make_unique<FFMPEGQueue>(true,

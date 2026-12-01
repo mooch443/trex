@@ -4,7 +4,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/AbstractVideoSource.h",
-      "sha256": "77d3400230cbde4d51afdb9f3af4c1b799d68d4c82fcfd57c1e2b568378fa192",
+      "sha256": "63fe0d667c5ecba859527a66210b80aeda8ef031db7522eec9315d095d5d0249",
       "symbols": []
     },
     {
@@ -91,7 +91,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/BlurryVideoLoop.h",
-      "sha256": "4349de327579e06aa412289267987db8f98870a3f8b3d9b8200860469b8f83d6",
+      "sha256": "774fe67c089aed493216ad098306f5201390bd73e8a2e71dc69a0e9c9fa3e074",
       "symbols": [
         {
           "kind": "class",
@@ -1251,7 +1251,7 @@
       "excluded": [],
       "module": "trex.data",
       "path": "data/FrameRepository.h",
-      "sha256": "03d902d1d9aff91d07dabaa0770407038b0db7e624f49194334bb57d43447df8",
+      "sha256": "b684ebd48097d52129227cf557f6004742dab4ae672a11b6033b32c41964b4d2",
       "symbols": [
         {
           "kind": "class",
@@ -1709,7 +1709,7 @@
       "excluded": [],
       "module": "trex.tracking",
       "path": "tracking/CategorizeDatastore.h",
-      "sha256": "7e45bb53ffbf0ab3af2dc8c619a037539d2107efb60784e89993ccf397b7bbc9",
+      "sha256": "5a2dbb2895b7256c2969730dcb6bdaef57df37f1ea8533b734b086f6c6991879",
       "symbols": [
         {
           "kind": "struct",
@@ -2096,8 +2096,15 @@
       "excluded": [],
       "module": "trex.tracking",
       "path": "tracking/TrainingData.h",
-      "sha256": "95aff63808e9a2f8f67e22ef48461e2179d563ceb0ef248eed909079afb36dd9",
+      "sha256": "bfe10a92f4827dd30549fd9bd5508cffa468da676dc105f153a835acc854e2ff",
       "symbols": [
+        {
+          "kind": "class",
+          "name": "Tracker",
+          "namespace": "track",
+          "qualified": "track::Tracker",
+          "smoke": "using"
+        },
         {
           "kind": "class",
           "name": "TrainingData",
@@ -2674,7 +2681,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/AnimatedBackground.h",
-      "sha256": "506186ae84a679806691fed9d730f97ac380dc2edad69f2c909149785c4b98b7",
+      "sha256": "0efc3efb9de86da5377045604821d610b80c99ff48d0ec29d08e8a31f18499dd",
       "symbols": [
         {
           "kind": "struct",
@@ -3019,7 +3026,7 @@
       ],
       "module": "trex.ui",
       "path": "ui/ConvertScene.h",
-      "sha256": "223a7ef8b899fb7636eb305486f37b64727729968cd4b1ab654e1424a8a8663e",
+      "sha256": "89b6a2484f8ee9b15373bcf8379da82bad92a2c6418b187a14673d88b59dbaf4",
       "symbols": [
         {
           "kind": "struct",
@@ -3126,7 +3133,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/DrawBlobView.h",
-      "sha256": "07a5073632e0de3bc6be88faa5e1f67b4a97960d1667c4d97d0495ca1bea8f62",
+      "sha256": "fe114fb00efb3b6cec8370dc4f506c5bc04e1c6e7f875b4cd72234e0c118f1fa",
       "symbols": [
         {
           "kind": "class",
@@ -3855,8 +3862,45 @@
     {
       "excluded": [],
       "module": "trex.ui",
+      "path": "ui/DetectionPreview.h",
+      "sha256": "29cb2586fd8fd5a22c7f5b32d1aeb013e06c146a24248720650c688844f70672",
+      "symbols": [
+        {
+          "kind": "class",
+          "name": "DetectionPreview",
+          "namespace": "track",
+          "qualified": "track::DetectionPreview",
+          "smoke": "using"
+        }
+      ]
+    },
+    {
+      "excluded": [],
+      "module": "trex.ui",
+      "path": "ui/GUIProcessedVideoAdapter.h",
+      "sha256": "f1143c14ba95c8ad00b823898f519fc543073db82b89dd8dbe646afddc25572e",
+      "symbols": [
+        {
+          "kind": "class",
+          "name": "GUIProcessedVideoAdapter",
+          "namespace": "cmn::gui",
+          "qualified": "cmn::gui::GUIProcessedVideoAdapter",
+          "smoke": "using"
+        },
+        {
+          "kind": "class_template",
+          "name": "AllowDirectMakeArgs",
+          "namespace": "cmn::gui::detail",
+          "qualified": "cmn::gui::detail::AllowDirectMakeArgs",
+          "smoke": "using"
+        }
+      ]
+    },
+    {
+      "excluded": [],
+      "module": "trex.ui",
       "path": "ui/GUIVideoAdapter.h",
-      "sha256": "2c3b1f3188eff611bbe5d00e8339e52a9f1a4e899a9467e66e10ceef8295ffd4",
+      "sha256": "ac7f002ddf25480288b701fe0a1b212cb745f82c8278efb057afffaeb104af91",
       "symbols": [
         {
           "kind": "alias",
@@ -4233,7 +4277,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/Scene.h",
-      "sha256": "f06e88c6c67f86318d06120668cca1c918fa46ec4abbf809e71986c354ef98e7",
+      "sha256": "58d51ad50265932af0b52a7bfa423bfb2b19a736b84f7f025fab05ffe59f91be",
       "symbols": [
         {
           "kind": "class",
@@ -5037,8 +5081,8 @@
   "source": "tracker_public_headers",
   "summary": {
     "excluded": 59,
-    "headers": 130,
-    "symbols": 515
+    "headers": 132,
+    "symbols": 519
   },
   "version": 1
 }

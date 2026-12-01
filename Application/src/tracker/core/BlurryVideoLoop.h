@@ -50,6 +50,7 @@ private:
     Frame_t _next_frame;
     GuardedProperty<std::function<void()>> _callback;
     GuardedProperty<std::function<void(VideoInfo)>> _open_callback;
+    GuardedProperty<std::shared_ptr<const std::function<void(Frame_t, Mat&)>>> _processing_callback;
     
     std::mutex _size_mutex;
     std::future<Size2> _initial_resolution_future;
@@ -80,6 +81,7 @@ public:
     bool set_path(const file::PathArray& array);
     bool set_video_frame_time(double);
     void set_callback(std::function<void()>);
+    void set_processing_callback(std::function<void(Frame_t, Mat&)>&&);
     void set_open_callback(std::function<void (VideoInfo)> fn);
     double blur() const;
     Size2 resolution() const;

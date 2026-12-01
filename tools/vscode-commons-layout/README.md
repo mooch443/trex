@@ -79,6 +79,15 @@ for that object. Fields already present are omitted. New fields include a value
 placeholder; completing an existing field name preserves its value. Hover a
 known field for a short explanation and an example value.
 
+TRex parameter names are suggested in the `var` value of a `settings` control
+and after `{global.` in expressions. The catalog comes from the registrations
+in `Application/src/tracker/core/default_config.cpp` and includes platform-specific parameters.
+
+For path-array settings, use `"preview": {"show": true}` to display matching
+paths. Text fields support `placeholder`. Scrollable controls accept
+`scrollable` and `scroll_offset`, controls using the `draggable` module accept
+`initial_pos`, and a condition's direct branches accept `select_on_show`.
+
 Value completion also covers font styles, font alignment, layout alignment,
 floating-layout policies and pointer-event policies. For example, `vlayout`
 offers `left`, `center`, `right`, while `hlayout` offers `top`, `center`, `bottom`.
@@ -102,9 +111,9 @@ The same rules apply to `on_text_changed`, `hover`, `unhover`, `drag`, `click`,
 - Single quotes suppress expression highlighting, including inside arrays.
 - JSON's outer double quotes do not suppress expressions. Double quotes within
   the decoded template also do not create template literals.
-- Escaping is interpreted in two stages: JSON first, then the template. For
-  example, the JSON value `"\\{name\\}"` contains escaped, literal braces,
-  while `"{name}"` contains an expression.
+- JSON escapes are decoded first. In ordinary template text, a backslash is
+  literal, so the JSON value `"\\{name}"` displays a backslash followed by the
+  value of `name`. Write `"'{name}'"` to display the braces and name literally.
 - Unicode JSON escapes follow the same rules as their decoded characters.
 - Template escapes use normal string colouring, and escaped brackets do not
   contribute to nesting.
@@ -152,10 +161,10 @@ From the repository root, package the extension with:
 KMP_DUPLICATE_LIB_OK=TRUE conda run -n trex python tools/vscode-commons-layout/package.py
 ```
 
-Each run increments the internal patch version in `package.json` and the VSIX
+Each run refreshes `parameters.json`, increments the internal patch version in `package.json` and the VSIX
 manifest, overwrites `commons-layout.vsix`, and removes older numbered packages.
 The package contains
-`package.json`, `extension.js`, `tokens.js`, `fields.js`, this README and the
+`package.json`, `extension.js`, `tokens.js`, `fields.js`, `parameters.json`, this README and the
 repository's GPL licence.
 
 Check the packaging workflow with:

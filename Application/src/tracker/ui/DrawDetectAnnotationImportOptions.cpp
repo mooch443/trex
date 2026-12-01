@@ -107,7 +107,7 @@ struct DrawDetectAnnotationImportOptions::Data {
         options.mode = _mode;
         options.video_size = READ_SETTING(video_size, Size2);
 
-        const auto meta_source = file::PathArray::from_input(READ_SETTING(meta_source_path, std::string));
+        const auto meta_source = READ_SETTING(meta_source_path, file::PathArray);
         if(meta_source.is_valid_expression()) {
             options.current_source_basename = file::Path(*meta_source.expression()).filename();
         } else if(not meta_source.empty_or_invalid()) {

@@ -2,10 +2,12 @@
 
 #include "gtest/gtest.h"
 #include <misc/CommandLine.h>
+#include <misc/CropOffsets.h>
 #include <misc/Path.h>
 
 #include "segmenter_test_utils.h"
 
+#include <core/SizeFilters.h>
 #include <ml/ClosedLoop.h>
 #include <python/Detection.h>
 #include <python/PipelineRegistry.h>
@@ -13,6 +15,7 @@
 #include <python/YOLO.h>
 #include <tracking/Tracker.h>
 #include <ui/Categorize.h>
+#include <ui/DetectionPreview.h>
 #include <ui/Segmenter.h>
 
 #include <atomic>
@@ -468,6 +471,159 @@ protected:
             buffers::TileBuffers::clear();
     }
 };
+
+TEST_F(MLFailures, PreviewChangesTileSizeBetweenBackgroundSubtractionAndYolo) {
+    const auto source = PathArray::from_input("webcam");
+    DetectionPreview preview(source);
+    preview.set_source(source);
+
+    SETTING(reset_average) = true;
+    SETTING(detect_type) = ObjectDetectionType_t{ObjectDetectionType::background_subtraction};
+    cv::Mat background_frame(675, 1280, CV_8UC1, cv::Scalar(0));
+    auto background = preview.preprocess(0_f, background_frame);
+    ASSERT_TRUE(background);
+    preview.colorize(*background, background_frame);
+    ASSERT_EQ(background_frame.type(), CV_8UC4);
+
+    // YOLO prepares a 1088 x 612 tile for this 16:9 frame. A successful
+    // preview produces a color frame even when the test model finds no objects.
+    SETTING(detect_resolution) = DetectResolution{1088, 1088};
+    SETTING(detect_type) = ObjectDetectionType_t{ObjectDetectionType::yolo};
+    cv::Mat model_frame(720, 1280, CV_8UC1, cv::Scalar(0));
+    auto model = preview.preprocess(1_f, model_frame);
+    ASSERT_TRUE(model);
+    preview.colorize(*model, model_frame);
+    EXPECT_EQ(model_frame.type(), CV_8UC4);
+
+    // Changing the resolution of the same model also changes the size of its pooled tiles.
+    SETTING(detect_resolution) = DetectResolution{640, 640};
+    cv::Mat smaller_model_frame(720, 1280, CV_8UC1, cv::Scalar(0));
+    auto smaller_model = preview.preprocess(2_f, smaller_model_frame);
+    ASSERT_TRUE(smaller_model);
+    preview.colorize(*smaller_model, smaller_model_frame);
+    EXPECT_EQ(smaller_model_frame.type(), CV_8UC4);
+
+    SETTING(detect_type) = ObjectDetectionType_t{ObjectDetectionType::background_subtraction};
+    cv::Mat next_background_frame(675, 1280, CV_8UC1, cv::Scalar(0));
+    auto next_background = preview.preprocess(3_f, next_background_frame);
+    ASSERT_TRUE(next_background);
+    preview.colorize(*next_background, next_background_frame);
+    EXPECT_EQ(next_background_frame.type(), CV_8UC4);
+}
+
+TEST_F(MLFailures, SwitchingPreviewSourcesStartsAFreshYoloTracker) {
+    SETTING(yolo_tracking_enabled) = true;
+    python_environment->write_bbx(
+        "global tracking_started\ntracking_started = False\nreturn configs",
+        "global tracking_started\n"
+        "assert not tracking_started, 'The tracker retained state from the previous source'\n"
+        "tracking_started = True\n"
+        "return [_empty_result(0)]");
+
+    const auto webcam = PathArray::from_input("webcam");
+    const auto basler = PathArray::from_input("basler");
+    DetectionPreview first(webcam), second(basler);
+    const cv::Mat frame(32, 32, CV_8UC3, cv::Scalar(0));
+    first.set_source(webcam);
+    ASSERT_TRUE(first.preprocess(0_f, frame));
+    second.set_source(basler);
+    EXPECT_TRUE(second.preprocess(0_f, frame));
+}
+
+TEST_F(MLFailures, ReopeningTheCameraUsesItsNewBackground) {
+    const auto camera = PathArray::from_input("webcam");
+    DetectionPreview preview(camera);
+    preview.set_source(camera);
+    SETTING(reset_average) = true;
+    SETTING(detect_type) = ObjectDetectionType_t{ObjectDetectionType::background_subtraction};
+    SETTING(enable_difference) = true;
+    SETTING(detect_threshold) = 1;
+
+    const cv::Mat bright(8, 8, CV_8UC1, cv::Scalar(200));
+    auto first = preview.preprocess(0_f, bright);
+    ASSERT_TRUE(first);
+    EXPECT_TRUE(first->detections.frame.mask().empty());
+
+    preview.set_source({});
+    preview.set_source(camera);
+    const cv::Mat dark(8, 8, CV_8UC1, cv::Scalar(10));
+    auto reopened = preview.preprocess(0_f, dark);
+    ASSERT_TRUE(reopened);
+    EXPECT_TRUE(reopened->detections.frame.mask().empty());
+}
+
+TEST_F(MLFailures, PreviewKeepsEveryIsolatedPixelAsAnObject) {
+    const auto source = PathArray::from_input("webcam");
+    DetectionPreview preview(source);
+    preview.set_source(source);
+
+    SETTING(reset_average) = true;
+    SETTING(detect_type) = ObjectDetectionType_t{ObjectDetectionType::background_subtraction};
+    SETTING(enable_difference) = false;
+    SETTING(detect_threshold) = 1;
+
+    // An empty row and column between dots keep them separate under 8-connectivity.
+    cv::Mat frame = cv::Mat::zeros(514, 514, CV_8UC1);
+    for(int y = 0; y < frame.rows; y += 2) {
+        for(int x = 0; x < frame.cols; x += 2)
+            frame.at<uchar>(y, x) = 255;
+    }
+
+    auto result = preview.preprocess(0_f, frame);
+    ASSERT_TRUE(result);
+    auto json = preview.object_json(*result);
+    ASSERT_EQ(json["objects"].get_array().size(), 257u * 257u);
+
+    for(const auto& object : result->detections.frame.mask()) {
+        ASSERT_EQ(object->size(), 1u);
+        const auto& line = object->front();
+        ASSERT_EQ(line.x0, line.x1);
+        ASSERT_EQ(frame.at<uchar>(line.y, line.x0), 255);
+    }
+
+    preview.colorize(*result, frame);
+    cv::Mat colored;
+    cv::inRange(frame, cv::Scalar(225, 60, 60, 255), cv::Scalar(225, 60, 60, 255), colored);
+    EXPECT_EQ(cv::countNonZero(colored), 257 * 257);
+    EXPECT_EQ(colored.at<uchar>(512, 512), 255);
+    EXPECT_EQ(colored.at<uchar>(511, 511), 0);
+}
+
+TEST_F(MLFailures, PreviewFiltersObjectsAndPaintsTheCropUsedForDetection) {
+    const auto source = PathArray::from_input("webcam");
+    DetectionPreview preview(source);
+    preview.set_source(source);
+
+    SETTING(reset_average) = true;
+    SETTING(detect_type) = ObjectDetectionType_t{ObjectDetectionType::background_subtraction};
+    SETTING(enable_difference) = false;
+    SETTING(detect_threshold) = 1;
+    SETTING(cm_per_pixel) = Float2_t(1);
+    SETTING(detect_size_filter) = SizeFilters({Range<double>(2, 3)});
+    SETTING(crop_offsets) = CropOffsets(0.25f, 0.25f, 0.f, 0.f);
+
+    cv::Mat frame = cv::Mat::zeros(8, 12, CV_8UC1);
+    frame.at<uchar>(2, 3) = 128; // isolated pixel at the crop origin
+    frame.at<uchar>(4, 7) = 128;
+    frame.at<uchar>(5, 8) = 128; // diagonally connected to the preceding pixel
+
+    auto result = preview.preprocess(0_f, frame);
+    ASSERT_TRUE(result);
+    const auto& masks = result->detections.frame.mask();
+    ASSERT_EQ(masks.size(), 1u);
+    EXPECT_EQ(lines_dimensions(*masks.front()), cv::Rect(4, 2, 2, 2));
+
+    SETTING(crop_offsets) = CropOffsets{};
+    SETTING(detect_threshold) = 200;
+    auto next = preview.preprocess(1_f, frame);
+    ASSERT_TRUE(next);
+    EXPECT_TRUE(next->detections.frame.mask().empty());
+
+    preview.colorize(*result, frame);
+    EXPECT_EQ(frame.at<cv::Vec4b>(2, 3), cv::Vec4b(128, 128, 128, 255));
+    EXPECT_EQ(frame.at<cv::Vec4b>(4, 7), cv::Vec4b(225, 60, 60, 255));
+    EXPECT_EQ(frame.at<cv::Vec4b>(5, 8), cv::Vec4b(225, 60, 60, 255));
+}
 
 TEST_F(MLFailures, LegacyKeypointArraysInferConfidenceFromCoordinates) {
     auto checked = Python::schedule([] {

@@ -182,7 +182,7 @@ void initiate_merging(const std::vector<file::Path>& merge_videos, int argc, cha
             ss << "'" << argv[i] << "'";
     }
     SETTING(meta_cmd) = ss.str();
-    SETTING(meta_source_path) = std::string();
+    SETTING(meta_source_path) = file::PathArray{};
     SETTING(meta_number_merged_videos) = size_t(files.size());
 
     std::map<Frame_t, std::map<pv::bid, Source>> meta;

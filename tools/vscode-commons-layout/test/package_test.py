@@ -14,7 +14,11 @@ class PackageTest(unittest.TestCase):
     def test_changed_packages_advance_internal_version_and_keep_one_vsix(self):
         source = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory(prefix="package-test-", dir=source / "test") as directory:
-            root = Path(directory)
+            root = Path(directory) / "tools/vscode-commons-layout"
+            root.mkdir(parents=True)
+            config = Path("Application/src/tracker/core/default_config.cpp")
+            (Path(directory) / config.parent).mkdir(parents=True)
+            shutil.copyfile(source.parents[1] / config, Path(directory) / config)
             for name in ["package.py", "package.json", "extension.js", "tokens.js", "fields.js", "README.md", "LICENSE"]:
                 shutil.copyfile(source / name, root / name)
             major, minor, patch = map(int, json.loads((root / "package.json").read_text())["version"].split("."))

@@ -8,6 +8,13 @@ import zipfile
 
 
 root = Path(__file__).resolve().parent
+config = (root.parents[1] / "Application/src/tracker/core/default_config.cpp").read_text(encoding="utf-8")
+# Skip quoted C++ strings and comments when looking for CONFIG registrations.
+registrations = re.compile(r'^[ \t]*CONFIG\s*\(\s*"(\w+)"\s*,|//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"', re.M)
+parameters = sorted({match[1] for match in registrations.finditer(config) if match[1]})
+if not parameters:
+    raise ValueError("No TRex parameter registrations found in default_config.cpp")
+(root / "parameters.json").write_text(json.dumps(parameters, indent=2) + "\n")
 package_text = (root / "package.json").read_text()
 package = json.loads(package_text)
 major, minor, patch = map(int, package["version"].split("."))
@@ -15,7 +22,7 @@ package["version"] = f"{major}.{minor}.{patch + 1}"
 package_text = re.sub(r'("version"\s*:\s*")[^"]+(")',
     lambda match: match[1] + package["version"] + match[2], package_text, count=1)
 (root / "package.json").write_text(package_text)
-files = ["package.json", "extension.js", "tokens.js", "fields.js", "README.md", "LICENSE"]
+files = ["package.json", "extension.js", "tokens.js", "fields.js", "parameters.json", "README.md", "LICENSE"]
 output = root / "commons-layout.vsix"
 temporary = root / "commons-layout.vsix.tmp"
 

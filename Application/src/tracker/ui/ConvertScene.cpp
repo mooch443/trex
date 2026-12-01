@@ -548,8 +548,7 @@ void ConvertScene::activate()  {
     }
     
     Print("Loading source = ", no_quotes(utils::ShortenText(source.toStr(), 1000)));
-    const auto expression = source.expression();
-    SETTING(meta_source_path) = expression ? std::string(*expression) : source.toStr();
+    SETTING(meta_source_path) = source;
     try {
         if (settings::is_camera_source(source))
             open_camera();

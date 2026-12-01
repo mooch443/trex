@@ -351,14 +351,20 @@ int main(int argc, char** argv) try {
             SETTING(frame_rate) = (uint32_t)max(1, int(video.framerate()));
         }
 
-        auto _tracker = track::Tracker::Make(video);
-        
-        Output::Library::InitVariables();
-        Output::Library::Init(*_tracker);
+        const bool calculate_parameters = auto_param || BOOL_SETTING(auto_minmax_size)
+                                         || BOOL_SETTING(auto_number_individuals);
+        const bool blob_detail = BOOL_SETTING(blob_detail);
+        std::shared_ptr<track::Tracker> _tracker;
+        // Blob statistics use the stored frames. Combined reports may also need tracker-derived settings.
+        if(not blob_detail || heatmap || calculate_parameters || BOOL_SETTING(write_settings)
+           || not READ_SETTING(print_parameters, std::vector<std::string>).empty())
+        {
+            _tracker = track::Tracker::Make(video);
+            Output::Library::InitVariables();
+            Output::Library::Init(*_tracker);
+        }
 
-        if(auto_param
-           || BOOL_SETTING(auto_minmax_size)
-           || BOOL_SETTING(auto_number_individuals))
+        if(calculate_parameters)
         {
             track::Tracker::auto_calculate_parameters(video, be_quiet);
         }
@@ -577,7 +583,7 @@ int main(int argc, char** argv) try {
             Print("Elapsed: ", timer.elapsed(), "s");
         }
 
-        if(BOOL_SETTING(blob_detail)) {
+        if(blob_detail) {
             pv::Frame frame;
             const auto progress_interval = std::max<size_t>(1, video.length().get() / 10);
             size_t overall = 0;
@@ -621,13 +627,15 @@ int main(int argc, char** argv) try {
                     }
                 }
 
-                for(auto& line : frame.mask()) {
-                    if(not line->empty())
-                        Print(line->front());
-                }
+                if(not be_quiet) {
+                    for(auto& line : frame.mask()) {
+                        if(not line->empty())
+                            Print(line->front());
+                    }
 
-                for(auto& blob : frame.get_blobs()) {
-                    Print(blob->blob_id(), ": ", blob->bounds());
+                    for(auto& blob : frame.get_blobs()) {
+                        Print(blob->blob_id(), ": ", blob->bounds());
+                    }
                 }
 
                 blobs_per_frame.addNumber(this_frame);
@@ -790,6 +798,7 @@ int main(int argc, char** argv) try {
 
     return 0;
 } catch(const std::exception& error) {
+    set_runtime_quiet(false);
     FormatError(error.what());
     return 1;
 }

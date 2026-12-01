@@ -8,6 +8,7 @@
 #include <gui/DynamicGUI.h>
 #include <gui/DynamicVariable.h>
 #include <gui/LabeledField.h>
+#include <gui/ParseLayoutTypes.h>
 #include <gui/Passthrough.h>
 #include <gui/dyn/ParseText.h>
 #include <gui/dyn/ResolveVariable.h>
@@ -1128,6 +1129,29 @@ TEST(DynamicGUILocalSettings, ExistingGlobalSettingsStillCreateSettingsWidgets) 
     EXPECT_EQ(GlobalSettings::read_value<std::string>("dyngui_test_global_setting").value(), "global");
 }
 
+TEST(DynamicGUISettingsTest, FoldedListUsesRequestedWidthWhenAutoLimitIsDisabled) {
+    sprite::Map settings;
+    settings["enabled"] = true;
+    GUITaskQueue_t queue;
+    auto field = LabeledField::Make({}, &queue, "enabled", &settings);
+    auto list = field->representative().to<List>();
+    ASSERT_TRUE(list);
+    ASSERT_TRUE(list->folded());
+
+    field->set(attr::Size{250, 45});
+    const auto content_width = list->width();
+    ASSERT_LT(content_width, 250);
+
+    field->set(LabelAutoSize_t{false});
+    EXPECT_EQ(list->width(), 250);
+    field->set(LabelDims_t{300, 45});
+    EXPECT_EQ(list->width(), 300);
+    EXPECT_EQ(list->height(), 45);
+
+    field->set(LabelAutoSize_t{true});
+    EXPECT_EQ(list->width(), content_width);
+}
+
 TEST(DynamicGUISettingsTest, PathFieldRefreshesAfterSettingChanges) {
     sprite::Map settings;
     settings["path"] = file::Path("before");
@@ -1221,6 +1245,62 @@ TEST(DynamicGUISettingsTest, RetainedPathDropdownCanLoseFocusAfterFieldDestructi
     EXPECT_FALSE(dropdown->on_select());
     graph.select(nullptr);
     EXPECT_EQ(dropdown->text(), "draft");
+}
+
+TEST(DynamicGUISettingsTest, PathInputsUseJsonFillAsBaseThroughHoverAndFocus) {
+    SETTING(dyngui_fill_path) = file::Path{};
+    SETTING(dyngui_fill_paths) = file::PathArray{};
+    constexpr std::string_view json = R"json(
+{
+  "objects": [
+    { "type": "settings", "var": "dyngui_fill_path", "fill": [50,50,50,150] },
+    { "type": "settings", "var": "dyngui_fill_paths", "fill": [50,50,50,150],
+      "label": { "fill": "{path_fill}" } }
+  ]
+}
+)json";
+    auto loaded = load(std::string(json));
+    ASSERT_TRUE(loaded.has_value()) << loaded.error();
+    auto [defaults, objects] = std::move(loaded.value());
+    const Color idle(50, 50, 50, 150), highlighted(60, 75, 90, 110);
+
+    for(const auto& object : objects.get_array()) {
+        SCOPED_TRACE(object.get_object().at("var").get<std::string>());
+        GUITaskQueue_t queue;
+        DrawStructure graph(640, 480);
+        Context context{VarFunc("path_fill", [&](const VarProps&) -> Color {
+            return graph.hovered_object() || graph.selected_object() ? highlighted : idle;
+        })};
+        State state;
+        auto handler = std::make_shared<CurrentObjectHandler>();
+        state._current_object_handler = handler;
+        auto root = parse_object(&queue, object.get_object(), context, state, defaults, 1);
+        ASSERT_TRUE(root.is<HorizontalLayout>());
+        const auto field = state.get_monostate(1, root)->_value_box;
+        ASSERT_TRUE(field);
+        auto dropdown = field->representative().to<CustomDropdown>();
+        ASSERT_NE(dropdown, nullptr);
+        graph.wrap_object(*root);
+        graph.collect();
+        const auto check_fill = [&](Color base, Color rendered) {
+            DynamicGUI::update_objects(&queue, graph, root, context, state);
+            dropdown->before_draw();
+            EXPECT_EQ((Color)dropdown->bg_fill_color(), Transparent);
+            EXPECT_EQ((Color)dropdown->textfield()->bg_fill_color(), rendered);
+            dropdown->before_draw();
+            EXPECT_EQ((Color)dropdown->textfield()->bg_fill_color(), rendered);
+            EXPECT_EQ(dropdown->textfield()->fill_color(), base);
+        };
+        check_fill(idle, idle);
+        const auto active = object.get_object().contains("label") ? highlighted : idle;
+        graph.do_hover(dropdown->textfield().get());
+        check_fill(active, active.multiply_alpha(1.2f));
+        graph.select(dropdown->textfield().get());
+        graph.do_hover(nullptr);
+        check_fill(active, active.multiply_alpha(1.1f));
+        graph.select(nullptr);
+        check_fill(idle, idle);
+    }
 }
 
 TEST(DynamicGUISettingsTest, SupersededFolderListingStaysEmptyWhenNewLookupFails) {
@@ -1349,7 +1429,9 @@ TEST(DynamicGUISettingsTest, PathArrayTypingRanksVisibleFilesWithoutCollapsingTh
     settings["paths"] = file::PathArray::from_input(folder.str());
     GUITaskQueue_t queue;
     DrawStructure graph(640, 480);
-    auto field = LabeledField::Make({}, &queue, "paths", &settings);
+    State state;
+    const glz::generic::object_t options{{"preview", glz::generic::object_t{{"show", true}}}};
+    auto field = LabeledField::Make({}, &queue, "paths", &settings, state, LayoutContext(&queue, options, state, {}, {}));
     auto dropdown = field->representative().to<CustomDropdown>();
     std::vector<Layout::Ptr> controls;
     field->add_to(controls);
@@ -1488,7 +1570,9 @@ TEST(DynamicGUISettingsTest, FailedPathArrayEditClearsThePreviousMatches) {
     settings["paths"] = selected;
     GUITaskQueue_t queue;
     DrawStructure graph(640, 480);
-    auto field = LabeledField::Make({}, &queue, "paths", &settings);
+    State state;
+    const glz::generic::object_t options{{"preview", glz::generic::object_t{{"show", true}}}};
+    auto field = LabeledField::Make({}, &queue, "paths", &settings, state, LayoutContext(&queue, options, state, {}, {}));
     auto dropdown = field->representative().to<CustomDropdown>();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while(dropdown->items().empty()) {

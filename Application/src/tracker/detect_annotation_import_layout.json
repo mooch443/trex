@@ -99,7 +99,7 @@
                       "fill": [50,50,50,200],
                       "line": [100,100,100,100]
                     },
-                    "item": {"font": {"size": 0.48}, "pad": [8,0], "color": [225,225,225]},
+                    "item": {"font": {"size": 0.48}, "pad": [8,0], "color": [225,225,225], "corners": ["none"]},
                     "items": [
                       {"text": "Auto", "action": "set-task:unknown"},
                       {"text": "BOX", "action": "set-task:boxes"},
@@ -183,6 +183,7 @@
                           "corners": ["left", "right"]
                         },
                         "item": {
+                          "corners": ["none"],
                           "color": [60,60,60,100],
                           "pad": [8,0],
                           "font": {"size": 0.48, "align": "vcenter"}
@@ -411,6 +412,7 @@
                             "corners": ["left", "right"]
                           },
                           "item": {
+                            "corners": ["none"],
                             "color": [60,60,60,100],
                             "pad": [8,0],
                             "font": {"size": 0.48, "align": "vcenter"}

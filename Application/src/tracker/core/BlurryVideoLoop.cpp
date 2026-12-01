@@ -166,6 +166,10 @@ void BlurryVideoLoop::preloader_thread(const ThreadGroupId& gid) {
                 
                 if(intermediate)
                     _source->move_back(std::move(intermediate));
+
+                if(auto fn = _processing_callback.get())
+                    (*fn)(image.index, *image.buffer);
+
                 intermediate = std::move(image.buffer);
                 _source->move_back(std::move(image.ptr));
                 _last_image_timer.reset();
@@ -355,6 +359,9 @@ void BlurryVideoLoop::set_callback(std::function<void ()> fn) {
 }
 void BlurryVideoLoop::set_open_callback(std::function<void (VideoInfo)> fn) {
     _open_callback.set(fn);
+}
+void BlurryVideoLoop::set_processing_callback(std::function<void(Frame_t, Mat&)>&& fn) {
+    _processing_callback.set(fn ? std::make_shared<std::function<void(Frame_t, Mat&)>>(std::move(fn)) : nullptr);
 }
 
 [[nodiscard]] BlurryVideoLoop::VideoFrame BlurryVideoLoop::get_if_ready() {

@@ -17,13 +17,12 @@
       "fill": [20, 20, 20, 220],
       "line": [230, 230, 230, 220],
       "pos": [0, 0],
-      "pad":[0,0,0,10],
       "clickable": true,
       "outer_pad": [25, 20, 25, 20],
       "children": [
         {
           "type":"hlayout",
-          "pad":[0,0,-1,10],
+          "pad":[0,0,-1,0],
           "children": [
             {
               "type": "button",
@@ -33,7 +32,7 @@
               "color": [255, 255, 255],
               "fill": "{if:{equal:{local.tab}:0}:[55,85,70,230]:[45,45,45,200]}",
               "action": "set-local:tab:0",
-              "corners":["left"]
+              "corners":["topleft"]
             },
             {
               "type": "button",
@@ -43,7 +42,7 @@
               "color": [255, 255, 255],
               "action": "set-local:tab:1",
               "fill": "{if:{equal:{local.tab}:1}:[55,85,70,230]:[45,45,45,200]}",
-              "corners":["right"]
+              "corners":["topright"]
             }
           ]
         },
@@ -52,6 +51,7 @@
           "var":"{equal:{local.tab}:0}",
           "then": {
             "type":"vlayout",
+            "corners":["bottom","topright"],
             "outer_pad":[15,15,15,15],
             "pad":[0,0,0,10],
             "line": [100, 100, 100, 250],
@@ -124,9 +124,14 @@
                           "type": "settings",
                           "var": "meta_source_path",
                           "desc": "",
-                          "corners": ["left"],
                           "size": "[370,{label_height}]",
-                          "font": {"size": 0.45},
+                          "list": {
+                              "line": [220, 220, 220, 200],
+                              "fill": [25, 25, 25, 220],
+                              "size": [370,200],
+                              "font": {"size": 0.45}
+                            },
+                          "label": {"font": {"size": 0.45}, "corners": ["left"]},
                           "fill": "{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
                           "line": "{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
                           "color": [255, 255, 255]
@@ -136,7 +141,7 @@
                           "text": "<sym>🗁</sym>",
                           "action": "choose-file:meta_source_path",
                           "corners": ["right"],
-                          "size": "[40, {label_height}]",
+                          "size": "[40,{label_height}]",
                           "pad": [1, 0, 0, 0],
                           "font": {"align": "center", "size": 0.8, "style": "bold"},
                           "fill": "{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
@@ -154,28 +159,47 @@
                     },
                     {
                       "type": "hlayout",
-                      "outer_pad": [0, 0, -1, 0],
+                      "outer_pad": "{if:{info.has_output_directory}:[0, 0, -1, 0]:[10, 10, 10, 10]}",
+                      "line": "{if:{info.has_output_directory}:[0,0,0,0]:[100,100,100,255]}",
                       "children": [
                         {
-                          "type": "textfield",
-                          "text": "{info.output_directory}",
-                          "action": "set-output-directory:{text}",
-                          "on_text_changed": "set-output-directory:{text}",
-                          "corners": ["left"],
-                          "size": "[370,{label_height}]",
-                          "font": {"size": 0.48},
-                          "fill": "{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                          "line": "{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
-                          "color": [255, 255, 255],
-                          "placeholder": "{info.default_output_directory}"
+                          "type": "condition",
+                          "var": "{info.has_output_directory}",
+                          "then": {
+                            "type": "settings",
+                            "var": "annotation_export_output_path",
+                            "desc": "",
+                            "size": "[370,{label_height}]",
+                            "list": {
+                              "line": [220, 220, 220, 200],
+                              "fill": [25, 25, 25, 220],
+                              "size": [370,200],
+                              "font": {"size": 0.45}
+                            },
+                            "label": {"font": {"size": 0.48}, "corners": ["left"]},
+                            "fill": "{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                            "line": "{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                            "color": [255, 255, 255]
+                          },
+                          "else": {
+                            "type": "hlayout",
+                            "min_size": "[370,{label_height}]",
+                            "children": [{
+                              "type": "stext",
+                              "text": "<gray><small>Automatic destination</small></gray>\n{info.default_output_directory}",
+                              "font": {"size": 0.48},
+                              "max_size": [370, 0]
+                            }]
+                          }
                         },
                         {
                           "type": "button",
-                          "text": "<sym>🗁</sym>",
-                          "action": "choose-output-directory",
-                          "corners": ["right"],
-                          "size": "[40, {label_height}]",
-                          "pad": [1, 0, 0, 0],
+                          "text": "{if:{info.has_output_directory}:<sym>🗁</sym>:+}",
+                          "action": "{if:{info.has_output_directory}:choose-output-directory:initialize-output-directory}",
+                          "tooltip": "{if:{info.has_output_directory}:Choose an output folder:Initialize the output folder with the displayed path}",
+                          "corners": "{if:{info.has_output_directory}:['right']:['all']}",
+                          "size": "{if:{info.has_output_directory}:[40,{label_height}]:[30,30]}",
+                          "pad": [0, -2, 0, 0],
                           "font": {"align": "center", "size": 0.8, "style": "bold"},
                           "fill": "{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
                           "line": "{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}"
@@ -219,6 +243,7 @@
             "var":"{>:{num_behavior_annotations_made}:0}",
             "then": {
               "type":"hlayout",
+              "corners":["bottom","topright"],
               "align":"top",
               "outer_pad":[15,15,15,15],
               "pad":[0,0,0,10],
@@ -299,36 +324,50 @@
                       "font":{"size":0.5}
                     },
                     {
-                      "type":"settings",
-                      "var":"track_behavior_window",
-                      "desc":"",
-                      "list":{ "font":{"size":0.5} },
-                      "label":{
-                          "corners":["all"],
-                          "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                          "line":"{if:{||:{selected}:{hovered}}:[100,175,250,230]:[100,100,100,230]}"
-                      },
-                      "pad":[0,0,-1,-1],
-                      "font":{"size":0.5},
-                      "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                      "line":"{if:{||:{selected}:{hovered}}:[100,175,250,230]:[100,100,100,230]}",
-                      "size":"[{*:0.5:{content_width}},30]"
-                    },
-                    {
-                      "type":"settings",
-                      "var":"track_behavior_window_step",
-                      "desc":"",
-                      "list":{ "font":{"size":0.5} },
-                      "label":{
-                          "corners":["all"],
-                          "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                          "line":"{if:{||:{selected}:{hovered}}:[100,175,250,230]:[100,100,100,230]}"
-                      },
-                      "font":{"size":0.5},
-                      "pad":[0,0,-1,-1],
-                      "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                      "line":"{if:{||:{selected}:{hovered}}:[100,175,250,230]:[100,100,100,230]}",
-                      "size":"[{*:0.5:{content_width}},30]"
+                      "type":"gridlayout",
+                      "valign":"center",
+                      "pad":[0,0,-1,0],
+                      "cellfillclr":[60,60,60,150],
+                      "celllineclr":[100,100,100,50],
+                      "cellfillinterval":2,
+                      "children":[
+                        [
+                          {
+                            "type":"stext",
+                            "text":"Window (frames)",
+                            "font":{"size":0.5},
+                            "pad":[8,0,8,0]
+                          },
+                          {
+                            "type":"settings",
+                            "var":"track_behavior_window",
+                            "desc":"",
+                            "corners":["topright"],
+                            "font":{"size":0.5},
+                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,230]:[100,100,100,230]}",
+                            "size":[50,30]
+                          }
+                        ],
+                        [
+                          {
+                            "type":"stext",
+                            "text":"Step (frames)",
+                            "font":{"size":0.5},
+                            "pad":[8,0,8,0]
+                          },
+                          {
+                            "type":"settings",
+                            "var":"track_behavior_window_step",
+                            "desc":"",
+                            "corners":["bottomright"],
+                            "font":{"size":0.5},
+                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,230]:[100,100,100,230]}",
+                            "size":[50,30]
+                          }
+                        ]
+                      ]
                     }
                   ]
                 }
@@ -336,6 +375,7 @@
             },
             "else": {
               "type":"vlayout",
+              "corners":["bottom","topright"],
               "outer_pad":[15,15,15,15],
               "pad":[0,0,0,10],
               "line": [100, 100, 100, 250],
@@ -368,7 +408,7 @@
         },
         {
           "type": "hlayout",
-          "pad": [0, 10, 0, 0],
+          "outer_pad": [0, 10, 0, 10],
           "children": [
             {
               "type": "button",

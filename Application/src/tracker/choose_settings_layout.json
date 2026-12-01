@@ -123,6 +123,22 @@
                         {
                             "type":"button",
                             "disabled":"{not:{source_is_set}}",
+                            "corners":["none"],
+                            "text":"<sym>🔍</sym>",
+                            "tooltip":"Preview the input video and adjust the detection model and threshold.{if:{source_is_set}:'':' Select an input file in Locations to open this tab.'}",
+                            "color":"{if:{not:{source_is_set}}:[130,110,150,150]:[235,210,255,255]}",
+                            "fill":"{if:{not:{source_is_set}}:[60,40,80,100]:[60,40,80,220]}",
+                            "line":"{if:{not:{source_is_set}}:[130,95,165,100]:{if:{||:{selected}:{hovered}}:[180,125,240,200]:[130,95,165,150]}}",
+                            "size":[50,50],
+                            "font":{
+                                "align":"center",
+                                "size":0.75
+                            },
+                            "action": "{if:{source_is_set}:'change_layout:preview_settings_layout':'show-message:<lightgray>please select an input file first</lightgray>'}"
+                        },
+                        {
+                            "type":"button",
+                            "disabled":"{not:{source_is_set}}",
                             "corners":["topright"],
                             "text":"<sym>🐟</sym> Tracking",
                             "tooltip":"Configure how individuals are tracked across frames and how posture is estimated.{if:{source_is_set}:'':' Select an input file in Locations to open this tab.'}",
@@ -196,6 +212,7 @@
                                         "size":"[{-:{element_w}:{if:{not:{source_is_set}}:35:0}},40]",
                                         "desc":"",
                                         "preview":{
+                                            "show":true,
                                             "font":{"size":0.35},
                                             "color":[125,125,125,125],
                                             "max_size":"[{-:{element_w}:300},80]",

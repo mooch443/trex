@@ -93,6 +93,8 @@ using ::cmn::gui::FlowMenu;
 // ui/FramePreloader.h
 using ::cmn::gui::FramePreloader;
 using ::cmn::gui::PreloadCache;
+// ui/GUIProcessedVideoAdapter.h
+using ::cmn::gui::GUIProcessedVideoAdapter;
 // ui/GUIVideoAdapter.h
 using ::cmn::gui::Blur;
 using ::cmn::gui::BlurTag;
@@ -169,7 +171,7 @@ using ::cmn::gui::attr::Dispatcher;
 }
 
 export namespace cmn::gui::detail {
-// ui/GUIVideoAdapter.h
+// ui/GUIProcessedVideoAdapter.h
 using ::cmn::gui::detail::AllowDirectMakeArgs;
 }
 
@@ -235,6 +237,8 @@ using ::track::DecisionStatus;
 using ::track::FOIStatus;
 // ui/ConvertScene.h
 using ::track::Segmenter;
+// ui/DetectionPreview.h
+using ::track::DetectionPreview;
 // ui/DrawFish.h
 using ::track::Individual;
 // ui/Export.h

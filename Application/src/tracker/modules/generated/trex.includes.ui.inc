@@ -28,6 +28,8 @@
 #include <ui/GraphElement.h>
 #include <ui/GUICache.h>
 #include <ui/GuiSettings.h>
+#include <ui/DetectionPreview.h>
+#include <ui/GUIProcessedVideoAdapter.h>
 #include <ui/GUIVideoAdapter.h>
 #include <ui/GUIVideoAdapterElement.h>
 #include <ui/IdentityHeatmap.h>

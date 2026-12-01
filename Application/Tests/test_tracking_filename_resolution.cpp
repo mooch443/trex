@@ -7,6 +7,7 @@
 #include <core/SettingsInitializer.h>
 #include <core/SettingsPaths.h>
 #include <core/SizeFilters.h>
+#include <core/TileBuffers.h>
 #include <core/default_config.h>
 #include <file/DataLocation.h>
 #include <file/PathArray.h>
@@ -17,6 +18,7 @@
 #include <misc/ranges.h>
 #include <pv.h>
 #include <python/PrecomuptedDetection.h>
+#include <python/PythonWrapper.h>
 #include <tracking/AnnotationExporter.h>
 #include <tracking/Output.h>
 #include <tracking/Tracker.h>
@@ -839,6 +841,8 @@ TEST_F(SettingsPrecedenceTest, ReadsMetadataFromALiteralPvRelativeToLaunch) {
 }
 
 TEST_F(SettingsPrecedenceTest, RelativeDetectionFilesKeepTheirCacheSubdirectories) {
+    Python::configure_runtime(GlobalSettings::instance(), file::DataLocation::instance(),
+                              Python::get_instance(), &buffers::TileBuffers::create(), {}, {});
     const ScopedCurrentPath launch(input_dir.str());
     char executable[] = "test_tracking_filename_resolution";
     char* argv[]{executable, nullptr};
@@ -863,7 +867,7 @@ TEST_F(SettingsPrecedenceTest, RecentWebcamFindsItsPvAndSettingsAfterLaunchingEl
     const auto pv = recording.add_extension("pv");
     const auto source = file::PathArray::from_files({pv});
     auto options = settings_map(source, pv.remove_filename());
-    options["meta_source_path"] = movie.str();
+    options["meta_source_path"] = file::PathArray::from_file(movie);
     write_settings(output_dir / "webcam.settings", "track_threshold = 91\n");
 
     const ScopedCurrentPath next_launch(output_dir.str());
@@ -885,7 +889,7 @@ TEST_F(SettingsPrecedenceTest, RecentRecordingRecoversRawVideoMovedBesideItsPv) 
     const auto recording = output_dir / "group" / "session" / "shoal";
     write_pv(recording, movie, {});
     auto options = settings_map(file::PathArray::from_files({movie}));
-    options["meta_source_path"] = file::PathArray::from_files({movie}).toStr();
+    options["meta_source_path"] = file::PathArray::from_file(movie);
     RecentItemJSON recent{.name = recording.str(), .output_prefix = "group/session",
                           .output_dir = "output", .filename = "shoal", ._options = std::move(options)};
 
@@ -893,7 +897,7 @@ TEST_F(SettingsPrecedenceTest, RecentRecordingRecoversRawVideoMovedBesideItsPv) 
     fs::rename(movie.str(), moved_movie.str());
     recent.load();
 
-    EXPECT_EQ(file::PathArray::from_input(READ_SETTING(meta_source_path, std::string)),
+    EXPECT_EQ(READ_SETTING(meta_source_path, file::PathArray),
               file::PathArray::from_files({moved_movie}));
     EXPECT_EQ(READ_SETTING(output_dir, file::Path), output_dir);
     EXPECT_EQ(READ_SETTING(output_prefix, file::RelativePath), file::RelativePath("group/session"));
@@ -904,7 +908,7 @@ TEST_F(SettingsPrecedenceTest, RecentCameraKeepsItsSourceAfterConversion) {
     const auto recording = output_dir / "shoal";
     write_pv(recording, "webcam", {});
     auto options = settings_map(file::PathArray::from_input("webcam"));
-    options["meta_source_path"] = std::string("webcam");
+    options["meta_source_path"] = file::PathArray::from_input("webcam");
     RecentItemJSON recent{.name = recording.str(), .filename = "shoal", ._options = std::move(options)};
 
     recent.load();
@@ -1979,7 +1983,7 @@ TEST_F(TrackingFilenameResolutionTest, LoadContextRecentNestedOutputRestoresOrig
         .quiet = true
     });
 
-    EXPECT_EQ(file::PathArray::from_input(READ_SETTING(meta_source_path, std::string)),
+    EXPECT_EQ(READ_SETTING(meta_source_path, file::PathArray),
               file::PathArray::from_files({original_source}));
     EXPECT_EQ(READ_SETTING(source, file::PathArray), file::PathArray::from_files({original_source}));
     EXPECT_NO_THROW({
@@ -2787,6 +2791,15 @@ TEST_F(TrackingFilenameResolutionTest, LoadContextAppliesDetectorSpecificThresho
     EXPECT_EQ(load_for(track::detect::ObjectDetectionType::background_subtraction), 15);
 }
 
+TEST_F(SettingsPrecedenceTest, SwitchingToBackgroundSubtractionRestoresDetectionThreshold) {
+    sprite::Map settings_map;
+    settings::set_defaults_for(track::detect::ObjectDetectionType::yolo, settings_map, {}, 1.f);
+    ASSERT_EQ(settings_map.at("detect_threshold").value<int>(), 0);
+
+    settings::set_defaults_for(track::detect::ObjectDetectionType::background_subtraction, settings_map, {}, 1.f);
+    EXPECT_EQ(settings_map.at("detect_threshold").value<int>(), 15);
+}
+
 // Policy: Saved pose skeletons override detector defaults. Missing skeletons use
 // detector defaults, while an explicitly empty skeleton in source_map clears them.
 TEST_F(SettingsPrecedenceTest, SavedPoseSkeletonDefaultsAndSourceMapFollowPrecedence) {
@@ -3168,7 +3181,7 @@ TEST_F(SettingsPrecedenceTest, ReconversionKeepsPastedPvOutputLocation) {
     });
 
     ASSERT_EQ(READ_SETTING(source, file::PathArray), file::PathArray::from_files({video_path}));
-    ASSERT_EQ(file::PathArray::from_input(READ_SETTING(meta_source_path, std::string)),
+    ASSERT_EQ(READ_SETTING(meta_source_path, file::PathArray),
               file::PathArray::from_files({source}));
     ASSERT_TRUE(READ_SETTING(output_dir, file::Path).empty());
     ASSERT_EQ(GlobalSettings::read([](const Configuration& config) {
@@ -3182,7 +3195,7 @@ TEST_F(SettingsPrecedenceTest, ReconversionKeepsPastedPvOutputLocation) {
     if(const auto prefix = READ_SETTING(output_prefix, file::RelativePath); not prefix.empty())
         gui_values["output_prefix"] = prefix;
 
-    auto conversion_source = file::PathArray::from_input(READ_SETTING(meta_source_path, std::string));
+    auto conversion_source = READ_SETTING(meta_source_path, file::PathArray);
     auto filename = READ_SETTING(filename, file::Filename);
     if(filename.path().empty())
         filename = file::Filename(settings::choose_output_name(file::PathArray::from_files({video_path})).path().remove_extension());
@@ -3242,7 +3255,7 @@ TEST_F(SettingsPrecedenceTest, ReconversionPreservesExplicitOutputPrefix) {
         EXPECT_EQ(READ_SETTING(output_dir, file::Path), directory);
         EXPECT_EQ(READ_SETTING(output_prefix, file::RelativePath).str(), "sem");
         gui_values["output_dir"] = READ_SETTING(output_dir, file::Path);
-        auto conversion_source = file::PathArray::from_input(READ_SETTING(meta_source_path, std::string));
+        auto conversion_source = READ_SETTING(meta_source_path, file::PathArray);
         auto output_map = GlobalSettings::mutable_snapshot();
         settings::load(settings::LoadContext{
             .source = conversion_source,

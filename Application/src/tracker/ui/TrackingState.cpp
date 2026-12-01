@@ -327,7 +327,7 @@ void TrackingState::init_video() {
     }
     
     /*
-    Print("meta_source_path = ", READ_SETTING(meta_source_path, std::string));
+    Print("meta_source_path = ", READ_SETTING(meta_source_path, file::PathArray));
     Print("track_max_individuals = ", READ_SETTING(track_max_individuals, uint32_t));
     Print("exclude_parameters = ", exclude_parameters);
 

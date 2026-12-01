@@ -215,6 +215,8 @@ set(TREX_UI_PUBLIC_HEADERS
     ${CMAKE_CURRENT_LIST_DIR}/ui/GraphElement.h
     ${CMAKE_CURRENT_LIST_DIR}/ui/GUICache.h
     ${CMAKE_CURRENT_LIST_DIR}/ui/GuiSettings.h
+    ${CMAKE_CURRENT_LIST_DIR}/ui/DetectionPreview.h
+    ${CMAKE_CURRENT_LIST_DIR}/ui/GUIProcessedVideoAdapter.h
     ${CMAKE_CURRENT_LIST_DIR}/ui/GUIVideoAdapter.h
     ${CMAKE_CURRENT_LIST_DIR}/ui/GUIVideoAdapterElement.h
     ${CMAKE_CURRENT_LIST_DIR}/ui/IdentityHeatmap.h
@@ -284,6 +286,8 @@ set(TREX_UI_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/ui/GUICache.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ui/GuiSettings.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ui/GUIVideoAdapter.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/ui/DetectionPreview.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/ui/GUIProcessedVideoAdapter.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ui/GUIVideoAdapterElement.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ui/IdentityHeatmap.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ui/ImageDisplayElement.cpp

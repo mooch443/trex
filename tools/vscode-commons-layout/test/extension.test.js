@@ -5,7 +5,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
-const { tokenize, tokenTypes, stringValues, elementTypes, fieldsForObject } = require('../tokens');
 const manifest = require('../package.json');
 
 test('the provider selects layout files, maps document positions and responds to configuration changes', () => {
@@ -67,7 +66,8 @@ test('the provider selects layout files, maps document positions and responds to
     };
     const sandbox = { module: { exports: {} }, require: name => {
         if (name === 'vscode') return vscode;
-        if (name === './tokens') return { tokenize, tokenTypes, stringValues, elementTypes, fieldsForObject };
+        if (name === './tokens') return require('../tokens');
+        if (name === './parameters.json') return require('../parameters.json');
         throw new Error(name);
     } };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension.js'), 'utf8'), sandbox);

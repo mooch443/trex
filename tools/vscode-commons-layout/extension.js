@@ -1,7 +1,8 @@
 'use strict';
 
 const vscode = require('vscode');
-const { tokenize, tokenTypes, stringValues, elementTypes, fieldsForObject } = require('./tokens');
+const { tokenize, tokenTypes, stringValues, elementTypes, fieldsForObject, globalParameterRange } = require('./tokens');
+const parameters = require('./parameters.json');
 
 function activate(context) {
     const legend = new vscode.SemanticTokensLegend(tokenTypes);
@@ -78,8 +79,9 @@ function activate(context) {
             const offset = document.offsetAt(position);
             for (const string of stringValues(document.getText(), true)) {
                 if (cancellation.isCancellationRequested) return;
-                if (string.inLocals || offset < string.start || offset > string.end
-                    || !/^[\w-]*$/.test(string.text)) continue;
+                if (string.inLocals || offset < string.start || offset > string.end) continue;
+                const parameter = !string.isKey && globalParameterRange(string, offset);
+                if (!parameter && !/^[\w-]*$/.test(string.text)) continue;
                 const fields = fieldsForObject(string.object);
                 if (string.isKey) {
                     const names = Object.keys(fields).filter(name => name === string.text || !string.object.fields.has(name));
@@ -102,14 +104,16 @@ function activate(context) {
                     });
                 }
                 const definition = Object.hasOwn(fields, string.key) ? fields[string.key] : undefined;
-                const values = string.key === 'type' ? elementTypes : definition?.values;
+                const values = parameter ? parameters : string.key === 'type' ? elementTypes : definition?.values;
                 if (!values) return;
-                return values.map(type => {
-                    const item = new vscode.CompletionItem(type, string.key === 'type'
+                return values.map(value => {
+                    const item = new vscode.CompletionItem(value, string.key === 'type'
                         ? vscode.CompletionItemKind.Class : vscode.CompletionItemKind.EnumMember);
-                    item.detail = string.key === 'type' ? 'DynamicGUI element type' : definition.description;
-                    item.range = new vscode.Range(document.positionAt(string.start), document.positionAt(string.end));
-                    item.insertText = type + (string.closed ? '' : '"');
+                    item.detail = values === parameters ? 'TRex parameter'
+                        : string.key === 'type' ? 'DynamicGUI element type' : definition.description;
+                    item.range = new vscode.Range(document.positionAt(parameter?.start ?? string.start),
+                        document.positionAt(parameter?.end ?? string.end));
+                    item.insertText = value + (parameter || string.closed ? '' : '"');
                     return item;
                 });
             }
@@ -150,7 +154,7 @@ function activate(context) {
             ? vscode.languages.registerDocumentSemanticTokensProvider(selector, provider, legend)
             : undefined;
         completionRegistration = selector.length
-            ? vscode.languages.registerCompletionItemProvider(selector, completionProvider, '"')
+            ? vscode.languages.registerCompletionItemProvider(selector, completionProvider, '"', '.')
             : undefined;
         hoverRegistration = selector.length ? vscode.languages.registerHoverProvider(selector, hoverProvider) : undefined;
         decorateVisible();

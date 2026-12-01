@@ -41,7 +41,6 @@ struct DrawAnnotationExportOptions::Data {
     DynamicGUI _gui;
 
     Format _format{dataset::format_t::yolo};
-    std::string _output_directory_text;
     std::optional<pfd::select_folder> _folder_dialog;
 
     Summary _summary;
@@ -79,9 +78,6 @@ struct DrawAnnotationExportOptions::Data {
     }
 
     file::Path output_directory() const {
-        if(!_output_directory_text.empty())
-            return file::Path(_output_directory_text);
-        
         const auto annotation_export_output_path = READ_SETTING_WITH_DEFAULT(annotation_export_output_path, std::optional<file::Path>{});
         if(annotation_export_output_path
            && not annotation_export_output_path->empty())
@@ -106,9 +102,9 @@ struct DrawAnnotationExportOptions::Data {
     }
 
     file::PathArray export_source() const {
-        auto meta_source = READ_SETTING(meta_source_path, std::string);
-        if(!meta_source.empty())
-            return file::PathArray::from_input(meta_source);
+        auto meta_source = READ_SETTING(meta_source_path, file::PathArray);
+        if(not meta_source.empty_or_invalid())
+            return meta_source;
         return READ_SETTING(source, file::PathArray);
     }
 
@@ -178,8 +174,8 @@ struct DrawAnnotationExportOptions::Data {
 
         _info = glz::generic::object_t{
             {"format", glz::generic(_format.str())},
-            {"output_directory", glz::generic(_output_directory_text)},
-            {"default_output_directory", glz::generic(options.output_directory.str())},
+            {"has_output_directory", glz::generic(READ_SETTING(annotation_export_output_path, std::optional<file::Path>).has_value())},
+            {"default_output_directory", glz::generic(utils::find_replace(options.output_directory.str(), {{"<", "&lt;"}, {">", "&gt;"}}))},
             {"detect_format", glz::generic(options.detect_format.str())},
             {"selected_count", glz::generic(_summary.counts.total())},
             {"has_annotations", glz::generic(raw_counts.total() > 0)},
@@ -202,9 +198,8 @@ struct DrawAnnotationExportOptions::Data {
                         REQUIRE_EXACTLY(1, action);
                         _format = Meta::fromStr<Format>(action.first());
                     }),
-                    ActionFunc("set-output-directory", [this](const Action& action) {
-                        REQUIRE_EXACTLY(1, action);
-                        _output_directory_text = action.first();
+                    ActionFunc("initialize-output-directory", [this](const Action&) {
+                        SETTING(annotation_export_output_path) = std::optional<file::Path>{output_directory()};
                     }),
                     ActionFunc("choose-output-directory", [this](const Action&) {
                         if(_folder_dialog)
@@ -225,7 +220,7 @@ struct DrawAnnotationExportOptions::Data {
                             auto parm = action.parameters.front();
                             auto folder = action.parameters.size() > 1 ? action.parameters.at(1) : std::string{};
                             if(parm == "meta_source_path") {
-                                const auto source = file::PathArray::from_input(READ_SETTING(meta_source_path, std::string));
+                                const auto source = READ_SETTING(meta_source_path, file::PathArray);
                                 folder = file::find_parent(source).value_or(file::Path{}).str();
                             }
                             if(not file::Path{folder}.is_folder())
@@ -235,10 +230,14 @@ struct DrawAnnotationExportOptions::Data {
                             if(action.parameters.size() > 2)
                                 filters.insert(filters.end(), action.parameters.begin() + 2, action.parameters.end());
 
-                            auto files = pfd::open_file("Select a file", folder, filters).result();
+                            const auto flags = parm == "meta_source_path" ? pfd::opt::multiselect : pfd::opt::none;
+                            auto files = pfd::open_file("Select a file", folder, filters, flags).result();
                             if(!files.empty())
                                 GlobalSettings::write([&](Configuration& config) {
-                                    config.values[parm].get().set_value_from_string(files.front());
+                                    if(parm == "meta_source_path")
+                                        config.values[parm] = file::PathArray::from_files(std::vector<file::Path>(files.begin(), files.end()));
+                                    else
+                                        config.values[parm].get().set_value_from_string(files.front());
                                 });
                         });
                     }),
@@ -318,7 +317,7 @@ struct DrawAnnotationExportOptions::Data {
         if(_folder_dialog && _folder_dialog->ready(0)) {
             auto folder = _folder_dialog->result();
             if(!folder.empty())
-                _output_directory_text = std::move(folder);
+                SETTING(annotation_export_output_path) = std::optional<file::Path>{file::Path(folder)};
             _folder_dialog.reset();
         }
         update_info();

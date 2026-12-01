@@ -875,6 +875,8 @@ void Frame::add_object(const std::vector<HorizontalLine>& mask, const PixelArray
         map["filename"] = file::Path{};
         map["output_dir"] = file::Path{};
         map["output_prefix"] = file::RelativePath{};
+        // Standalone PV readers can open a recording before tracker settings are registered.
+        map["meta_source_path"] = file::PathArray{};
 
         auto [loaded, configured_deprecations] = GlobalSettings::read([&](const Configuration& config) {
             static const Deprecations empty;
@@ -901,6 +903,7 @@ void Frame::add_object(const std::vector<HorizontalLine>& mask, const PixelArray
         if(not loaded.contains("filename"))      map.erase("filename");
         if(not loaded.contains("output_dir"))    map.erase("output_dir");
         if(not loaded.contains("output_prefix")) map.erase("output_prefix");
+        if(not loaded.contains("meta_source_path")) map.erase("meta_source_path");
 
         if(const auto* table = deprecations ? deprecations : configured_deprecations.get();
            table)

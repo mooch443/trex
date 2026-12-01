@@ -2,7 +2,7 @@
   "name": "commons-layout",
   "displayName": "Commons Layout Expressions",
   "description": "Highlight commons expressions and known DynamicGUI fields, with completion and hover help.",
-  "version": "0.5.2",
+  "version": "0.5.4",
   "publisher": "trex-local",
   "license": "SEE LICENSE IN LICENSE",
   "engines": { "vscode": "^1.85.0" },

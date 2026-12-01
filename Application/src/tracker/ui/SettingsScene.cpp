@@ -13,6 +13,8 @@
 #include <core/SettingsInitializer.h>
 #include <core/BlurryVideoLoop.h>
 #include <ui/GUIVideoAdapterElement.h>
+#include <ui/GUIProcessedVideoAdapter.h>
+#include <ui/DetectionPreview.h>
 #include <core/VideoInfo.h>
 #include <ui/GUIVideoAdapter.h>
 #include <ui/WorkProgress.h>
@@ -74,6 +76,7 @@ struct SettingsScene::Data {
     std::future<CheckedSource> check_new_video_source;
     std::atomic<bool> _video_source_changed{true};
     
+    track::DetectionPreview _preview;
     dyn::DynamicGUI dynGUI;
     cmn::CallbackFuture callback;
     std::string layout_name { "choose_settings_layout.json" };
@@ -256,7 +259,7 @@ struct SettingsScene::Data {
             if(not input.empty_or_invalid())
                 return input;
 
-            const auto original = file::PathArray::from_input(values->value_with_default("meta_source_path", std::string{}));
+            const auto original = values->value_with_default("meta_source_path", file::PathArray{});
             input = usable(original);
             if(not input.empty_or_invalid())
                 return input;
@@ -319,6 +322,7 @@ struct SettingsScene::Data {
                         } else {
                             /// for no cache, reinit:
                             try {
+                                _preview.release_yolo();
                                 std::vector<track::detect::ModelConfig> models;
                                 if(const auto* hooks = track::detect::ensure_backend(track::detect::ObjectDetectionType::yolo); hooks && hooks->init) {
                                     models = hooks->init();
@@ -382,7 +386,7 @@ struct SettingsScene::Data {
                 return;
             }
 
-            if(name == "averaging_method") {
+            if(is_in(name, "averaging_method", "average_samples")) {
                 SETTING(reset_average) = true;
                 
             } else if(name == "source") {
@@ -432,6 +436,7 @@ struct SettingsScene::Data {
             "detect_model",
             "region_model",
             "averaging_method",
+            "average_samples",
             "output_dir",
             "output_prefix"
 
@@ -495,6 +500,7 @@ struct SettingsScene::Data {
                 return;
 
             current_path.reset();
+            _preview.set_source({});
             auto source = READ_SETTING(source, file::PathArray);
             check_new_video_source = std::async(std::launch::async, &Data::check_video_source,
                                                 this, std::move(source));
@@ -529,6 +535,7 @@ struct SettingsScene::Data {
             }
             
             current_path = std::move(input);
+            _preview.set_source(*current_path);
             
         } catch(const std::exception& e) {
             if(not callback)
@@ -1091,6 +1098,18 @@ struct SettingsScene::Data {
                     }
                 })
             };
+
+            dynGUI.context.custom_elements["processed_video"] = std::unique_ptr<GUIVideoAdapterElement>{
+                new GUIVideoAdapterElement(_window, []() {
+                    return FindCoord::get().screen_size();
+                }, [this](VideoInfo info) {
+                    _video_size = info.resolution;
+                }, [this](const file::PathArray& path, IMGUIBase* window, std::function<void(VideoInfo)> callback) {
+                    // A cached ordinary adapter can still own the camera when this tab opens.
+                    _video_adapters.clear();
+                    return Layout::Ptr(Layout::Make<GUIProcessedVideoAdapter>{path, window, std::move(callback)});
+                })
+            };
         }
         
         auto dt = saturate(animation_timer.elapsed(), 0.001, 1.0);
@@ -1288,6 +1307,7 @@ void SettingsScene::deactivate() {
         if(_data->callback)
             GlobalSettings::unregister_callbacks(std::move(_data->callback));
         
+        _data->_preview.close();
         //Print("Clearing _data->dynGUI");
         _data->dynGUI.clear();
 

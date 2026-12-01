@@ -73,8 +73,11 @@ function expressionTokens(string, tokens, action, scopes) {
         const start = i;
         const character = text[i];
         if (character === '\\') {
-            i = Math.min(i + 2, text.length);
-            emit(start, i, 'string');
+            ++i;
+            if (depth || action) {
+                i = Math.min(i + 1, text.length);
+                emit(start, i, 'string');
+            }
         } else if (character === "'") {
             ++i;
             while (i < text.length) {
@@ -122,6 +125,19 @@ function expressionTokens(string, tokens, action, scopes) {
     }
 }
 
+// Return the source range of the setting name, including an empty name after "global.".
+function globalParameterRange(string, offset) {
+    for (const match of string.text.matchAll(/\{[.#]*global\.(\w*)/g)) {
+        const end = match.index + match[0].length;
+        const start = string.ends[end - match[1].length - 1];
+        const range = { start, end: string.ends[end - 1] };
+        if (offset < start || offset > range.end) continue;
+        const tokens = [];
+        expressionTokens(string, tokens, actionKeys.has(string.key), []);
+        if (tokens.some(token => token.start === string.starts[match.index] && token.bracketDepth >= 0)) return range;
+    }
+}
+
 function* stringValues(source, includeKeys = false) {
     const parents = [];
     const strings = [];
@@ -159,6 +175,8 @@ function* stringValues(source, includeKeys = false) {
             if (source[next] === ':') i = next + 1;
         } else {
             if (key === 'type' && parent?.kind === 'object') parent.type = string.text.toLowerCase();
+            if (parent?.kind === 'array' && parent.key === 'modules' && string.text === 'draggable'
+                && parent.parent?.kind === 'object') parent.parent.draggable = true;
             key = undefined;
         }
     }
@@ -187,4 +205,4 @@ function tokenize(source, scopes = []) {
     return tokens;
 }
 
-module.exports = { tokenize, tokenTypes, stringValues, elementTypes, fieldsForObject };
+module.exports = { tokenize, tokenTypes, stringValues, elementTypes, fieldsForObject, globalParameterRange };

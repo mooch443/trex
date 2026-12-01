@@ -767,7 +767,12 @@ def _run_one_frame(
 ) -> "TRex.Result":
     """Run one frame through the active SAM3 video predictor runtime."""
     _sync_runtime_settings(session)
-    session._ensure_runtime_capacity(frame_index)
+    # A rewind starts a new forward pass. Tracker memory belongs to the previous pass.
+    if session.last_processed_frame is not None and frame_index < session.last_processed_frame:
+        session.reset_runtime(frame_index)
+    else:
+        session._ensure_runtime_capacity(frame_index)
+
     session.predictor.dataset.frame = frame_index + 1
     session.predictor.batch = ([f"frame_{frame_index}"], [image], None)
     session.predictor.im = None

@@ -233,6 +233,20 @@ using ::cmn::settings::window_title;
 using ::cmn::settings::write_config;
 }
 
+// ui/DetectionPreview.h
+namespace trex_module_smoke::trex_ui::track {
+using ::track::DetectionPreview;
+}
+
+// ui/GUIProcessedVideoAdapter.h
+namespace trex_module_smoke::trex_ui::cmn::gui {
+using ::cmn::gui::GUIProcessedVideoAdapter;
+}
+
+namespace trex_module_smoke::trex_ui::cmn::gui::detail {
+using ::cmn::gui::detail::AllowDirectMakeArgs;
+}
+
 // ui/GUIVideoAdapter.h
 namespace trex_module_smoke::trex_ui::cmn::gui {
 using ::cmn::gui::Blur;
@@ -241,10 +255,6 @@ using ::cmn::gui::FrameTime;
 using ::cmn::gui::FrameTimeTag;
 using ::cmn::gui::GUIVideoAdapter;
 using ::cmn::gui::IMGUIBase;
-}
-
-namespace trex_module_smoke::trex_ui::cmn::gui::detail {
-using ::cmn::gui::detail::AllowDirectMakeArgs;
 }
 
 // ui/GUIVideoAdapterElement.h

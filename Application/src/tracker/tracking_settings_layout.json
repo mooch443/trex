@@ -102,6 +102,21 @@
                             "action": "change_layout:settings_layout"
                         },
                         {
+                            "type":"button",
+                            "corners":["none"],
+                            "text":"<sym>🔍</sym>",
+                            "tooltip":"Preview the input video and adjust the detection model and threshold.",
+                            "color":[235,210,255,255],
+                            "fill":[60,40,80,220],
+                            "line":"{if:{||:{selected}:{hovered}}:[180,125,240,200]:[130,95,165,150]}",
+                            "size":[50,50],
+                            "font":{
+                                "align":"center",
+                                "size":0.75
+                            },
+                            "action": "change_layout:preview_settings_layout"
+                        },
+                        {
                             "type":"collection",
                             "corners":["topright"],
                             "fill":[20,50,80,220],

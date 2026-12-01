@@ -1,5 +1,6 @@
 'use strict';
 
+const parameters = require('./parameters.json');
 // Fields consumed by ParseLayoutTypes.cpp, DynamicGUI.cpp and LabeledField.cpp.
 const field = (description, value = '""', values) => ({ description, value, values });
 const fontFields = {
@@ -22,6 +23,14 @@ const itemFields = { pad: field('Item padding [x, y].', '[8, 4]'), font, fill: c
 const labelFields = { line: color, fill: color, color, font, corners };
 const listFields = { line: color, fill: color, size };
 const objectField = (description, children) => ({ ...field(description, '{}'), children });
+const scrollableTypes = new Set(['each', 'vlayout', 'hlayout', 'floatinglayout', 'gridlayout', 'collection',
+    'button', 'checkbox', 'stext', 'textfield', 'settings', 'list', 'taglist']);
+const scrollFields = {
+    scrollable: field('Enable scrolling for this control.', 'true'),
+    scroll_offset: field('Scroll offset [x, y].', '[0, 0]')
+};
+const initialPosition = field('Starting position [x, y] for the draggable module.', '[0, 0]');
+const selectOnShow = field('Select this control when its condition branch becomes visible.', 'true');
 
 const commonFields = {
     type: field('DynamicGUI element type.'),
@@ -36,7 +45,7 @@ const commonFields = {
     'z-index': field('Drawing order.', '0'),
     modules: field('Registered module names applied to this control.', '[]'),
     hover: action, unhover: action, drag: action, click: action, deselect: action,
-    tooltip: field('Tooltip text for controls that support tooltips.')
+    tooltip: field('Tooltip text or expression for this control.')
 };
 
 const controlFields = {
@@ -65,17 +74,19 @@ const controlFields = {
     stext: { text, shadow: field('Text shadow amount.', '0'), fade_out: field('Text fade-out amount.', '0'),
         alpha: field('Text opacity.', '1') },
     rect: {},
-    textfield: { text, action: field('Action on Enter; {text} contains the current input.'),
+    textfield: { text, placeholder: field('Hint displayed while the text field is empty.'),
+        action: field('Action on Enter; {text} contains the current input.'),
         on_text_changed: field('Action while editing; {text} contains the current input.') },
     checkbox: { text, checked: field('Checked state.', 'false'), action },
-    settings: { var: field('Name of the setting to edit.'), invert: field('Invert the setting control.', 'false'),
+    settings: { var: field('Name of the setting to edit.', '""', parameters), invert: field('Invert the setting control.', 'false'),
         cleartext: field('Clear text for a setting combobox.'), desc: field('Setting description.'),
         placeholder: field('Placeholder text.'), postfix: field('Text appended to the setting value.'),
         auto_limit_size: field('Automatically limit the label size.', 'true'),
         always_open: field('Keep the setting dropdown open.', 'false'), highlight_clr: color,
         label: objectField('Label appearance.', { ...labelFields, size }),
         list: objectField('Dropdown list appearance.', { ...listFields, font }),
-        preview: objectField('Path-array preview appearance.', { font, fade_out: field('Preview fade-out amount.', '0'),
+        preview: objectField('Path-array match preview.', { show: field('Show matching paths below the editor. Off by default.', 'true'),
+            font, fade_out: field('Preview fade-out amount.', '0'),
             color, max_size: size }) },
     combobox: {},
     image: { path: field('Image file path or path expression.') },
@@ -114,7 +125,13 @@ function fieldsForObject(object) {
         const children = parent.kind === 'array' ? nested?.items : nested?.children;
         if (children) return children;
     }
-    if (Object.hasOwn(controlFields, object.type)) return { ...commonFields, ...controlFields[object.type] };
+    if (Object.hasOwn(controlFields, object.type)) {
+        const fields = { ...commonFields, ...controlFields[object.type] };
+        if (scrollableTypes.has(object.type)) Object.assign(fields, scrollFields);
+        if (object.draggable) fields.initial_pos = initialPosition;
+        if (parent?.type === 'condition' && ['then', 'else'].includes(object.key)) fields.select_on_show = selectOnShow;
+        return fields;
+    }
     return !parent && !object.type ? rootFields : {};
 }
 

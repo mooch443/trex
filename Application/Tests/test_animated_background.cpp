@@ -5,6 +5,7 @@
 #include <misc/GlobalSettings.h>
 #include <ui/AnimatedBackground.h>
 #include <pv.h>
+#include <core/BlurryVideoLoop.h>
 #include <core/default_config.h>
 
 using namespace cmn;
@@ -16,7 +17,7 @@ namespace {
 void reset_global_settings() {
     cmn::GlobalSettings::write([](cmn::Configuration& config) {
         config.values["video_conversion_range"] = cmn::Range<long_t>(-1, -1);
-        config.values["meta_source_path"] = std::string{};
+        config.values["meta_source_path"] = file::PathArray{};
         config.values["output_dir"] = file::Path{};
         config.values["output_prefix"] = file::RelativePath{};
         config.values["gui_source_video_frame"] = cmn::Frame_t{0u};
@@ -95,16 +96,16 @@ protected:
 
 TEST_F(AnimatedBackgroundTest, BasicBehaviorMovedLocation) {
     const auto meta_source_path = file::Path("/Users/test/video.mp4").absolute();
-    SETTING(meta_source_path) = meta_source_path.str();
+    SETTING(meta_source_path) = file::PathArray::from_input(meta_source_path.str());
 
     const auto source = file::Path("/Users/test/Downloads/converted_video.pv").absolute();
     SETTING(source) = file::PathArray::from_files({source});
 
     auto result = AnimatedBackground::configure_video_source(nullptr);
 
-    std::set<std::pair<std::string, std::optional<int>>> expected = {
-        { meta_source_path.str(), std::nullopt },
-        { (source.remove_filename() / meta_source_path.filename()).str(), std::nullopt }
+    std::set<std::pair<file::PathArray, std::optional<int>>> expected = {
+        { file::PathArray::from_input(meta_source_path.str()), std::nullopt },
+        { file::PathArray::from_input((source.remove_filename() / meta_source_path.filename()).str()), std::nullopt }
     };
     ASSERT_EQ(result.tests, expected);
 }
@@ -112,7 +113,7 @@ TEST_F(AnimatedBackgroundTest, BasicBehaviorMovedLocation) {
 TEST_F(AnimatedBackgroundTest, UnixSourceWithoutStoredFilenameDoesNotThrow) {
     const std::string original_source = "/media/some/weird/path.mp4";
     const auto source = file::Path("video.pv").absolute();
-    SETTING(meta_source_path) = original_source;
+    SETTING(meta_source_path) = file::PathArray::from_input(original_source);
     SETTING(source) = file::PathArray::from_files({source});
     SETTING(output_dir) = file::Path{};
     SETTING(output_prefix) = file::RelativePath{};
@@ -128,9 +129,9 @@ TEST_F(AnimatedBackgroundTest, UnixSourceWithoutStoredFilenameDoesNotThrow) {
 
     cmn::gui::BackgroundVideoConfig result;
     ASSERT_NO_THROW(result = AnimatedBackground::configure_video_source(&video));
-    EXPECT_TRUE(result.tests.contains({original_source, std::nullopt}));
+    EXPECT_TRUE(result.tests.contains({file::PathArray::from_input(original_source), std::nullopt}));
     EXPECT_TRUE(result.tests.contains({
-        (source.remove_filename() / "path.mp4").str(), std::nullopt
+        file::PathArray::from_input((source.remove_filename() / "path.mp4").str()), std::nullopt
     }));
 }
 
@@ -145,22 +146,22 @@ TEST_F(AnimatedBackgroundTest, FrameListIsResolvedAsAnOrderedSequence) {
     SETTING(source) = file::PathArray::from_files({recording});
     SETTING(output_dir) = output_dir;
     SETTING(output_prefix) = file::RelativePath{};
-    SETTING(meta_source_path) = saved_source;
+    SETTING(meta_source_path) = frames;
 
     const auto from_settings = AnimatedBackground::configure_video_source(nullptr);
-    const std::set<std::pair<std::string, std::optional<int>>> expected_from_settings{
-        {saved_source, std::nullopt}
+    const std::set<std::pair<file::PathArray, std::optional<int>>> expected_from_settings{
+        {frames, std::nullopt}
     };
     EXPECT_EQ(from_settings.tests, expected_from_settings);
 
-    SETTING(meta_source_path) = std::string{};
+    SETTING(meta_source_path) = file::PathArray{};
     auto video = pv::File::Write<pv::FileMode::WRITE>(recording, meta_encoding_t::gray);
     video.set_source(saved_source);
     video.set_conversion_range({10u, 11u});
 
     const auto from_header = AnimatedBackground::configure_video_source(&video);
-    const std::set<std::pair<std::string, std::optional<int>>> expected_from_header{
-        {saved_source, 10}
+    const std::set<std::pair<file::PathArray, std::optional<int>>> expected_from_header{
+        {frames, 10}
     };
     EXPECT_EQ(from_header.tests, expected_from_header);
 }
@@ -178,13 +179,13 @@ TEST_F(AnimatedBackgroundTest, MovedEverythingSetManualSourcePath) {
 
     auto video = make_artificial_pv_file(source, meta_source_path, "", meta_source_path.remove_filename(), 10u, 1000u);
 
-    SETTING(meta_source_path) = manual_source_path.str();
+    SETTING(meta_source_path) = file::PathArray::from_input(manual_source_path.str());
     SETTING(source) = file::PathArray::from_files({source});
 
-    std::set<std::pair<std::string, std::optional<int>>> expected = {
-        { manual_source_path.str(), 10 },
-        { meta_source_path.str(), 10 },
-        { (source.remove_filename() / meta_source_path.filename()).str(), 10 }
+    std::set<std::pair<file::PathArray, std::optional<int>>> expected = {
+        { file::PathArray::from_input(manual_source_path.str()), 10 },
+        { file::PathArray::from_input(meta_source_path.str()), 10 },
+        { file::PathArray::from_input((source.remove_filename() / meta_source_path.filename()).str()), 10 }
     };
 
     auto result = AnimatedBackground::configure_video_source(&video);
@@ -202,15 +203,15 @@ TEST_F(AnimatedBackgroundTest, MovedEverythingSetRelativePathPrefix) {
 
     auto video = make_artificial_pv_file(source, meta_source_path, "prefix", meta_source_path.remove_filename(), 10u, 1000u);
 
-    SETTING(meta_source_path) = std::string{};
+    SETTING(meta_source_path) = file::PathArray{};
     SETTING(source) = file::PathArray::from_files({source});
     
     auto original_video_name = meta_source_path.filename();
 
-    std::set<std::pair<std::string, std::optional<int>>> expected = {
-        { meta_source_path.str(), 10 },
-        { (source.remove_filename() / original_video_name).str(), 10 },
-        { (file::Path("/Users/test/Downloads/2026/").absolute() / original_video_name).str(), 10 }
+    std::set<std::pair<file::PathArray, std::optional<int>>> expected = {
+        { file::PathArray::from_input(meta_source_path.str()), 10 },
+        { file::PathArray::from_input((source.remove_filename() / original_video_name).str()), 10 },
+        { file::PathArray::from_input((file::Path("/Users/test/Downloads/2026/").absolute() / original_video_name).str()), 10 }
     };
 
     auto result = AnimatedBackground::configure_video_source(&video);
@@ -230,13 +231,13 @@ TEST_F(AnimatedBackgroundTest, MovedEverythingSetRelativePathPrefixButPrefixIsNo
 
     auto video = make_artificial_pv_file(source, meta_source_path, "", output_dir, 10u, 1000u);
 
-    SETTING(meta_source_path) = std::string{};
+    SETTING(meta_source_path) = file::PathArray{};
     SETTING(source) = file::PathArray::from_files({source});
 
-    const std::set<std::pair<std::string, std::optional<int>>> expected = {
-        { meta_source_path.str(), 10 },
-        { (source.remove_filename() / meta_source_path.filename()).str(), 10 },
-        { (source.remove_filename().remove_filename() / meta_source_path.filename()).str(), 10 }
+    const std::set<std::pair<file::PathArray, std::optional<int>>> expected = {
+        { file::PathArray::from_input(meta_source_path.str()), 10 },
+        { file::PathArray::from_input((source.remove_filename() / meta_source_path.filename()).str()), 10 },
+        { file::PathArray::from_input((source.remove_filename().remove_filename() / meta_source_path.filename()).str()), 10 }
     };
 
     auto result = AnimatedBackground::configure_video_source(&video);
@@ -260,11 +261,13 @@ TEST_F(AnimatedBackgroundTest, MalformedSourceSettingStillUsesThePvHeader) {
     const auto movie = file::Path("shoal.mp4").absolute();
     auto video = make_artificial_pv_file(recording, movie, "", movie.remove_filename(), 10u, 1000u);
     SETTING(source) = file::PathArray::from_file(recording);
-    SETTING(meta_source_path) = std::string("PathArray<invalid>");
+    ASSERT_THROW(GlobalSettings::write([](Configuration& config) {
+        config.values["meta_source_path"].get().set_value_from_string("PathArray<invalid>");
+    }), std::exception);
 
     const auto result = AnimatedBackground::configure_video_source(&video);
-    EXPECT_TRUE(result.tests.contains({movie.str(), 10}));
-    EXPECT_FALSE(result.tests.contains({"PathArray<invalid>", 10}));
+    EXPECT_TRUE(result.tests.contains({file::PathArray::from_input(movie.str()), 10}));
+    EXPECT_TRUE(READ_SETTING(meta_source_path, file::PathArray).empty_or_invalid());
 }
 
 TEST_F(AnimatedBackgroundTest, ReopenedPvFindsOriginalVideoAfterMovingTheFolder) {
@@ -301,7 +304,31 @@ TEST_F(AnimatedBackgroundTest, ReopenedPvFindsOriginalVideoAfterMovingTheFolder)
     auto reopened = pv::File::Read(recording);
     const auto result = AnimatedBackground::configure_video_source(&reopened);
 
-    EXPECT_TRUE(result.tests.contains({(relocated / "shoal.mp4").str(), 10}));
+    EXPECT_TRUE(result.tests.contains({file::PathArray::from_input((relocated / "shoal.mp4").str()), 10}));
+}
+
+TEST_F(AnimatedBackgroundTest, ReplacingThePreviewCallbackDoesNotWaitForInference) {
+    std::promise<void> processing, resume;
+    auto started = processing.get_future();
+    auto finished = resume.get_future().share();
+    std::once_flag first_frame;
+
+    BlurryVideoLoop loop("preview callback replacement");
+    loop.set_path(file::PathArray::from_file(file::Path(TREX_TEST_FOLDER) / "../../videos/test.pv"));
+    loop.set_processing_callback([&](Frame_t, cv::Mat&) {
+        std::call_once(first_frame, [&] { processing.set_value(); });
+        finished.wait();
+    });
+    loop.start();
+    if(started.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
+        resume.set_value();
+        FAIL() << "The video worker did not reach the first frame.";
+    }
+
+    auto replaced = std::async(std::launch::async, [&] { loop.set_processing_callback({}); });
+    EXPECT_EQ(replaced.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    resume.set_value();
+    replaced.get();
 }
 
 static_assert(not std::is_copy_constructible_v<AnimatedBackground>);
