@@ -1896,6 +1896,7 @@ TEST(DynamicGUISettingsTest, BooleanSelectionDoesNotLeaveTooltipHovered) {
     ASSERT_EQ(handler->_tooltip_object->other().lock().get(), combo.get());
 
     ASSERT_EQ(graph.mouse_down(true, false), true_row);
+    ASSERT_TRUE(list->selected());
     graph.mouse_up(true, false);
     EXPECT_TRUE(GlobalSettings::read_value<bool>("dyngui_test_hover_bool").value());
     EXPECT_TRUE(list->folded());
@@ -1905,6 +1906,10 @@ TEST(DynamicGUISettingsTest, BooleanSelectionDoesNotLeaveTooltipHovered) {
     queue.processTasks(nullptr, graph);
     graph.collect();
     EXPECT_FALSE(true_row->is_staged());
+    EXPECT_EQ(graph.selected_object(), nullptr);
+    EXPECT_FALSE(true_row->selected());
+    EXPECT_FALSE(list->selected());
+    EXPECT_FALSE(combo->selected());
     EXPECT_FALSE(true_row->hovered());
     EXPECT_FALSE(list->hovered());
     EXPECT_FALSE(combo->hovered());
