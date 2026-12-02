@@ -91,9 +91,9 @@ cv::Mat expected_source(const PreviewSample& sample, bool subtract) {
     return expected;
 }
 
-cv::Mat expected_unrotated(const cv::Mat& source, cv::Size output_size, float scale) {
+cv::Mat expected_unrotated(const cv::Mat& source, cv::Size output_size, double scale) {
     cv::Mat scaled;
-    cv::resize(source, scaled, cv::Size(), double(scale), double(scale), cv::INTER_NEAREST);
+    cv::resize(source, scaled, cv::Size(), scale, scale, cv::INTER_NEAREST);
     const int horizontal = std::max(0, output_size.width - scaled.cols);
     const int vertical = std::max(0, output_size.height - scaled.rows);
     cv::Mat padded;
@@ -105,7 +105,7 @@ cv::Mat expected_unrotated(const cv::Mat& source, cv::Size output_size, float sc
 }
 
 cv::Mat expected_rotated(const cv::Mat& source, cv::Size output_size,
-                         Normalization::Class mode, meta_encoding_t::Class encoding, float scale) {
+                         Normalization::Class mode, meta_encoding_t::Class encoding, double scale) {
     // Horizontal fixtures have moment angle zero; the midline points right too.
     // Posture anchors the head at 40% of its length; legacy uses half the length.
     const bool legacy = mode == Normalization::legacy;
@@ -161,19 +161,19 @@ protected:
         GlobalSettings::write([](Configuration& config) {
             config.values["calculate_posture"] = true;
             config.values["track_threshold_is_absolute"] = true;
-            config.values["individual_image_scale"] = float(1);
+            config.values["individual_image_scale"] = std::optional<double>(1.0);
         });
     }
 
     void check_preview(const PreviewSample& sample, Normalization::Class mode,
-                       cv::Size output_size, float scale, bool subtract) {
+                       cv::Size output_size, double scale, bool subtract) {
         const auto encoding = sample.blob->encoding();
         GlobalSettings::write([&](Configuration& config) {
             config.values["meta_encoding"] = encoding;
             config.values["track_background_subtraction"] = subtract;
             config.values["individual_image_normalization"] = mode;
             config.values["individual_image_size"] = Size2(output_size);
-            config.values["individual_image_scale"] = scale;
+            config.values["individual_image_scale"] = std::optional<double>(scale);
         });
         ASSERT_EQ(FAST_SETTING(individual_image_size), Size2(output_size));
         ASSERT_EQ(FAST_SETTING(individual_image_scale), scale);
@@ -246,8 +246,8 @@ TEST_F(PreviewImageSettingsCacheTest, ConfiguredCanvasOverridesEmptyOrStaleLocal
                 ASSERT_EQ(READ_SETTING(individual_image_size, Size2), Size2(output_size));
 
                 const auto expected = mode == Normalization::none
-                    ? expected_unrotated(sample.image, output_size, 1.f)
-                    : expected_rotated(sample.image, output_size, mode, meta_encoding_t::gray, 1.f);
+                    ? expected_unrotated(sample.image, output_size, 1.0)
+                    : expected_rotated(sample.image, output_size, mode, meta_encoding_t::gray, 1.0);
                 cv::Mat rgba;
                 cv::cvtColor(expected, rgba, cv::COLOR_GRAY2BGRA);
 
@@ -307,7 +307,7 @@ TEST_P(EncodedPreviewImageTest, NonePreservesCenteredPixelsAtRequestedSizeAndSca
     const auto [encoding, subtract] = GetParam();
     auto sample = preview_sample(encoding, 9, 5, true);
     for(const auto size : {cv::Size(32, 24), cv::Size(17, 13), cv::Size(14, 12), cv::Size(6, 10), cv::Size(16, 3)}) {
-        for(const float scale : {1.f, 0.5f, 1.1f, 2.f}) {
+        for(const double scale : {1.0, 0.5, 1.1, 2.0}) {
             SCOPED_TRACE(::testing::Message() << size.width << "x" << size.height << " scale=" << scale);
             ASSERT_NO_FATAL_FAILURE(check_preview(sample, Normalization::none, size, scale, subtract));
         }
@@ -319,7 +319,7 @@ TEST_P(EncodedPreviewImageTest, RotationsPreserveExpectedContentsAndCanvas) {
     auto sample = preview_sample(encoding, 9, 5);
     for(const auto mode : {Normalization::moments, Normalization::posture, Normalization::legacy}) {
         for(const auto size : {cv::Size(64, 48), cv::Size(80, 80)}) {
-            for(const float scale : {0.5f, 1.f, 2.f}) {
+            for(const double scale : {0.5, 1.0, 2.0}) {
                 SCOPED_TRACE(::testing::Message() << Meta::toStr(mode) << " " << size.width << "x" << size.height
                              << " scale=" << scale);
                 ASSERT_NO_FATAL_FAILURE(check_preview(sample, mode, size, scale, subtract));
@@ -338,7 +338,7 @@ TEST_P(EncodedPreviewImageTest, OversizedIndividualsAreClippedToConfiguredCanvas
     auto sample = preview_sample(encoding, 9, 5);
     const cv::Size output_size(16, 12);
     for(const auto mode : {Normalization::none, Normalization::moments, Normalization::posture, Normalization::legacy}) {
-        for(const float scale : {2.f, 4.f}) {
+        for(const double scale : {2.0, 4.0}) {
             SCOPED_TRACE(::testing::Message() << Meta::toStr(mode) << " scale=" << scale);
             ASSERT_NO_FATAL_FAILURE(check_preview(sample, mode, output_size, scale, subtract));
             const auto output = raw_buffer.get();
@@ -360,7 +360,7 @@ TEST_F(PreviewImageTest, ReusedPreviewTracksEncodingBlobAndSettingsChanges) {
                 SCOPED_TRACE(::testing::Message() << Meta::toStr(encoding) << " " << Meta::toStr(mode)
                              << " " << size.width << "x" << size.height);
                 auto sample = preview_sample(encoding, size.width == 40 ? 13 : 5, 3, false, 103, 89);
-                ASSERT_NO_FATAL_FAILURE(check_preview(sample, mode, size, 1.f, size.width == 40));
+                ASSERT_NO_FATAL_FAILURE(check_preview(sample, mode, size, 1.0, size.width == 40));
             }
         }
     }

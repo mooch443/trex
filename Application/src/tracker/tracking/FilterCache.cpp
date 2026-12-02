@@ -21,14 +21,74 @@ using namespace default_config;
 namespace track {
 namespace image {
 
+double scale_for(const pv::BlobWeakPtr &blob, const Size2 &output_size, double midline_length, const gui::Transform& midline_transform) {
+    if(output_size.empty())
+        return 1.0;
+    
+    Size2 bsize{0,0};
+    if(const cmn::blob::Prediction& pred = blob->prediction();
+       pred.valid() && not pred.pose.empty())
+    {
+        gui::Transform tr;
+        tr.translate(output_size * 0.5);
+        //tr.scale(scale);
+        if(midline_length != 0)
+            tr.translate(Vec2(midline_length, 0));
+        tr.combine(midline_transform);
+        
+        /// copy
+        std::vector<Vec2> points;
+        points.reserve(pred.pose.size());
+        for(auto &pt : pred.pose.points) {
+            if(   not pt.valid()
+               || not pt.visible())
+            {
+                continue;
+            }
+            points.emplace_back(tr.transformPoint(pt));
+        }
+        
+        if(not points.empty())
+            bsize = cmn::blob::dimensions_of(points);
+    }
+    
+    if(   bsize.width == 0
+       && bsize.height == 0)
+    {
+        bsize = blob->bounds().size();
+    }
+    
+    /// TODO: for pose we need to use pred bbox here?
+    static constexpr double padding = 5.0;
+    double wratio = std::max(1.0, output_size.width - padding) / (bsize.width + 1); // bigger => blob is smaller
+    double hratio = std::max(1.0, output_size.height - padding) / (bsize.height + 1);
+    
+    //Print("* either ", wratio, " or ", hratio, " output_size=", output_size, " bsize=", bsize);
+    
+    return std::min(wratio, hratio);
+}
+
+/// instead of `optional.value_or(...)` use this here because we otherwise ALWAYS calculate `scale_for` if we make it part of the function call to `value_or`
+inline double value_or_scale(const std::optional<double>& m, const pv::BlobWeakPtr &blob, const Size2 &output_size, double midline_length, const gui::Transform& midline_transform = {}) {
+    if(m.has_value()
+       && m.value() != 0)
+    {
+        return m.value();
+    }
+    return scale_for(blob, output_size, midline_length, midline_transform);
+}
+
 std::optional<Vec2> normalize_image(
+      const pv::BlobWeakPtr& blob,
       Image& padded,
-      const cv::Mat& mask,
+      [[maybe_unused]] const cv::Mat& mask,
       const cv::Mat& image,
       const gui::Transform &midline_transform,
       float midline_length,
       const Size2 &output_size,
-      bool use_legacy)
+      bool use_legacy,
+      std::optional<double> scale_override,
+      double* used_scale)
 {
     if(midline_length < 0) {
         static Timer timer;
@@ -50,7 +110,8 @@ std::optional<Vec2> normalize_image(
     //assert(padded.isContinuous());
     
     const auto size = padded.dimensions();
-    const auto scale = FAST_SETTING(individual_image_scale);
+    const double scale = scale_override ? *scale_override
+        : value_or_scale(FAST_SETTING(individual_image_scale), blob, size, (use_legacy ? -0.5 : 0.4) * midline_length, midline_transform);
     //Vec2 pos = size * 0.5 + Vec2(midline_length * 0.4);
     
     gui::Transform tr;
@@ -79,7 +140,9 @@ std::optional<Vec2> normalize_image(
     assert(buffer.type() == image.type());
     assert(buffer.data != image.data); // warpAffine is not in-place
 
+#ifndef NDEBUG
     const uchar* expected_data = buffer.data;
+#endif
 
     /// same size as padded was before
     cv::warpAffine(image,
@@ -133,6 +196,8 @@ std::optional<Vec2> normalize_image(
     if(!output_size.empty() && (padded.cols != output_size.width || padded.rows != output_size.height))
         throw U_EXCEPTION("Padded size differs from expected size (",padded.cols,"x",padded.rows," != ",output_size.width,"x",output_size.height,")");
     
+    if(used_scale)
+        *used_scale = scale;
     return tr.getInverse().transformPoint(0, 0);
 }
 
@@ -146,7 +211,8 @@ calculate_normalized_image(cv::Mat& mask,
                            float midline_length,
                            const Size2 &output_size,
                            bool use_legacy,
-                           const Background* background)
+                           const Background* background,
+                           std::optional<double> scale_override = std::nullopt)
 {
     if(blob->encoding() != meta_encoding_t::binary
        && not blob->pixels())
@@ -159,8 +225,8 @@ calculate_normalized_image(cv::Mat& mask,
     else
         imageFromLines(blob->input_info(), blob->hor_lines(), &mask, &image, NULL, blob->pixels().get(), 0, background, 0);
 
-    return normalize_image(output, mask, image, midline_transform,
-                           midline_length, output_size, use_legacy);
+    return normalize_image(blob, output, mask, image, midline_transform,
+                           midline_length, output_size, use_legacy, scale_override, nullptr);
 }
 
 std::tuple<Image::Ptr, Vec2>
@@ -190,11 +256,12 @@ calculate_normalized_image_cached(cv::Mat& mask,
                                   float midline_length,
                                   const Size2 &output_size,
                                   bool use_legacy,
-                                  const Background* background)
+                                  const Background* background,
+                                  std::optional<double> scale_override)
 {
     return calculate_normalized_image<ImageFromLinesMode::Cached>(
         mask, image, output, midline_transform, blob, midline_length,
-        output_size, use_legacy, background);
+        output_size, use_legacy, background, scale_override);
 }
 
 template<ImageFromLinesMode Mode>
@@ -207,7 +274,9 @@ calculate_normalized_diff_image(cv::Mat& mask,
                                 float midline_length,
                                 const Size2 &output_size,
                                 bool use_legacy,
-                                const Background* background)
+                                const Background* background,
+                                std::optional<double> scale_override = std::nullopt,
+                                double* used_scale = nullptr)
 {
     if(not blob->is_binary() && not blob->pixels())
         throw std::invalid_argument("[calculate_normalized_diff_image] The blob has to contain pixels.");
@@ -226,8 +295,8 @@ calculate_normalized_diff_image(cv::Mat& mask,
             imageFromLines(blob->input_info(), blob->hor_lines(), &mask, &image, NULL, blob->pixels() ? blob->pixels().get() : nullptr, 0, nullptr, 0);
     }
 
-    return normalize_image(output, mask, image, midline_transform,
-                           midline_length, output_size, use_legacy);
+    return normalize_image(blob, output, mask, image, midline_transform,
+                           midline_length, output_size, use_legacy, scale_override, used_scale);
 }
 
 std::tuple<Image::Ptr, Vec2>
@@ -257,11 +326,12 @@ calculate_normalized_diff_image_cached(cv::Mat& mask,
                                        float midline_length,
                                        const Size2 &output_size,
                                        bool use_legacy,
-                                       const Background* background)
+                                       const Background* background,
+                                       std::optional<double> scale_override)
 {
     return calculate_normalized_diff_image<ImageFromLinesMode::Cached>(
         mask, image, output, midline_transform, blob, midline_length,
-        output_size, use_legacy, background);
+        output_size, use_legacy, background, scale_override);
 }
 
 template<ImageFromLinesMode Mode>
@@ -271,7 +341,8 @@ calculate_diff_image(cv::Mat& mask,
                      Image& output,
                      pv::BlobWeakPtr blob,
                      const Size2& output_size,
-                     const Background* background)
+                     const Background* background,
+                     double* used_scale = nullptr)
 {
     if(not blob->is_binary() && not blob->pixels())
         throw std::invalid_argument("[calculate_diff_image] The blob has to contain pixels.");
@@ -290,12 +361,14 @@ calculate_diff_image(cv::Mat& mask,
             imageFromLines(blob->input_info(), blob->hor_lines(), &mask, &image, NULL, blob->pixels() ? blob->pixels().get() : nullptr, 0, nullptr, 0);
     }
 
-    const double scale = FAST_SETTING(individual_image_scale);
+    const auto _scale = FAST_SETTING(individual_image_scale);
+    double scale = value_or_scale(_scale, blob, output_size, 0.0);
     if(scale <= 0)
         throw InvalidArgumentException("individual_image_scale must be greater than zero.");
 
-    const int scaled_width = scale == 1 ? image.cols : cvRound(image.cols * scale);
-    const int scaled_height = scale == 1 ? image.rows : cvRound(image.rows * scale);
+    const double minimum_dimension = _scale.value_or(0.0) == 0.0 && not image.empty() ? 1.0 : 0.0;
+    const int scaled_width = scale == 1 ? image.cols : cvRound(std::max(image.cols * scale, minimum_dimension));
+    const int scaled_height = scale == 1 ? image.rows : cvRound(std::max(image.rows * scale, minimum_dimension));
     if(scaled_width <= 0 || scaled_height <= 0)
         throw InvalidArgumentException("Scaled image dimensions must be greater than zero.");
 
@@ -352,11 +425,13 @@ calculate_diff_image(cv::Mat& mask,
         }
     }
 
+#ifndef NDEBUG
     const bool output_matches = not output.empty()
                                 && output.cols == sign_cast<uint>(output_width)
                                 && output.rows == sign_cast<uint>(output_height)
                                 && output.channels() == sign_cast<uint>(image.channels());
     const auto expected_data = output.data();
+#endif
     output.create(output_height, output_width, image.channels());
     assert(not output_matches || output.data() == expected_data);
 
@@ -394,6 +469,8 @@ calculate_diff_image(cv::Mat& mask,
         }
     }
 
+    if(used_scale)
+        *used_scale = scale;
     return bounds.pos();
 }
 
@@ -461,7 +538,8 @@ static std::optional<Vec2> diff_image(
      const gui::Transform& midline_transform,
      float median_midline_length_px,
      const Size2& output_shape,
-     const Background* background)
+     const Background* background,
+     double* used_scale = nullptr)
 {
     if(normalize == individual_image_normalization_t::posture)
         return image::calculate_normalized_diff_image<Mode>(mask, image, output,
@@ -470,7 +548,7 @@ static std::optional<Vec2> diff_image(
                median_midline_length_px,
                output_shape,
                false,
-               background);
+               background, std::nullopt, used_scale);
     else if(normalize == individual_image_normalization_t::legacy)
         return image::calculate_normalized_diff_image<Mode>(mask, image, output,
                midline_transform,
@@ -478,7 +556,7 @@ static std::optional<Vec2> diff_image(
                median_midline_length_px,
                output_shape,
                true,
-               background);
+               background, std::nullopt, used_scale);
     else if (normalize == individual_image_normalization_t::moments)
     {
         blob->calculate_moments();
@@ -496,11 +574,11 @@ static std::optional<Vec2> diff_image(
                    0,
                    output_shape,
                    false,
-                   background);
+                   background, std::nullopt, used_scale);
     }
     else {
         return image::calculate_diff_image<Mode>(
-            mask, image, output, blob, output_shape, background);
+            mask, image, output, blob, output_shape, background, used_scale);
     }
 }
 
@@ -531,11 +609,12 @@ std::optional<Vec2> diff_image_cached(
      const gui::Transform& midline_transform,
      float median_midline_length_px,
      const Size2& output_shape,
-     const Background* background)
+     const Background* background,
+     double* used_scale)
 {
     return diff_image<ImageFromLinesMode::Cached>(
         mask, image, output, normalize, blob, midline_transform,
-        median_midline_length_px, output_shape, background);
+        median_midline_length_px, output_shape, background, used_scale);
 }
 
 void FilterCache::clear() {

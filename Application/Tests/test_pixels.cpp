@@ -1800,7 +1800,7 @@ TEST(ImageFromLines, DiffImageScalingMatchesOpenCV) {
     auto tracker = make_image_test_tracker();
     constexpr int width = 15;
     constexpr int height = 15;
-    constexpr float scale = 1.1f;
+    constexpr double scale = 1.1;
     auto lines = rectangular_lines(width, height);
     auto pixels = gray_pixels(width, height);
     auto blob = pv::Blob::Make(
@@ -1813,11 +1813,11 @@ TEST(ImageFromLines, DiffImageScalingMatchesOpenCV) {
     imageFromLines(blob->input_info(), blob->hor_lines(), nullptr, &source,
                    nullptr, blob->pixels().get());
     cv::Mat expected;
-    cv::resize(source, expected, cv::Size(), double(scale), double(scale),
+    cv::resize(source, expected, cv::Size(), scale, scale,
                cv::INTER_NEAREST);
 
-    SETTING(individual_image_scale) = scale;
-    ASSERT_FLOAT_EQ(FAST_SETTING(individual_image_scale), scale);
+    SETTING(individual_image_scale) = std::optional<double>(scale);
+    ASSERT_EQ(FAST_SETTING(individual_image_scale), scale);
     Image::Ptr exact;
     Vec2 exact_position;
     cv::Mat mask_buffer, image_buffer;
@@ -1834,6 +1834,57 @@ TEST(ImageFromLines, DiffImageScalingMatchesOpenCV) {
     EXPECT_EQ(exact_position, *cached_position);
     EXPECT_TRUE(mats_equal<uchar>(exact->get(), expected));
     EXPECT_TRUE(mats_equal<uchar>(cached.get(), expected));
+}
+
+TEST(ImageFromLines, AutomaticFitPreservesOnePixelHighBlob) {
+    auto tracker = make_image_test_tracker();
+    auto lines = rectangular_lines(200, 1);
+    auto pixels = std::make_unique<PixelArray_t>();
+    pixels->resize(200, 255);
+    auto blob = pv::Blob::Make(
+        std::make_unique<std::vector<HorizontalLine>>(std::move(lines)),
+        std::move(pixels), uint8_t(0), cmn::blob::Prediction{});
+
+    const Size2 output_size(80, 80);
+    for(const auto scale : {std::optional<double>{}, std::optional<double>{0.0}}) {
+        SETTING(individual_image_scale) = scale;
+        auto [image, position] = track::image::calculate_diff_image(blob.get(), output_size, nullptr);
+        ASSERT_TRUE(image);
+        ASSERT_EQ(image->dimensions(), output_size);
+        const auto foreground = cv::boundingRect(image->get());
+        EXPECT_EQ(foreground.height, 1);
+        EXPECT_GT(foreground.width, 1);
+    }
+}
+
+TEST(ImageFromLines, SplitMaskReusesReducedImageScale) {
+    auto tracker = make_image_test_tracker();
+    SETTING(individual_image_scale) = std::optional<double>{};
+    auto make_row = [](int x, PixelArray_t pixels) {
+        auto lines = std::make_unique<std::vector<HorizontalLine>>();
+        lines->emplace_back(10, x, x + pixels.size() - 1);
+        return pv::Blob::Make(std::move(lines), std::make_unique<PixelArray_t>(std::move(pixels)),
+                              uint8_t(0), cmn::blob::Prediction{});
+    };
+    auto reduced = make_row(10, {0, 80, 0, 180, 0});
+    auto parent = make_row(8, {0, 0, 0, 80, 0, 180, 0, 0, 0});
+
+    const Size2 output_size(32, 32);
+    gui::Transform transform;
+    transform.translate(-2, 0);
+    cv::Mat mask_buffer, image_buffer;
+    Image individual, split_mask;
+    double used_scale{};
+    ASSERT_TRUE(track::constraints::diff_image_cached(mask_buffer, image_buffer, individual,
+        default_config::individual_image_normalization_t::posture, reduced.get(), transform,
+        0, output_size, nullptr, &used_scale));
+
+    transform.translate(parent->bounds().pos() - reduced->bounds().pos());
+    ASSERT_TRUE(track::image::calculate_normalized_diff_image_cached(mask_buffer, image_buffer,
+        split_mask, transform, parent.get(), 0, output_size, false, nullptr, used_scale));
+    ASSERT_GT(used_scale, 1.0);
+    ASSERT_GT(cv::countNonZero(individual.get()), 0);
+    EXPECT_TRUE(mats_equal<uchar>(individual.get(), split_mask.get()));
 }
 
 TEST(ImageFromLines, ExactAndCachedNormalizationMatch) {

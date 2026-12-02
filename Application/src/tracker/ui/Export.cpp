@@ -994,6 +994,7 @@ void export_data(pv::File& video, Tracker& tracker, Idx_t fdx, const Range<Frame
                     if(not reduced.blob || (encoding != meta_encoding_t::binary && not reduced.blob->pixels()))
                         continue; // cannot find blob for given id
                     
+                    double reduced_scale{};
                     if(do_normalize_tracklets) {
                         auto image = Image::Make();
                         auto pos = constraints::diff_image_cached(
@@ -1002,7 +1003,7 @@ void export_data(pv::File& video, Tracker& tracker, Idx_t fdx, const Range<Frame
                             data.midline_transform,
                             data.median_midline_length_px,
                             output_size,
-                            tracklet_force_normal_color ? nullptr : tracker.background());
+                            tracklet_force_normal_color ? nullptr : tracker.background(), &reduced_scale);
                         
                         if(pos) {
                             if(encoding == meta_encoding_t::r3g3b2) {
@@ -1017,6 +1018,8 @@ void export_data(pv::File& video, Tracker& tracker, Idx_t fdx, const Range<Frame
                             }
                             reduced.image = std::move(image);
                             reduced.pos = *pos;
+                        } else {
+                            continue;
                         }
                         
                     } else {
@@ -1096,7 +1099,7 @@ void export_data(pv::File& video, Tracker& tracker, Idx_t fdx, const Range<Frame
                                                                          data.median_midline_length_px,
                                                                          output_size,
                                                                          normalize == default_config::individual_image_normalization_t::legacy,
-                                                                         tracker.background())
+                                                                         tracker.background(), reduced_scale)
                                 : calculate_normalized_image_cached(mask_buffer,
                                                                     image_buffer,
                                                                     *image,
@@ -1105,7 +1108,7 @@ void export_data(pv::File& video, Tracker& tracker, Idx_t fdx, const Range<Frame
                                                                     data.median_midline_length_px,
                                                                     output_size,
                                                                     normalize == default_config::individual_image_normalization_t::legacy,
-                                                                    tracker.background());
+                                                                    tracker.background(), reduced_scale);
                             if(pos)
                                 full.image = std::move(image);
                             
