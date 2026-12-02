@@ -130,31 +130,11 @@ public:
                     throw U_EXCEPTION("SAM3 interactive session received an empty tile image payload.");
                 }
 
-                const auto raw_frame_index = tile.data.original_index().valid()
-                    ? static_cast<int64_t>(tile.data.original_index().get())
-                    : int64_t(0);
-                const int64_t frame_index = raw_frame_index < 0 ? 0 : raw_frame_index;
+                const uint32_t frame_index = tile.images.front().orig_id;
                 const auto tile_image_count = tile.images.size();
-                std::vector<size_t> orig_id;
-                orig_id.reserve(tile_image_count);
-
-                for(size_t k = 0; k < tile_image_count; ++k) {
-                    orig_id.emplace_back(static_cast<size_t>(uint64_t(frame_index)));
-                }
-
-                detect::YoloInput input{
-                    std::move(tile.images),
-                    tile.tile_geometries(),
-                    std::move(orig_id),
-                    [](std::vector<Image::Ptr>&& images) {
-                        for(auto&& image : images) {
-                            TileImage::move_back(std::move(image));
-                        }
-                    }
-                };
 
                 detect::Sam3Input in{
-                    std::move(input),
+                    detect::YoloInput{std::move(tile.images)},
                     std::move(prompts)
                 };
 

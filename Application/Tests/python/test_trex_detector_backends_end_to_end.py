@@ -135,22 +135,14 @@ class _TRexModule(types.ModuleType):
 
 class _Input:
     def __init__(self, bgr_image, scale, offset):
-        self._images = [bgr_image]
-        self._geometries = [
-            types.SimpleNamespace(
-                scale=np.asarray(scale, dtype=np.float32),
-                offset=np.asarray(offset, dtype=np.float32),
-            )
-        ]
+        geometry = types.SimpleNamespace(
+            scale=np.asarray(scale, dtype=np.float32),
+            offset=np.asarray(offset, dtype=np.float32),
+        )
+        self._images = [types.SimpleNamespace(pixels=bgr_image, orig_id=0, geometry=geometry)]
 
     def images(self):
         return self._images
-
-    def tile_geometries(self):
-        return self._geometries
-
-    def orig_id(self):
-        return np.array([0], dtype=np.uint64)
 
 
 @dataclass(frozen=True)

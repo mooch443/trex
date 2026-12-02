@@ -92,20 +92,15 @@ void append_normalized_prompt_list(detect::Sam3PromptList& dst,
     }
 }
 
-std::pair<double, double> source_extent_for(const std::vector<TileGeometry>& geometries,
-                                            const std::vector<size_t>& orig_id,
-                                            size_t image_idx)
+std::pair<double, double> source_extent_for(const std::vector<detect::YoloImage>& images,
+                                            uint32_t frame_id)
 {
-    if(image_idx >= geometries.size())
-        return {1.0, 1.0};
-
-    const auto target_id = image_idx < orig_id.size() ? orig_id[image_idx] : size_t(0);
     double width = 1.0;
     double height = 1.0;
-    for(size_t idx = 0; idx < geometries.size(); ++idx) {
-        if(idx < orig_id.size() && orig_id[idx] != target_id)
+    for(const auto& image : images) {
+        if(image.orig_id != frame_id)
             continue;
-        const auto& region = geometries[idx].source_region;
+        const auto& region = image.geometry.source_region;
         width = std::max(width, double(region.x + region.width));
         height = std::max(height, double(region.y + region.height));
     }
@@ -315,14 +310,13 @@ detect::Sam3PromptsPerImage resolve_prompts_for_input(
 
     for(size_t image_idx = 0; image_idx < image_count; ++image_idx) {
         auto& image_prompts = resolved[image_idx];
-        const auto& image = input.images().at(image_idx);
-        const auto& geometry = input.tile_geometries().at(image_idx);
-        const double model_width = image ? std::max(1.0, double(image->cols)) : 1.0;
-        const double model_height = image ? std::max(1.0, double(image->rows)) : 1.0;
-        const auto [full_width, full_height] = source_extent_for(
-            input.tile_geometries(), input.orig_id(), image_idx);
+        const auto& tile = input.images().at(image_idx);
+        const auto& geometry = tile.geometry;
+        const double model_width = tile.image->cols;
+        const double model_height = tile.image->rows;
+        const auto [full_width, full_height] = source_extent_for(input.images(), tile.orig_id);
 
-        const auto frame_key = Frame_t(static_cast<uint32_t>(input.orig_id().at(image_idx)));
+        const auto frame_key = Frame_t(tile.orig_id);
         const auto materialized = materialize_sam3_prompt_state(frame_key, prompts_by_frame);
         const auto flattened = flatten_sam3_prompt_state(materialized);
         append_normalized_prompt_list(
@@ -346,28 +340,26 @@ detect::Sam3PromptsPerImage resolve_prompts_for_tile(
     const auto image_count = tile.images.size();
     resolved.resize(image_count);
 
-    const auto raw_frame_index = tile.data.original_index().valid()
-        ? static_cast<int64_t>(tile.data.original_index().get())
-        : int64_t(0);
-    const Frame_t frame_key(static_cast<uint32_t>(std::max<int64_t>(0, raw_frame_index)));
-    const auto& geometries = tile.tile_geometries();
+    if(tile.images.empty())
+        return resolved;
+    const Frame_t frame_key(tile.images.front().orig_id);
     const auto materialized = materialize_sam3_prompt_state(frame_key, prompts_by_frame);
     const auto flattened = flatten_sam3_prompt_state(materialized);
 
+    double full_width = 1.0;
+    double full_height = 1.0;
+    for(const auto& item : tile.images) {
+        const auto& region = item.geometry.source_region;
+        full_width = std::max(full_width, double(region.x + region.width));
+        full_height = std::max(full_height, double(region.y + region.height));
+    }
     for(size_t image_idx = 0; image_idx < image_count; ++image_idx) {
         auto& image_prompts = resolved[image_idx];
-        const auto& image = tile.images.at(image_idx);
-        if(image_idx >= geometries.size())
-            continue;
-        const auto& geometry = geometries[image_idx];
+        const auto& entry = tile.images[image_idx];
+        const auto& image = entry.image;
+        const auto& geometry = entry.geometry;
         const double model_width = image ? std::max(1.0, double(image->cols)) : 1.0;
         const double model_height = image ? std::max(1.0, double(image->rows)) : 1.0;
-        double full_width = 1.0;
-        double full_height = 1.0;
-        for(const auto& item : geometries) {
-            full_width = std::max(full_width, double(item.source_region.x + item.source_region.width));
-            full_height = std::max(full_height, double(item.source_region.y + item.source_region.height));
-        }
         append_normalized_prompt_list(
             image_prompts,
             flattened,

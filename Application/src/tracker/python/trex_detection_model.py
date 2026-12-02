@@ -468,15 +468,11 @@ class TRexDetection:
         """
         global receive
 
-        geometries = list(input.tile_geometries())
+        tiles = input.images()
+        geometries = [tile.geometry for tile in tiles]
         scales, offsets = TRex.tile_affines(geometries)
 
-        orig_id = trex_utils.asarray(input.orig_id(), copy=True, dtype=np.uint64)
-        #print(f"Received orig_id = {orig_id}")
-
-        im = input.images()
-        if len(im) != len(geometries) or len(im) != len(orig_id):
-            raise ValueError("YoloInput received mismatched images/tile_geometries/orig_id lengths.")
+        im = [tile.pixels for tile in tiles]
         for i, image in enumerate(im):
             shape = trex_utils.asarray(image, copy=False).shape
             if len(shape) < 2 or shape[0] <= 0 or shape[1] <= 0:
@@ -582,7 +578,7 @@ class TRexDetection:
                 coords = TRexDetection.empty_boxes()
 
             rexsults.append(TRex.Result(
-                int(orig_id[index]),
+                tiles[index].orig_id,
                 TRex.Boxes(np.ascontiguousarray(coords, dtype=np.float32)),
                 masks,
                 TRex.KeypointData(keypoints),

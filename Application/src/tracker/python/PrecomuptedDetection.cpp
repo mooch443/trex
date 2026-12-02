@@ -1,7 +1,6 @@
 #include "PrecomuptedDetection.h"
 #include <python/PipelineRegistry.h>
 #include <file/PathArray.h>
-#include <core/TileBuffers.h>
 #include <misc/Timer.h>
 #include <core/SizeFilters.h>
 #include <core/TrackingSettings.h>
@@ -653,7 +652,7 @@ void PrecomputedDetection::apply(std::vector<TileImage> &&tiled) {
         
         for(size_t tdx = 0; tdx < tile.images.size(); ++tdx)
         {
-            auto& image = tile.images.at(tdx);
+            const auto& image = tile.images.at(tdx).image;
             convert_tile_to_rgb_or_gray(image, r3, mode, color_channel);
             
             if(r3.channels() == 0) {
@@ -770,9 +769,6 @@ void PrecomputedDetection::apply(std::vector<TileImage> &&tiled) {
             FormatExcept("Exception for tile ", i," in package of ", tiled.size(), " TileImages.");
         }
         
-        for(auto &image: tile.images) {
-            buffers::TileBuffers::get().move_back(std::move(image));
-        }
         tile.images.clear();
         
         ++i;

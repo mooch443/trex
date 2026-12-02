@@ -4,7 +4,6 @@
 #include <processing/RawProcessing.h>
 #include <processing/CPULabeling.h>
 #include <core/TrackingSettings.h>
-#include <core/TileBuffers.h>
 #include <processing/DLList.h>
 
 using namespace cmn;
@@ -143,7 +142,8 @@ void BackgroundSubtraction::apply(std::vector<TileImage> &&tiled) {
         try {
             std::vector<blob::Pair> filtered, filtered_out;
             
-            for(auto &image : tile.images) {
+            for(const auto& entry : tile.images) {
+                const auto& image = entry.image;
                 if (mode == meta_encoding_t::r3g3b2) {
                     if (image->dims == 3)
                         convert_to_r3g3b2<3>(image->get(), r3);
@@ -333,9 +333,6 @@ void BackgroundSubtraction::apply(std::vector<TileImage> &&tiled) {
             FormatExcept("Exception for tile ", i," in package of ", tiled.size(), " TileImages.");
         }
         
-        for(auto &image: tile.images) {
-            buffers::TileBuffers::get().move_back(std::move(image));
-        }
         tile.images.clear();
         
         ++i;

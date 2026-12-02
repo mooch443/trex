@@ -302,16 +302,14 @@ TileImage DetectionPreview::Data::prepare_tile(const cv::Mat& pixels, Frame_t in
     );
 
     TileImage tile(resized, std::move(source), tile_size, size);
-    tile.set_tile_geometries({
-        TileGeometry{
-            .source_region = SourceRect(0, 0, size.width, size.height),
-            .tile_content = TileRect(
-                -geometry.offset.x, -geometry.offset.y,
-                geometry.content_size.width, geometry.content_size.height
-            ),
-            .tile_size = tile_size
-        }
-    });
+    tile.images.front().geometry = {
+        .source_region = SourceRect(0, 0, size.width, size.height),
+        .tile_content = TileRect(
+            -geometry.offset.x, -geometry.offset.y,
+            geometry.content_size.width, geometry.content_size.height
+        ),
+        .tile_size = tile_size
+    };
 
     return tile;
 }

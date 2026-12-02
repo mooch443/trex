@@ -62,11 +62,13 @@ inline void reset_global_settings() {
         ::default_config::get(config);
     });
 
+    auto& tile_buffers = buffers::TileBuffers::create();
+    tile_buffers.clear();
     Python::configure_runtime(
         cmn::GlobalSettings::instance(),
         cmn::file::DataLocation::instance(),
         Python::get_instance(),
-        &testTileBuffers(),
+        &tile_buffers,
         [](auto& name, auto& mat) {
             cmn::tf::imshow(name, mat);
         },
@@ -75,7 +77,6 @@ inline void reset_global_settings() {
         }
     );
 	Python::ensure_python_impl_loaded();
-    buffers::TileBuffers::create();
     track::Detection::init();
 }
 

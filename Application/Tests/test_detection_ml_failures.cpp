@@ -366,8 +366,9 @@ TileImage make_tile(Frame_t frame_index, const std::shared_ptr<std::atomic_size_
     tile.prepared_size = Size2(8, 8);
     tile.data.image = Image::Make(8, 8, 3);
     tile.data.image->set_index(frame_index.get());
-    tile.images.emplace_back(Image::Make(8, 8, 3));
-    tile.set_tile_geometries({
+    tile.images.push_back(YoloImage{
+        Image::Make(8, 8, 3),
+        frame_index.get(),
         TileGeometry{
             .source_region = SourceRect(0, 0, 8, 8),
             .tile_content = TileRect(0, 0, 8, 8),
@@ -385,14 +386,14 @@ struct AppliedBatch {
     std::shared_ptr<std::atomic_size_t> callbacks = std::make_shared<std::atomic_size_t>(0);
 };
 
-AppliedBatch apply_tiles(size_t count) {
+AppliedBatch apply_tiles(size_t count, Frame_t first_frame = 0_f) {
     AppliedBatch batch;
     std::vector<TileImage> tiles;
     tiles.reserve(count);
     batch.futures.reserve(count);
 
     for(size_t i = 0; i < count; ++i) {
-        auto tile = make_tile(Frame_t(narrow_cast<long_t>(i)), batch.callbacks);
+        auto tile = make_tile(first_frame + Frame_t(narrow_cast<long_t>(i)), batch.callbacks);
         tile.promise = std::make_unique<std::promise<SegmentationData>>();
         batch.futures.emplace_back(tile.promise->get_future());
         tiles.emplace_back(std::move(tile));
@@ -637,6 +638,40 @@ assert (missing.x, missing.y, missing.conf) == (0., 0., 0.)
 
 assert TRex.KeypointData(np.empty((0, 1, 2), dtype=np.float32)).num_bones() == 0
 assert TRex.KeypointData([]).num_bones() == 0
+)PY");
+    });
+    ASSERT_NO_THROW(checked.get());
+}
+
+TEST_F(MLFailures, PythonPixelViewKeepsTheNativeBatchAlive) {
+    python_environment->write_bbx("return configs", R"PY(import builtins
+import weakref
+
+first, second = input.images()
+assert first.orig_id == 0
+assert second.orig_id == 1
+
+pixels = first.pixels
+assert pixels.shape == (8, 8, 3)
+assert not pixels.flags.writeable
+assert np.shares_memory(pixels, first.pixels)
+
+builtins._trex_tile_pixels = pixels
+builtins._trex_tile_batch = weakref.ref(input)
+return [_empty_result(first.orig_id), _empty_result(second.orig_id)])PY");
+    ASSERT_NO_THROW(Detection::init());
+
+    auto batch = apply_tiles(2, 42_f);
+    expect_success(batch);
+    const auto error = deinit_detection();
+    ASSERT_FALSE(error.has_value()) << error.value_or("");
+
+    auto checked = Python::schedule([] {
+        Python::execute(R"PY(import builtins
+assert builtins._trex_tile_batch() is not None
+del builtins._trex_tile_pixels
+assert builtins._trex_tile_batch() is None
+del builtins._trex_tile_batch
 )PY");
     });
     ASSERT_NO_THROW(checked.get());

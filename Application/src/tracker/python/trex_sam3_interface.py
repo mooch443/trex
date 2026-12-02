@@ -1010,13 +1010,9 @@ def predict_frame(input: object) -> list["TRex.Result"]:
         raise RuntimeError("TRex module is required for SAM3 predict_frame().")
 
     base = input.base()
-    images = list(base.images())
-    orig_ids = list(base.orig_id())
-    geometries = list(base.tile_geometries())
+    images = base.images()
     prompts_per_image = list(input.prompts_per_image()) if hasattr(input, "prompts_per_image") else []
 
-    if len(images) != len(orig_ids) or len(images) != len(geometries):
-        raise ValueError("SAM3 predict_frame received mismatched images/orig_id/tile_geometries lengths.")
     if prompts_per_image and len(prompts_per_image) != len(images):
         raise ValueError("SAM3 predict_frame received prompts_per_image with a different length than images().")
 
@@ -1024,10 +1020,13 @@ def predict_frame(input: object) -> list["TRex.Result"]:
         prompts_per_image = [[] for _ in images]
 
     results: list["TRex.Result"] = []
-    for frame_index, image, geometry, prompt_list in zip(orig_ids, images, geometries, prompts_per_image):
-        idx = int(frame_index)
-        normalized_image = _normalize_frame(image)
+    for image, prompt_list in zip(images, prompts_per_image):
+        idx = int(image.orig_id)
+        normalized_image = _normalize_frame(image.pixels)
         prompt_state = _collect_prompt_state(cast(Sequence[object], prompt_list))
-        results.append(_run_one_frame(session, idx, normalized_image, prompt_state, geometry))
+        try:
+            results.append(_run_one_frame(session, idx, normalized_image, prompt_state, image.geometry))
+        finally:
+            session.predictor.batch = None
 
     return results

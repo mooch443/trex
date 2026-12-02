@@ -1,5 +1,4 @@
 #include "NoDetection.h"
-#include <core/TileBuffers.h>
 
 namespace track {
 
@@ -31,9 +30,6 @@ void NoDetection::apply(std::vector<TileImage> &&tiled)
             FormatExcept("Exception for tile ", i," in package of ", tiled.size(), " TileImages.");
         }
         
-        for(auto &image: tile.images) {
-            buffers::TileBuffers::get().move_back(std::move(image));
-        }
         tile.images.clear();
         
         ++i;

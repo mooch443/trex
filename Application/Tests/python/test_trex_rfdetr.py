@@ -9,6 +9,7 @@ import sys
 import tempfile
 import types
 import unittest
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -568,7 +569,10 @@ class RFDETRAdapterTest(unittest.TestCase):
 
         rgb = np.zeros((2, 2, 3), dtype=np.uint8)
         rgb[..., 0] = 255
-        batch, sizes = model._prepare_batch([rgb])
+        rgb.setflags(write=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            batch, sizes = model._prepare_batch([rgb])
 
         self.assertEqual(tuple(batch.shape), (1, 3, 2, 2))
         self.assertEqual(sizes, [(2, 2)])

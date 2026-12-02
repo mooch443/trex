@@ -980,11 +980,8 @@ double YOLO::fps() {
 }
 
 struct YOLO::TransferData {
-    std::vector<Image::Ptr> images;
-    //std::vector<Image::Ptr> oimages;
+    std::shared_ptr<detect::YoloInput> input;
     std::vector<SegmentationData> datas;
-    std::vector<TileGeometry> tile_geometries;
-    std::vector<size_t> orig_id;
     std::vector<std::promise<SegmentationData>> promises;
     std::vector<std::function<void()>> callbacks;
     std::vector<uint8_t> promise_completed;
@@ -1068,9 +1065,6 @@ struct YOLO::TransferData {
 
     ~TransferData() {
         fail_all("YOLO prediction ended before producing a result.");
-        for (auto&& img : images) {
-            TileImage::move_back(std::move(img));
-        }
         //thread_print("** deleting ", (uint64_t)this);
     }
 };
@@ -1119,27 +1113,14 @@ void YOLO::StartPythonProcess(TransferData&& transfer) {
         }
     }
     ModuleProxy bbx("bbx_saved_model", YOLO::reinit, true);
-    //bbx.set_variable("image", transfer.images);
+    //bbx.set_variable("image", transfer.input->images());
     //bbx.set_variable("oimages", transfer.oimages);
 
     std::vector<uint64_t> mask_Ns;
     std::vector<float> mask_points;
 
     try {
-        track::detect::YoloInput input{
-            std::move(transfer.images),
-            transfer.tile_geometries,
-            transfer.orig_id,
-            [](std::vector<Image::Ptr>&& images)
-            {
-                for (auto&& image : images)
-                    TileImage::move_back(std::move(image));
-            }
-        };
-
-        //auto results = py::predict(std::move(input), bbx.m);
-        //Print("C++ results = ", results);
-        auto results = py::predict(std::move(input), bbx.m);
+        auto results = py::predict(transfer.input, bbx.m);
         double elapsed = timer.elapsed();
         timer.reset();
         ReceivePackage(std::move(transfer), std::move(results));
@@ -1176,23 +1157,16 @@ void YOLO::ReceivePackage(TransferData&& transfer, std::vector<track::detect::Re
     //for(auto &t : transfer.oimages)
     //    TileImage::buffers.move_back(std::move(t));
 
-    if(transfer.tile_geometries.size() != transfer.orig_id.size()) {
-        const auto message = "YOLO input retained " + Meta::toStr(transfer.tile_geometries.size())
-            + " tile geometries for " + Meta::toStr(transfer.orig_id.size()) + " tile frame indices.";
-        FormatError(message);
-        transfer.fail_all(message);
-        return;
-    }
-
-    if(results.size() != transfer.tile_geometries.size()) {
+    if(results.size() != transfer.input->images().size()) {
         const auto message = "YOLO predict returned " + Meta::toStr(results.size())
-            + " result(s) for " + Meta::toStr(transfer.tile_geometries.size()) + " detector tile(s).";
+            + " result(s) for " + Meta::toStr(transfer.input->images().size()) + " detector tile(s).";
         FormatError(message);
         transfer.fail_all(message);
         return;
     }
 
-    for(const auto frame : transfer.orig_id) {
+    for(const auto& image : transfer.input->images()) {
+        const auto frame = image.orig_id;
         if(frame >= transfer.datas.size()) {
             const auto message = "YOLO retained an invalid frame index " + Meta::toStr(frame)
                 + " for " + Meta::toStr(transfer.datas.size()) + " request(s).";
@@ -1215,9 +1189,10 @@ void YOLO::ReceivePackage(TransferData&& transfer, std::vector<track::detect::Re
             detect_only_classes,
             track::detect::PredictionFilter{});
         const float semantic_confidence = 1.f;//static_cast<float>(READ_SETTING(detect_conf_threshold, Float2_t));
+        const auto& images = transfer.input->images();
         std::vector<size_t> tile_counts(transfer.datas.size(), 0u);
-        for(const auto frame : transfer.orig_id)
-            ++tile_counts[frame];
+        for(const auto& image : images)
+            ++tile_counts[image.orig_id];
 
         std::vector<std::vector<detect::Result>> grouped_results(transfer.datas.size());
         std::vector<std::vector<TileGeometry>> grouped_geometries(transfer.datas.size());
@@ -1225,16 +1200,18 @@ void YOLO::ReceivePackage(TransferData&& transfer, std::vector<track::detect::Re
             grouped_results[frame].reserve(tile_counts[frame]);
             grouped_geometries[frame].reserve(tile_counts[frame]);
         }
-        for(size_t tile = 0; tile < transfer.orig_id.size(); ++tile) {
-            const auto frame = transfer.orig_id[tile];
+        for(size_t tile = 0; tile < images.size(); ++tile) {
+            const auto& image = images[tile];
+            const auto frame = image.orig_id;
             grouped_results[frame].emplace_back(
                 detail::SegmentationPostprocess::convert_semantic(
                     std::move(results[tile]),
-                    transfer.tile_geometries[tile],
+                    image.geometry,
                     semantic_filter,
                     semantic_confidence));
-            grouped_geometries[frame].emplace_back(std::move(transfer.tile_geometries[tile]));
+            grouped_geometries[frame].push_back(image.geometry);
         }
+        transfer.input.reset();
         
         const auto detect_mask_postprocess_containment = READ_SETTING_WITH_DEFAULT(detect_mask_postprocess_containment, std::optional<Float2_t>{});
         detail::SegmentationPostprocess::Settings mask_nms_settings{
@@ -1296,6 +1273,7 @@ void YOLO::apply(std::vector<TileImage>&& tiles) {
     
     namespace py = Python;
     TransferData transfer;
+    std::vector<detect::YoloImage> images;
 
     size_t i = 0;
     for(auto&& tiled : tiles) {
@@ -1315,8 +1293,6 @@ void YOLO::apply(std::vector<TileImage>&& tiles) {
             Print("YOLO tiling: sending ", tiled.images.size(), " tile(s) of ", tiled.tile_size.width, "x", tiled.tile_size.height, " pixels (frame ", frame_index, ") to python.");
         }
 
-        transfer.images.insert(transfer.images.end(), std::make_move_iterator(tiled.images.begin()), std::make_move_iterator(tiled.images.end()));
-        
         if(not tiled.promise)
             throw U_EXCEPTION("Promise was not set.");
         transfer.promises.emplace_back(std::move(*tiled.promise));
@@ -1325,16 +1301,15 @@ void YOLO::apply(std::vector<TileImage>&& tiles) {
         transfer.callbacks.emplace_back(std::move(tiled.callback));
         transfer.callback_invoked.emplace_back(false);
         
-        {
-            for(size_t k = 0; k < tiled.tile_geometries().size(); ++k) {
-                transfer.orig_id.push_back(i);
-            }
-            const auto bounds = tiled.source_tile_bounds();
-            tiled.data.tiles.insert(tiled.data.tiles.end(), bounds.begin(), bounds.end());
+        if(i > size_t(std::numeric_limits<int>::max()))
+            throw InvalidArgumentException("YOLO request index exceeds the result index range: ", i, ".");
+
+        for(auto& image : tiled.images) {
+            image.orig_id = static_cast<uint32_t>(i);
+            tiled.data.tiles.push_back(image.geometry.source_region);
+            images.push_back(std::move(image));
         }
-        
-        const auto& geometries = tiled.tile_geometries();
-        transfer.tile_geometries.insert(transfer.tile_geometries.end(), geometries.begin(), geometries.end());
+
         transfer.datas.emplace_back(std::move(tiled.data));
         
         ++i;
@@ -1362,8 +1337,9 @@ void YOLO::apply(std::vector<TileImage>&& tiles) {
         }
 
         /*Print("[shutdown-trace] YOLO::apply dispatch start requests=", transfer.datas.size(),
-              " tiles=", transfer.images.size(),
+              " tiles=", images.size(),
               " callback_count=", transfer.callbacks.size());*/
+        transfer.input = std::make_shared<detect::YoloInput>(std::move(images));
         py::schedule([&transfer]() mutable {
             StartPythonProcess(std::move(transfer));
         }).get();

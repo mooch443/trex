@@ -403,12 +403,6 @@ std::function<void(const std::string&)> _display_runtime_warning = [](const std:
 namespace track::detect {
     namespace py = pybind11;
 
-    track::detect::Sam3PromptList move_prompt_list(py::handle prompt_list) {
-        return track::detect::Sam3PromptList{
-            prompt_list.cast<track::detect::Sam3PromptList::base_t>()
-        };
-    }
-
     py::list cast_prompt_list(const track::detect::Sam3PromptList& prompt_list) {
         return py::cast(static_cast<const track::detect::Sam3PromptList::base_t&>(prompt_list));
     }
@@ -525,41 +519,6 @@ std::vector<KeypointData> transfer_keypoints(py::list keypoints) {
         result.emplace_back(std::move(KeypointArray(keypoint).data));
     }
     return result;
-}
-
-std::vector<track::TileGeometry> geometries_from_legacy_vectors(
-    const std::vector<cmn::Image::Ptr>& images,
-    const std::vector<cmn::Vec2>& offsets,
-    const std::vector<cmn::Vec2>& scales)
-{
-    if(images.size() != offsets.size() || images.size() != scales.size()) {
-        throw InvalidArgumentException(
-            "YoloInput expects matching images, offsets, and scales lengths, got ",
-            images.size(), " images, ", offsets.size(), " offsets, and ", scales.size(), " scales.");
-    }
-
-    std::vector<track::TileGeometry> geometries;
-    geometries.reserve(images.size());
-    for(size_t i = 0; i < images.size(); ++i) {
-        const auto width = images[i] ? images[i]->cols : 0;
-        const auto height = images[i] ? images[i]->rows : 0;
-        const auto& offset = offsets[i];
-        const auto& scale = scales[i];
-        const auto pad_x = std::max(0.f, -offset.x);
-        const auto pad_y = std::max(0.f, -offset.y);
-        const auto content_width = std::max(0.f, float(width) - 2.f * pad_x);
-        const auto content_height = std::max(0.f, float(height) - 2.f * pad_y);
-        geometries.push_back(track::TileGeometry{
-            .source_region = track::SourceRect(
-                std::max(0.f, offset.x * scale.x),
-                std::max(0.f, offset.y * scale.y),
-                content_width * scale.x,
-                content_height * scale.y),
-            .tile_content = track::TileRect(pad_x, pad_y, content_width, content_height),
-            .tile_size = cmn::Size2(width, height)
-        });
-    }
-    return geometries;
 }
 
 py::tuple tile_affine_arrays(const std::vector<track::TileGeometry>& geometries)
@@ -859,25 +818,24 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
 
     m.def("tile_affines", &tile_affine_arrays, py::arg("geometries"));
 
-    py::class_<track::detect::YoloInput>(m, "YoloInput")
-        .def(py::init<std::vector<cmn::Image::Ptr>&&, std::vector<track::TileGeometry>&&, std::vector<size_t>&&>())
-        .def(py::init([](std::vector<cmn::Image::Ptr>&& images,
-                         std::vector<cmn::Vec2>&& offsets,
-                         std::vector<cmn::Vec2>&& scales,
-                         std::vector<size_t>&& orig_id) {
-            auto geometries = geometries_from_legacy_vectors(images, offsets, scales);
-            return track::detect::YoloInput{
-                std::move(images),
-                std::move(geometries),
-                std::move(orig_id)
-            };
-        }))
+    py::class_<YoloImage>(m, "YoloImage")
+        .def_property_readonly("pixels", [](py::object self) {
+            const auto& image = *self.cast<const YoloImage&>().image;
+            py::array_t<uint8_t> pixels({image.rows, image.cols, image.dims}, image.data(), self);
+            pixels.attr("setflags")(false);
+            return pixels;
+        })
+        .def_property_readonly("w", [](const YoloImage& tile) { return tile.image->cols; })
+        .def_property_readonly("h", [](const YoloImage& tile) { return tile.image->rows; })
+        .def_property_readonly("channels", [](const YoloImage& tile) { return tile.image->dims; })
+        .def_readonly("orig_id", &YoloImage::orig_id)
+        .def_readonly("geometry", &YoloImage::geometry);
+
+    py::class_<YoloInput, std::shared_ptr<YoloInput>>(m, "YoloInput")
         .def("__repr__", [](const YoloInput& v) -> std::string {
             return v.toStr();
         })
-        .def("images", &track::detect::YoloInput::images)
-        .def("tile_geometries", &track::detect::YoloInput::tile_geometries)
-        .def("orig_id", &track::detect::YoloInput::orig_id);
+        .def("images", &track::detect::YoloInput::images, py::return_value_policy::reference_internal);
 
     py::enum_<track::detect::Sam3PromptType>(m, "Sam3PromptType")
         .value("none", track::detect::Sam3PromptType::none)
@@ -936,31 +894,6 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
         });
 
     py::class_<track::detect::Sam3Input>(m, "Sam3Input")
-        .def(py::init([](std::vector<cmn::Image::Ptr>&& images,
-                         std::vector<cmn::Vec2>&& offsets,
-                         std::vector<cmn::Vec2>&& scales,
-                         std::vector<size_t>&& orig_id,
-                         py::list prompts_per_image) {
-            auto geometries = geometries_from_legacy_vectors(images, offsets, scales);
-            track::detect::Sam3PromptsPerImage prompt_lists;
-            prompt_lists.reserve(py::len(prompts_per_image));
-            for(py::handle item : prompts_per_image) {
-                prompt_lists.emplace_back(move_prompt_list(item));
-            }
-            return track::detect::Sam3Input{
-                track::detect::YoloInput{
-                    std::move(images),
-                    std::move(geometries),
-                    std::move(orig_id)
-                },
-                std::move(prompt_lists)
-            };
-        }),
-        py::arg("images"),
-        py::arg("offsets"),
-        py::arg("scales"),
-        py::arg("orig_id"),
-        py::arg("prompts_per_image") = py::list{})
         .def("__repr__", [](const track::detect::Sam3Input& v) -> std::string {
             return v.toStr();
         })
@@ -1830,17 +1763,17 @@ std::vector<ModelConfig> PythonIntegration::set_models(const std::vector<ModelCo
     }
 }
 
-std::vector<track::detect::Result> PythonIntegration::predict(track::detect::YoloInput&& input, const std::string& m) {
+std::vector<track::detect::Result> PythonIntegration::predict(const std::shared_ptr<track::detect::YoloInput>& input, const std::string& m) {
     PythonIntegration::check_correct_thread_id();
 
     if (m.empty()) {
-        return _main.attr("predict")(std::move(input)).cast<std::vector<track::detect::Result>>();
+        return _main.attr("predict")(input).cast<std::vector<track::detect::Result>>();
     }
     else {
         if (_modules.count(m)) {
             auto& mod = _modules[m];
             if (!CHECK_NONE(mod)) {
-                return mod.attr("predict")(std::move(input)).cast<std::vector<track::detect::Result>>();
+                return mod.attr("predict")(input).cast<std::vector<track::detect::Result>>();
             }
         }
 

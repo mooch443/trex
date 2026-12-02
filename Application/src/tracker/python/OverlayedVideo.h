@@ -200,17 +200,15 @@ public:
                         : cmn::ImageResizeMode::letterbox);
                 current_use = &_resized_buffer;
                 tiled = TileImage(*current_use, std::move(image.ptr), detector_size, source_size, detect_tile_overlap);
-                tiled.set_tile_geometries({
-                    track::TileGeometry{
-                        .source_region = track::SourceRect(0, 0, source_size.width, source_size.height),
-                        .tile_content = track::TileRect(
-                            -geometry.offset.x,
-                            -geometry.offset.y,
-                            geometry.content_size.width,
-                            geometry.content_size.height),
-                        .tile_size = detector_size
-                    }
-                });
+                tiled.images.front().geometry = {
+                    .source_region = track::SourceRect(0, 0, source_size.width, source_size.height),
+                    .tile_content = track::TileRect(
+                        -geometry.offset.x,
+                        -geometry.offset.y,
+                        geometry.content_size.width,
+                        geometry.content_size.height),
+                    .tile_size = detector_size
+                };
             } else {
                 // In tiled mode, crop tiles directly from the source frame instead of pre-resizing it.
                 tiled = TileImage(*current_use, std::move(image.ptr), detector_size, source_size, detect_tile_overlap);

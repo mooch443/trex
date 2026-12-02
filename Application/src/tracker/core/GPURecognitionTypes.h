@@ -379,35 +379,45 @@ protected:
     GETTER(std::optional<MaskData>, semantic_mask);
 };
 
+struct TREX_EXPORT YoloImage {
+    Image::Ptr image;
+
+    /// YOLO request index or SAM3 source frame, shared by tiles of the same input.
+    uint32_t orig_id;
+    TileGeometry geometry;
+
+    YoloImage(Image::Ptr&& image, uint32_t orig_id, TileGeometry geometry)
+        : image(std::move(image)),
+          orig_id(orig_id),
+          geometry(geometry)
+    {}
+
+    YoloImage(YoloImage&&) noexcept = default;
+    ~YoloImage();
+};
+
 class TREX_EXPORT YoloInput {
-    GETTER(std::vector<Image::Ptr>, images);
-    GETTER(std::vector<TileGeometry>, tile_geometries);
-    GETTER(std::vector<size_t>, orig_id);
-    std::function<void(std::vector<Image::Ptr>&&)> _delete;
+    GETTER(std::vector<YoloImage>, images);
 
 public:
-    YoloInput(std::vector<Image::Ptr>&& images,
-              std::vector<TileGeometry> tile_geometries,
-              std::vector<size_t> orig_id,
-              std::function<void(std::vector<Image::Ptr>&&)>&& deleter = nullptr)
-        : _images(std::move(images)),
-          _tile_geometries(std::move(tile_geometries)),
-          _orig_id(std::move(orig_id)),
-          _delete(std::move(deleter))
-    {}
+    explicit YoloInput(std::vector<YoloImage>&& images)
+        : _images(std::move(images))
+    {
+        for(const auto& tile : _images) {
+            if(not tile.image || tile.image->empty() || tile.image->size() == 0)
+                throw InvalidArgumentException("YoloInput requires non-empty tile images.");
+            if(tile.orig_id > uint32_t(std::numeric_limits<int>::max()))
+                throw InvalidArgumentException("Tile source ID exceeds the result index range: ", tile.orig_id, ".");
+        }
+    }
 
     YoloInput(const YoloInput&) = delete;
     YoloInput(YoloInput&&) = default;
     YoloInput& operator=(const YoloInput&) = delete;
     YoloInput& operator=(YoloInput&&) = default;
 
-    ~YoloInput() {
-        if(_delete)
-            _delete(std::move(_images));
-    }
-
     std::string toStr() const {
-        return "YoloInput<images=" + Meta::toStr(_images) + " tile_geometries=" + Meta::toStr(_tile_geometries.size()) + " belongs=" + Meta::toStr(_orig_id) + ">";
+        return "YoloInput<images=" + Meta::toStr(images().size()) + ">";
     }
 };
 

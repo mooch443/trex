@@ -5,7 +5,7 @@
 #include <misc/Image.h>
 #include <core/TaskPipeline.h>
 #include <core/DetectionImageTypes.h>
-#include <core/TileCoordinates.h>
+#include <core/GPURecognitionTypes.h>
 
 using namespace cmn;
 
@@ -30,12 +30,10 @@ std::vector<track::SourceRect> compute_tile_bounds(
 struct TileImage {
     Size2 tile_size;
     SegmentationData data;
-    std::vector<Image::Ptr> images;
+    std::vector<track::detect::YoloImage> images;
     Size2 source_size, prepared_size;
     std::unique_ptr<std::promise<SegmentationData>> promise;
     std::function<void()> callback;
-
-    static void move_back(Image::Ptr&& ptr);
 
     TileImage() = default;
     TileImage(TileImage&&) = default;
@@ -55,17 +53,11 @@ struct TileImage {
         return not images.empty();
     }
 
-    const std::vector<track::TileGeometry>& tile_geometries() const;
+    std::vector<track::TileGeometry> tile_geometries() const;
     std::vector<track::SourceCoord> tile_origins() const;
-    void set_tile_geometries(std::vector<track::TileGeometry>&& geometries);
-
-    /// Tile bounds in source image-pixel coordinates.
-    std::vector<track::SourceRect> source_tile_bounds() const;
 
     static std::vector<int> compute_offsets(int extent, int tile_extent, int stride);
 
 private:
-    std::vector<track::TileGeometry> _tile_geometries;
-
     static useMat_t& resized_image();
 };

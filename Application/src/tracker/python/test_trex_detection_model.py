@@ -158,15 +158,12 @@ class FakeTrexUtilsModule(types.ModuleType):
 
 class FakeYoloInput:
     def __init__(self, images, orig_ids=None):
-        self._images = list(images)
-        self._geometries = [object() for _ in self._images]
-        self._orig_ids = list(range(len(self._images))) if orig_ids is None else list(orig_ids)
-
-    def tile_geometries(self):
-        return self._geometries
-
-    def orig_id(self):
-        return self._orig_ids
+        if orig_ids is None:
+            orig_ids = range(len(images))
+        self._images = [
+            types.SimpleNamespace(pixels=image, orig_id=orig_id, geometry=object())
+            for image, orig_id in zip(images, orig_ids, strict=True)
+        ]
 
     def images(self):
         return self._images
@@ -338,6 +335,7 @@ class TrexDetectionModelEdgeCaseTest(unittest.TestCase):
         results = detections.inference(FakeYoloInput(images))
 
         self.assert_downstream_ready_empty_results(results, expected_count=len(images))
+        self.assertEqual([result.index for result in results], [0, 1, 2])
 
     def test_multiple_tiles_for_one_image_return_one_result_per_tile(self):
         images = [make_image(4, 4), make_image(4, 4)]

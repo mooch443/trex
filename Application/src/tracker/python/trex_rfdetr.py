@@ -775,8 +775,7 @@ class RFDETRModel(DetectionModel):
                     f"the checkpoint expects {self.input_channels}."
                 )
 
-            tensor = torch.from_numpy(np.ascontiguousarray(image))
-            tensor = tensor.permute(2, 0, 1).contiguous()
+            tensor = torch.from_numpy(image.transpose(2, 0, 1).copy(order="C"))
             if tensor.dtype == torch.uint8:
                 tensor = tensor.to(dtype=torch.float32).div_(255.0)
             elif tensor.is_floating_point():

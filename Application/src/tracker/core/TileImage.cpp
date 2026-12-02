@@ -6,8 +6,14 @@ useMat_t& TileImage::resized_image() {
     return resized;
 }
 
-void TileImage::move_back(Image::Ptr&& ptr) {
-    buffers::TileBuffers::get().move_back(std::move(ptr));
+track::detect::YoloImage::~YoloImage() {
+    if(image) {
+        try {
+            buffers::TileBuffers::get().move_back(std::move(image));
+        } catch(...) {
+            // The image is freed if the pool cannot take it back.
+        }
+    }
 }
 
 TileImage::~TileImage() {
@@ -120,32 +126,19 @@ std::vector<int> TileImage::compute_offsets(int extent, int tile_extent, int str
     return offsets;
 }
 
-const std::vector<track::TileGeometry>& TileImage::tile_geometries() const {
-    return _tile_geometries;
+std::vector<track::TileGeometry> TileImage::tile_geometries() const {
+    std::vector<track::TileGeometry> result;
+    result.reserve(images.size());
+    for(const auto& tile : images)
+        result.push_back(tile.geometry);
+    return result;
 }
 
 std::vector<track::SourceCoord> TileImage::tile_origins() const {
     std::vector<track::SourceCoord> result;
-    result.reserve(_tile_geometries.size());
-    for(const auto& geometry : _tile_geometries)
-        result.emplace_back(geometry.source_region.pos());
-    return result;
-}
-
-void TileImage::set_tile_geometries(std::vector<track::TileGeometry>&& geometries) {
-    if(geometries.size() != images.size()) {
-        throw U_EXCEPTION(
-            "TileImage geometry count ", geometries.size(),
-            " does not match image count ", images.size(), ".");
-    }
-    _tile_geometries = std::move(geometries);
-}
-
-std::vector<track::SourceRect> TileImage::source_tile_bounds() const {
-    std::vector<track::SourceRect> result;
-    result.reserve(_tile_geometries.size());
-    for(const auto& geometry : _tile_geometries)
-        result.push_back(geometry.source_region);
+    result.reserve(images.size());
+    for(const auto& tile : images)
+        result.emplace_back(tile.geometry.source_region.pos());
     return result;
 }
 
@@ -198,15 +191,9 @@ TileImage::TileImage(const useMat_t& prepared, Image::Ptr&& source, Size2 tile_s
     prepared_size(prepared.cols, prepared.rows)
 {
     data.image = std::move(source);
-
-    const auto make_geometry = [&](const Bounds& prepared_bounds, const Bounds& tile_content) {
-        const Vec2 prepared_to_source = source_size.div(prepared_size);
-        return track::TileGeometry{
-            .source_region = track::SourceRect(prepared_bounds.mul(prepared_to_source)),
-            .tile_content = track::TileRect(tile_content),
-            .tile_size = tile_size
-        };
-    };
+    const uint32_t orig_id = data.image && data.image->index() >= 0
+        ? static_cast<uint32_t>(data.image->index())
+        : 0u;
 
     const float clamped_overlap = std::clamp(overlap_ratio, 0.f, 0.95f);
     const auto compute_stride = [](int tile_extent, float overlap) {
@@ -218,35 +205,28 @@ TileImage::TileImage(const useMat_t& prepared, Image::Ptr&& source, Size2 tile_s
     const int stride_x = compute_stride(tile_size.width,  clamped_overlap);
     const int stride_y = compute_stride(tile_size.height, clamped_overlap);
 
-    if (tile_size.width == prepared.cols
-        && tile_size.height == prepared.rows)
-    {
+    const bool upscale = tile_size.width > prepared.cols && tile_size.height > prepared.rows;
+    if (tile_size == prepared_size || upscale) {
         auto buffer = buffers::TileBuffers::get().get(tile_size, source_location::current());
-        buffer->create(prepared);
-        images.emplace_back(std::move(buffer));
-        _tile_geometries = {
-            make_geometry(
-                Bounds(0, 0, prepared.cols, prepared.rows),
-                Bounds(0, 0, tile_size.width, tile_size.height))
-        };
-    }
-    else if (tile_size.width > prepared.cols
-        && tile_size.height > prepared.rows)
-    {
-        cv::resize(prepared, resized_image(), tile_size);
+        if (upscale) {
+            cv::resize(prepared, resized_image(), tile_size);
+            buffer->create(resized_image());
+        } else {
+            buffer->create(prepared);
+        }
 
-        auto buffer = buffers::TileBuffers::get().get(tile_size, source_location::current());
-        buffer->create(resized_image());
-        images.emplace_back(std::move(buffer));
-        _tile_geometries = {
+        images.push_back(track::detect::YoloImage{
+            std::move(buffer),
+            orig_id,
             track::TileGeometry{
                 .source_region = track::SourceRect(0, 0, source_size.width, source_size.height),
                 .tile_content = track::TileRect(0, 0, tile_size.width, tile_size.height),
                 .tile_size = tile_size
             }
-        };
+        });
     }
     else {
+        const Vec2 prepared_to_source = source_size.div(prepared_size);
         const auto x_offsets = compute_offsets(prepared.cols, tile_size.width,  stride_x);
         const auto y_offsets = compute_offsets(prepared.rows, tile_size.height, stride_y);
 
@@ -255,14 +235,19 @@ TileImage::TileImage(const useMat_t& prepared, Image::Ptr&& source, Size2 tile_s
             for (int x : x_offsets) {
                 Bounds bds = Bounds(x, y, tile_size.width, tile_size.height);
                 bds.restrict_to(Bounds(0, 0, prepared.cols, prepared.rows));
-                _tile_geometries.push_back(make_geometry(
-                    bds,
-                    Bounds(0, 0, bds.width, bds.height)));
                 prepared(bds).copyTo(tile(Bounds{ bds.size() }));
 
                 auto buffer = buffers::TileBuffers::get().get(tile_size, source_location::current());
                 buffer->create(tile);
-                images.emplace_back(std::move(buffer));
+                images.push_back(track::detect::YoloImage{
+                    std::move(buffer),
+                    orig_id,
+                    track::TileGeometry{
+                        .source_region = track::SourceRect(bds.mul(prepared_to_source)),
+                        .tile_content = track::TileRect(0, 0, bds.width, bds.height),
+                        .tile_size = tile_size
+                    }
+                });
                 tile.setTo(0);
             }
         }

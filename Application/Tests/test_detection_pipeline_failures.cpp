@@ -73,13 +73,6 @@ std::atomic<FaultMode> g_fault_mode{FaultMode::succeed};
 std::atomic<size_t> g_succeed_first_n{0};
 std::atomic<size_t> g_processed{0};
 
-void release_tile_images(TileImage& tile) {
-    for (auto& image : tile.images) {
-        buffers::TileBuffers::get().move_back(std::move(image));
-    }
-    tile.images.clear();
-}
-
 void invoke_tile_callback(TileImage& tile) {
     try {
         if (tile.callback)
@@ -99,7 +92,7 @@ void fulfill_like_no_detection(TileImage& tile) {
     }
 
     invoke_tile_callback(tile);
-    release_tile_images(tile);
+    tile.images.clear();
 }
 
 /// Replacement for the registered detection pipeline: succeeds for the
@@ -126,14 +119,14 @@ void fake_pipeline(std::vector<TileImage>&& tiled) {
                 tile.promise = nullptr;
             }
             invoke_tile_callback(tile);
-            release_tile_images(tile);
+            tile.images.clear();
             break;
 
         case FaultMode::drop_promises:
             // destroys the promise without fulfilling it
             tile.promise = nullptr;
             invoke_tile_callback(tile);
-            release_tile_images(tile);
+            tile.images.clear();
             break;
 
         case FaultMode::throw_from_callback:
@@ -248,7 +241,15 @@ TEST(PrecomputedBackground, BinaryPlaceholderUnpausesThePipeline) {
     auto& pipeline = detect::pipeline_manager(ObjectDetectionType::precomputed);
     auto enqueued = std::async(std::launch::async, [&pipeline]() {
         TileImage tile;
-        tile.images.push_back(Image::Make(1, 1, 3));
+        tile.images.push_back(YoloImage{
+            Image::Make(1, 1, 3),
+            0u,
+            TileGeometry{
+                .source_region = SourceRect(0, 0, 1, 1),
+                .tile_content = TileRect(0, 0, 1, 1),
+                .tile_size = Size2(1, 1)
+            }
+        });
         pipeline.enqueue(std::move(tile));
     });
     EXPECT_TRUE(cmn::is_future_ready<cmn::Milliseconds{std::chrono::seconds(5)}>(enqueued));
@@ -275,7 +276,15 @@ TEST(PipelineFaults, ClosedInputRejectsNewFramesWithoutThrowing) {
     pipeline.close_input();
 
     TileImage tile;
-    tile.images.push_back(Image::Make(1, 1, 3));
+    tile.images.push_back(YoloImage{
+        Image::Make(1, 1, 3),
+        0u,
+        TileGeometry{
+            .source_region = SourceRect(0, 0, 1, 1),
+            .tile_content = TileRect(0, 0, 1, 1),
+            .tile_size = Size2(1, 1)
+        }
+    });
     auto result = std::move(tile).enqueue(pipeline);
     EXPECT_FALSE(result.valid());
     EXPECT_EQ(tile.promise, nullptr);

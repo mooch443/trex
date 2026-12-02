@@ -63,6 +63,7 @@ void resetGlobalSettings() {
             tf::destroyAllWindows();
         }
     );
+    testTileBuffers().clear();
     buffers::TileBuffers::set(&testTileBuffers());
 
     SETTING(detect_tile_overlap) = 0.f;
@@ -410,6 +411,28 @@ TEST(TileImageTest, GeneratesExpectedOffsetsWithoutOverlap) {
         }
     }
     EXPECT_EQ(tile.images.size(), offsets.size());
+}
+
+TEST(TileImageTest, YoloInputKeepsTheNativeImage) {
+    resetGlobalSettings();
+    cv::Mat source(8, 16, CV_8UC3, cv::Scalar(19, 37, 58));
+    auto source_image = makeImage(16, 8);
+    source_image->set_index(42);
+    TileImage tile(source, std::move(source_image), Size2(8, 8), Size2(16, 8), 0.f);
+    ASSERT_EQ(tile.images.size(), 2u);
+    const auto* left = tile.images[0].image.get();
+    const auto* right = tile.images[1].image.get();
+
+    const detect::YoloInput input{std::move(tile.images)};
+
+    EXPECT_TRUE(tile.images.empty());
+    ASSERT_EQ(input.images().size(), 2u);
+    EXPECT_EQ(input.images()[0].image.get(), left);
+    EXPECT_EQ(input.images()[1].image.get(), right);
+    EXPECT_EQ(input.images()[0].orig_id, 42u);
+    EXPECT_EQ(input.images()[1].orig_id, 42u);
+    EXPECT_EQ(input.images()[0].geometry.source_region, SourceRect(0, 0, 8, 8));
+    EXPECT_EQ(input.images()[1].geometry.source_region, SourceRect(8, 0, 8, 8));
 }
 
 TEST(TileImageTest, ComputeTileBoundsClampsFrameSmallerThanTile) {
@@ -1236,13 +1259,12 @@ TEST(TileImageTest, OneShortAxisTilesLongAxisAndPadsWithoutStretching) {
         0.f);
 
     ASSERT_EQ(tile.images.size(), 2u);
-    ASSERT_EQ(tile.tile_geometries().size(), 2u);
-    EXPECT_EQ(tile.tile_geometries()[0].source_region, track::SourceRect(0, 0, 320, 300));
-    EXPECT_EQ(tile.tile_geometries()[1].source_region, track::SourceRect(180, 0, 320, 300));
-    EXPECT_EQ(tile.tile_geometries()[0].tile_content, track::TileRect(0, 0, 320, 300));
-    EXPECT_EQ(tile.tile_geometries()[1].tile_content, track::TileRect(0, 0, 320, 300));
-    EXPECT_EQ(tile.images[0]->get().at<cv::Vec3b>(299, 0), cv::Vec3b(7, 7, 7));
-    EXPECT_EQ(tile.images[0]->get().at<cv::Vec3b>(300, 0), cv::Vec3b(0, 0, 0));
+    EXPECT_EQ(tile.images[0].geometry.source_region, track::SourceRect(0, 0, 320, 300));
+    EXPECT_EQ(tile.images[1].geometry.source_region, track::SourceRect(180, 0, 320, 300));
+    EXPECT_EQ(tile.images[0].geometry.tile_content, track::TileRect(0, 0, 320, 300));
+    EXPECT_EQ(tile.images[1].geometry.tile_content, track::TileRect(0, 0, 320, 300));
+    EXPECT_EQ(tile.images[0].image->get().at<cv::Vec3b>(299, 0), cv::Vec3b(7, 7, 7));
+    EXPECT_EQ(tile.images[0].image->get().at<cv::Vec3b>(300, 0), cv::Vec3b(0, 0, 0));
 }
 
 TEST(TileCoordinateUnitsTest, CropGeometryConvertsTilePointAndRectToSource) {
@@ -1556,6 +1578,8 @@ TEST(TileImageTest, FrameSmallerThanTileProducesSingleTile) {
     auto offsets = tile.tile_origins();
     ASSERT_EQ(offsets.size(), 1u);
     EXPECT_EQ(offsets.front(), track::SourceCoord(0, 0));
+    EXPECT_EQ(tile.images.front().geometry.source_region, SourceRect(0, 0, width, height));
+    EXPECT_EQ(tile.images.front().geometry.tile_content, TileRect(0, 0, tile_edge, tile_edge));
     expectOffsetsWithinBounds(offsets, Size2(tile_edge, tile_edge), Size2(width, height));
 }
 
@@ -1617,9 +1641,9 @@ TEST(TileImageTest, TargetWidthProducesExpectedTileCountAndSize) {
     ASSERT_EQ(tile.images.size(), expected_tiles);
 
     for(const auto& img : tile.images) {
-        ASSERT_TRUE(img);
-        EXPECT_EQ(img->cols, tile_size.width);
-        EXPECT_EQ(img->rows, tile_size.height);
+        ASSERT_TRUE(img.image);
+        EXPECT_EQ(img.image->cols, tile_size.width);
+        EXPECT_EQ(img.image->rows, tile_size.height);
     }
 }
 
@@ -1642,9 +1666,9 @@ TEST(TileImageTest, LegacyMultiplierGeneratesGrid) {
 
     ASSERT_EQ(tile.images.size(), (resized_size.width / tile_size.width) * (resized_size.height / tile_size.height));
     for(const auto& img : tile.images) {
-        ASSERT_TRUE(img);
-        EXPECT_EQ(img->cols, tile_size.width);
-        EXPECT_EQ(img->rows, tile_size.height);
+        ASSERT_TRUE(img.image);
+        EXPECT_EQ(img.image->cols, tile_size.width);
+        EXPECT_EQ(img.image->rows, tile_size.height);
     }
 }
 

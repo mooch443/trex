@@ -59,10 +59,11 @@ TileImage make_tile(Frame_t frame_index) {
     TileImage tile;
     tile.data.image = Image::Make(1, 1, 4);
     tile.data.image->set_index(frame_index.get());
-    tile.images.emplace_back(Image::Make(1, 1, 4));
     tile.source_size = Size2(1, 1);
     tile.prepared_size = Size2(1, 1);
-    tile.set_tile_geometries({
+    tile.images.push_back(detect::YoloImage{
+        Image::Make(1, 1, 4),
+        frame_index.get(),
         track::TileGeometry{
             .source_region = track::SourceRect(0, 0, 1, 1),
             .tile_content = track::TileRect(0, 0, 1, 1),

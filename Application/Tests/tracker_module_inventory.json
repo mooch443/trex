@@ -733,7 +733,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/GPURecognitionTypes.h",
-      "sha256": "c91323e19e266af5692c7cc7638046dec1e845cc8f18ba1e5004a39ed5fd111f",
+      "sha256": "b8930ce0669d5b4c243ba61c9ed5651038c35e37b8ee411c126f9cb9e4afc9dc",
       "symbols": [
         {
           "kind": "class",
@@ -1013,7 +1013,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/TileImage.h",
-      "sha256": "f6c92658ae270ad75d6fb1fb3207e44198eb4cbeab40d4523d60b56fee75fe42",
+      "sha256": "9f49ae74918d25e008914611344badfa57979c6164bb40dc305b5a43fe2fe308",
       "symbols": []
     },
     {
