@@ -24,11 +24,8 @@ permissions:
 env:
   # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
   BUILD_TYPE: Release
-  MACOSX_DEPLOYMENT_TARGET: 11.0
   CONDA_BLD_PATH: ${{ github.workspace }}/conda-bld
   CONDA_REPODATA_USE_SHARDS: 'false'
-  CONDA_BUILD_SYSROOT: /Applications/Xcode_26.3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-  SDKROOT: /Applications/Xcode_26.3.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
   GITHUB_WORKFLOW: CondaBuildMacOS
   MINIFORGE_VERSION: 26.5.3-0
 
@@ -50,7 +47,7 @@ jobs:
         submodules: 'recursive'
     - name: Select current SDK
       run: |
-        sudo xcode-select -s $(dirname $(dirname $(dirname $(dirname $(dirname $SDKROOT)))))
+        sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
         echo "Xcode version selected:"
         xcodebuild -version
     - name: Compute env file hash (workaround for macos hashFiles bug)
@@ -109,9 +106,10 @@ jobs:
         cat ~/.condarc
     - name: Show Xcode SDK locations
       run: |
-        echo "SDKROOT: $SDKROOT"
+        sdk_root=$(xcrun --sdk macosx --show-sdk-path)
+        echo "Selected SDK: $sdk_root"
         ls -l /Applications/Xcode*.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/
-        ls -l $SDKROOT
+        ls -l "$sdk_root"
     - name: Show current conda channels
       run: conda config --show channels
     - name: Build
@@ -158,6 +156,12 @@ jobs:
         fi
         python $GITHUB_WORKSPACE/conda/validate_minimal.py
         trex_binary="$CONDA_PREFIX/bin/TRex.app/Contents/MacOS/TRex"
+        expected_target=$(sed -nE 's/^ *export MACOSX_DEPLOYMENT_TARGET="([0-9.]+)" *$/\1/p' "$GITHUB_WORKSPACE/conda/build.sh")
+        binary_target=$(xcrun vtool -show-build "$trex_binary" | awk '$1 == "minos" { print $2 }')
+        if [[ -z "$expected_target" || "$binary_target" != "$expected_target" ]]; then
+          echo "TRex macOS deployment target is '$binary_target', expected '$expected_target'." >&2
+          exit 1
+        fi
         linkage=$(otool -L "$trex_binary")
         echo "$linkage"
         for dependency in 'libopencv_(core|imgproc)' libpng libzip libavcodec; do

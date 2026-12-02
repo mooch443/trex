@@ -17,8 +17,7 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 ENV_NAME="${TREX_MODULES_ENV_NAME:-trex-modules}"
 BUILD_DIR="${TREX_MODULES_BUILD_DIR:-${SCRIPT_DIR}/tmp-modules-osx}"
-DEPLOY_TARGET="${MACOSX_DEPLOYMENT_TARGET:-26.0}"
-export MACOSX_DEPLOYMENT_TARGET="${DEPLOY_TARGET}"
+DEPLOY_TARGET="${MACOSX_DEPLOYMENT_TARGET:-}"
 
 CREATE_ENV_CMD="conda create -y -n ${ENV_NAME} --clone trex"
 INSTALL_TOOLS_CMD="conda install -y -n ${ENV_NAME} -c conda-forge clang_osx-arm64=19.1.7 clangxx_osx-arm64=19.1.7 clang-tools=19.1.7"
@@ -81,13 +80,16 @@ CONFIGURE_CMD=(
     -G Ninja
     -DTREX_ENABLE_SHARED_INTERNAL_LIBS=ON
     -DBUILD_SHARED_LIBS=ON
-    -DCMAKE_OSX_DEPLOYMENT_TARGET="${DEPLOY_TARGET}"
     -DCOMMONS_ENABLE_MODULES=ON
     -DTREX_ENABLE_MODULES=ON
     -DCMAKE_C_COMPILER="${ENV_PREFIX}/bin/clang"
     -DCMAKE_CXX_COMPILER="${ENV_PREFIX}/bin/clang++-19"
     -DCMAKE_CXX_COMPILER_CLANG_SCAN_DEPS="${ENV_PREFIX}/bin/clang-scan-deps"
 )
+if [[ -n "${DEPLOY_TARGET}" ]]; then
+    export MACOSX_DEPLOYMENT_TARGET="${DEPLOY_TARGET}"
+    CONFIGURE_CMD+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=${DEPLOY_TARGET}")
+fi
 
 BUILD_CMD=(
     conda run -n "${ENV_NAME}"
@@ -98,7 +100,7 @@ BUILD_CMD=(
 
 echo "Using conda environment: ${ENV_NAME}"
 echo "Using build directory: ${BUILD_DIR}"
-echo "Using deployment target: ${DEPLOY_TARGET}"
+echo "Using deployment target: ${DEPLOY_TARGET:-CMake default}"
 echo ""
 echo "Configure command:"
 printf '  %q' "${CONFIGURE_CMD[@]}"

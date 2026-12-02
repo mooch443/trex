@@ -126,15 +126,14 @@ else
     echo ""
     echo "Building GLFW, ZIP, and ZLIB - checking for OpenCV."
 
-    MACOSX_DEPLOYMENT_TARGET=$(printenv MACOSX_DEPLOYMENT_TARGET)
-    if [ ! $MACOSX_DEPLOYMENT_TARGET ]; then
-        MACOSX_DEPLOYMENT_TARGET=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null)
-        if [ ! "$MACOSX_DEPLOYMENT_TARGET" ]; then
-            MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion | cut -d. -f1-2)
-        fi
-        export MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET
+    MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-$(sw_vers -productVersion | cut -d. -f1-2)}"
+    if [ -z "$MACOSX_DEPLOYMENT_TARGET" ]; then
+        echo "Could not determine the macOS deployment target. Set MACOSX_DEPLOYMENT_TARGET explicitly." >&2
+        exit 1
     fi
-    echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET => /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX${MACOSX_DEPLOYMENT_TARGET}.sdk"
+    export MACOSX_DEPLOYMENT_TARGET
+    TREX_MACOS_SDK_PATH=$(xcrun --sdk macosx --show-sdk-path) || exit $?
+    echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET => $TREX_MACOS_SDK_PATH"
     
     if [ ${IN_CONDA} ]; then
         echo "**************************************"
@@ -142,7 +141,7 @@ else
         echo "If you dont want this, please deactivate the conda environment first."
         echo "**************************************"
         
-        PKG_CONFIG_PATH=$CONDA_PREFIX/lib/pkgconfig MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET} cmake -S "${TREX_SOURCE_DIR}" -B . \
+        PKG_CONFIG_PATH=$CONDA_PREFIX/lib/pkgconfig cmake -S "${TREX_SOURCE_DIR}" -B . \
             -DPYTHON_INCLUDE_DIR:FILEPATH=$(python3 -c "from distutils.sysconfig import get_python_inc; print(get_python_inc())") \
             -DPYTHON_LIBRARY:FILEPATH=$(python3 "${TREX_SOURCE_DIR}/find_library.py") \
             -DPYTHON_EXECUTABLE:FILEPATH=$(which python3) \
@@ -156,7 +155,7 @@ else
             -DCOMMONS_SPLIT_SHARED_LIBS=ON \
             -DCOMMONS_ENABLE_MODULES=OFF \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET} \
-            -DCMAKE_OSX_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX${MACOSX_DEPLOYMENT_TARGET}.sdk \
+            -DCMAKE_OSX_SYSROOT="$TREX_MACOS_SDK_PATH" \
             -DCMAKE_PREFIX_PATH="$CONDA_PREFIX;$CONDA_PREFIX/lib/pkgconfig;$CONDA_PREFIX/lib" || exit $?
     else
         echo "**************************************"
@@ -176,7 +175,7 @@ else
             "${TREX_CONFIGURE_ARGS[@]}" \
             -DTREX_WITH_TESTS=ON \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET} \
-            -DCMAKE_OSX_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX${MACOSX_DEPLOYMENT_TARGET}.sdk \
+            -DCMAKE_OSX_SYSROOT="$TREX_MACOS_SDK_PATH" \
             -G Xcode \
             -DWITH_FFMPEG=ON || exit $?
     fi

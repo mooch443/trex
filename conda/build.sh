@@ -143,44 +143,21 @@ if [ "$(uname)" == "Linux" ]; then
     patch_ctime_header
 
 else
-    SDKS=$(echo /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX*.*.sdk | sort | tail -n1)
-    export MACOSX_DEPLOYMENT_TARGET="11.0"
+    # The Conda recipes read this pin for their __osx requirement.
+    export MACOSX_DEPLOYMENT_TARGET="15.0"
 
-    if [ "${ARCH}" == "arm64" ]; then
-        echo "Using up-to-date sysroot for arm64 arch."
-        export CONDA_BUILD_SYSROOT=$(ls -d $SDKS | tail -n1)
-        export SDKROOT="${CONDA_BUILD_SYSROOT}"
-        CMAKE_PLATFORM_FLAGS+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}")
-    else
-        ARCH="x86_64"
-        if [ ! -z ${GITHUB_WORKFLOW+x} ]; then
-            echo "Detected GITHUB_WORKFLOW environment: ${GITHUB_WORKFLOW}"
-            echo "CC=${CC} CXX=${CXX}"
-
-            if [ ! -f ${CC} ]; then
-                echo "Cannot find compiler ${CC}!"
-            fi
-
-            ls -la /Applications/Xcode*.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs
-            export CONDA_BUILD_SYSROOT="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.5.sdk"
-            if [ ! -d "${CONDA_BUILD_SYSROOT}" ]; then
-                # find the newest SDK
-                echo "Cannot find the expected SDK at ${CONDA_BUILD_SYSROOT}!"
-                echo "Using the latest available SDK instead."
-                # Use the latest SDK available
-                export CONDA_BUILD_SYSROOT=$(ls -d /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX*.*.sdk | sort -V | tail -n1)
-                echo "Using CONDA_BUILD_SYSROOT=${CONDA_BUILD_SYSROOT}"
-            fi
-
-            export SDKROOT="${CONDA_BUILD_SYSROOT}"
-            CMAKE_PLATFORM_FLAGS+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}")
-        else
-            echo "No GITHUB_WORKFLOW detected."
-            export CONDA_BUILD_SYSROOT=$(ls -d $SDKS | tail -n1)
-            export SDKROOT="${CONDA_BUILD_SYSROOT}"
-            CMAKE_PLATFORM_FLAGS+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}")
-        fi
+    CONDA_BUILD_SYSROOT="${CONDA_BUILD_SYSROOT:-${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}}" || exit $?
+    if [ ! -d "${CONDA_BUILD_SYSROOT}" ]; then
+        echo "Cannot find the macOS SDK directory: ${CONDA_BUILD_SYSROOT}" >&2
+        exit 1
     fi
+    export CONDA_BUILD_SYSROOT
+    export SDKROOT="${CONDA_BUILD_SYSROOT}"
+
+    if [ "${ARCH}" != "arm64" ]; then
+        ARCH="x86_64"
+    fi
+    CMAKE_PLATFORM_FLAGS+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}")
     CMAKE_PLATFORM_FLAGS+=("-DCMAKE_OSX_SYSROOT=${CONDA_BUILD_SYSROOT}")
     CMAKE_PLATFORM_FLAGS+=("-DCMAKE_OSX_ARCHITECTURES=${ARCH}")
     BUILD_GLFW="ON"
@@ -231,7 +208,7 @@ cmake .. \
     -DTREX_ENABLE_SHARED_INTERNAL_LIBS=OFF \
     -DTREX_ENABLE_MODULES=OFF \
     -DCOMMONS_ENABLE_MODULES=OFF \
-    ${CMAKE_PLATFORM_FLAGS[@]} || exit $?
+    "${CMAKE_PLATFORM_FLAGS[@]}" || exit $?
     #-DPython_INCLUDE_DIRS:FILEPATH=$(python3 -c "from distutils.sysconfig import get_python_inc; print(get_python_inc())") \
     #-DPython_LIBRARIES:FILEPATH=$(python3 ../find_library.py) \
 

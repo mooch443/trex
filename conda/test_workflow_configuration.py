@@ -10,7 +10,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-SUPPORTED_INTEL_MACOS_RUNNERS = {"macos-15-intel", "macos-26-intel"}
 CONDA_RECIPES = (
     ROOT / "conda" / ".meta.minimal.yaml",
     ROOT / "conda" / ".meta.buildall.yaml",
@@ -31,16 +30,24 @@ class WorkflowConfigurationTests(unittest.TestCase):
     def test_intel_build_uses_a_supported_runner(self) -> None:
         workflow = (WORKFLOWS / "cmake-macos-intel.yml").read_text(encoding="utf-8")
 
-        self.assertTrue(
-            any(label in workflow for label in SUPPORTED_INTEL_MACOS_RUNNERS),
-            f"expected one of {sorted(SUPPORTED_INTEL_MACOS_RUNNERS)}",
-        )
+        self.assertIn('os: ["macos-26-intel"]', workflow)
 
-    def test_intel_build_uses_the_stable_sdk_symlink(self) -> None:
-        workflow = (WORKFLOWS / "cmake-macos-intel.yml").read_text(encoding="utf-8")
+    def test_macos_package_workflows_discover_the_selected_xcode_sdk(self) -> None:
+        for arch, xcode in (
+            ("arm", "Xcode_26.3.app"),
+            ("intel", "Xcode.app"),
+        ):
+            with self.subTest(arch=arch):
+                workflow = (WORKFLOWS / f"cmake-macos-{arch}.yml").read_text(encoding="utf-8")
 
-        self.assertIn("Developer/SDKs/MacOSX.sdk", workflow)
-        self.assertNotIn("Developer/SDKs/MacOSX14.2.sdk", workflow)
+                self.assertIn(f"xcode-select -s /Applications/{xcode}/Contents/Developer", workflow)
+                self.assertIn("xcrun --sdk macosx --show-sdk-path", workflow)
+                self.assertNotIn("\n  MACOSX_DEPLOYMENT_TARGET:", workflow)
+                self.assertNotIn("\n  SDKROOT:", workflow)
+                self.assertNotIn("\n  CONDA_BUILD_SYSROOT:", workflow)
+
+        build_script = (ROOT / "conda" / "build.sh").read_text(encoding="utf-8")
+        self.assertIn("xcrun --sdk macosx --show-sdk-path", build_script)
 
     def test_windows_build_preserves_the_miniforge_base_python_abi(self) -> None:
         workflow = (WORKFLOWS / "cmake-windows.yml").read_text(encoding="utf-8")
@@ -62,7 +69,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
             "ubuntu-24.04",
             "windows-2025-vs2026",
             "macos-26",
-            "macos-15-intel",
+            "macos-26-intel",
         ):
             self.assertIn(runner, workflow)
         self.assertIn("workflow_dispatch:", workflow)

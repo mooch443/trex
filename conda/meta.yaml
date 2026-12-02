@@ -7,6 +7,10 @@
 #{% set version_postfix = "i" %} # for installer packages
 {% set build_time = time.time() %}
 {% set build_number = (build_time | int - 86400) %}
+{% set macos_deployment_target = load_file_regex(
+    load_file='build.sh',
+    regex_pattern='(?m)^ *export MACOSX_DEPLOYMENT_TARGET="([0-9]+(?:[.][0-9]+){1,2})" *$',
+    from_recipe_dir=True)[1] %}
 
 ####
 {% set number = environ.get('GIT_DESCRIBE_NUMBER', '0') %}
@@ -43,6 +47,7 @@ build:
     script_env:
       - GITHUB_WORKFLOW
       - SDKROOT
+      - CONDA_BUILD_SYSROOT # [osx]
       - CC
       - CXX
       - CONDA_CHANNELS=conda-forge,nodefaults
@@ -122,6 +127,7 @@ requirements:
     #- libavif
 
   run:
+    - __osx >={{ macos_deployment_target }} # [osx]
     # The buildall profile bundles native OpenCV; its Python binding remains pip-owned.
     - {{ pin_compatible('python', min_pin='x.x', max_pin='x.x') }}
     - {{ pin_compatible('ffmpeg', min_pin='x.x', max_pin='x.x') }}
