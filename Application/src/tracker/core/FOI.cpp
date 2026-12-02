@@ -5,7 +5,7 @@
 namespace track {
     IMPLEMENT(FOI::_mutex);
     IMPLEMENT(FOI::_frames_of_interest);
-    IMPLEMENT(FOI::_string_to_id){{FOI::none,Properties{ -1, cmn::gui::Transparent, true }}};
+    IMPLEMENT(FOI::_string_to_id){{FOI::none,Properties{ -1, cmn::gui::Transparent, IsGlobal::yes }}};
     IMPLEMENT(FOI::_id_to_string){{-1,FOI::none}};
     IMPLEMENT(FOI::_wheel);
     IMPLEMENT(FOI::_ids){-1};
@@ -45,24 +45,24 @@ namespace track {
     void FOI::init(const Range<Frame_t>& frames,
                    std::set<fdx_t> fdx)
     {
-        init(frames, false);
+        init(frames, IsGlobal::no);
         _fdx.insert(fdx.begin(), fdx.end());
     }
     
     void FOI::init(const Range<Frame_t>& frames,
                    std::set<bdx_t> bdx)
     {
-        init(frames, false);
+        init(frames, IsGlobal::no);
         _bdx.insert(bdx.begin(), bdx.end());
     }
     
     void FOI::init(Frame_t frame,
-                   bool is_global)
+                   IsGlobal is_global)
     {
         init(Range<Frame_t>(frame, frame), is_global);
     }
     
-    void FOI::init(const Range<Frame_t>& frames, bool is_global)
+    void FOI::init(const Range<Frame_t>& frames, IsGlobal is_global)
     {
         _frames = frames;
         
@@ -88,7 +88,8 @@ namespace track {
             
             auto ptr = &_string_to_id[_name];
             _props = ptr;
-            ptr->is_global = ptr->is_global || is_global;
+            if(is_global == IsGlobal::yes)
+                ptr->is_global = IsGlobal::yes;
         }
         
         if(!all_ids.empty()) {
@@ -145,7 +146,7 @@ namespace track {
     std::set<FOI::ID_t> FOI::global_ids() {
         std::set<ID_t> global_ids;
         for(auto &[name, p]: _string_to_id) {
-            if(p.is_global)
+            if(p.is_global == IsGlobal::yes)
                 global_ids.insert(p.id);
         }
         return global_ids;
@@ -250,7 +251,7 @@ namespace track {
         std::lock_guard<std::recursive_mutex> guard(_mutex);
         std::set<ID_t> all_ids;
         for(auto &[name, p] : _string_to_id) {
-            if(p.is_global)
+            if(p.is_global == IsGlobal::yes)
                 continue;
             all_ids.insert(p.id);
         }

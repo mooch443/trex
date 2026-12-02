@@ -768,10 +768,10 @@ void TrackingScene::settings_callback(std::string_view key) {
         std::set<FOI> fois;
         for(auto &[frame, frame_detect_annotations]: detect_annotations) {
             (void)frame_detect_annotations;
-            fois.insert(FOI::Make<FOI::annotated>(frame, true));
+            fois.insert(FOI::Make<FOI::annotated>(frame, FOI::IsGlobal::yes));
         }
         for(auto &[frame, tags] : track_frame_tags) {
-            fois.insert(FOI::Make<FOI::annotated>(frame, true));
+            fois.insert(FOI::Make<FOI::annotated>(frame, FOI::IsGlobal::yes));
         }
 
         auto id = FOI::to_id(FOI::annotated);

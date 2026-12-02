@@ -83,10 +83,12 @@ namespace track {
             return {key, {}, {}};
         }
         
+        enum class IsGlobal { no, yes };
+
         struct Properties {
             ID_t id{0};
             gui::Color color;
-            bool is_global{false};
+            IsGlobal is_global{IsGlobal::no};
         };
         
         struct fdx_t {
@@ -166,8 +168,8 @@ namespace track {
         void init(Frame_t frame, std::set<fdx_t> fdx);
         void init(Frame_t frame, std::set<bdx_t> bdx);
         
-        void init(Frame_t frame, bool is_global = false);
-        void init(const Range<Frame_t>& frames, bool is_global = false);
+        void init(Frame_t frame, IsGlobal is_global = IsGlobal::no);
+        void init(const Range<Frame_t>& frames, IsGlobal is_global = IsGlobal::no);
         
     public:
         bool operator<(const FOI& other) const;

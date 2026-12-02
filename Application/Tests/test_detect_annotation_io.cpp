@@ -1950,7 +1950,10 @@ TEST(DetectAnnotationExporter, MetadataIncludesAnnotationOnlyClassIds) {
     ASSERT_TRUE(summary.can_export()) << Meta::toStr(summary.errors);
     const auto yaml = fkyaml::node::deserialize((options.output_directory / "data.yaml").read_file());
     EXPECT_EQ(4, yaml["nc"].get_value<int>());
+    ASSERT_EQ(4u, yaml["names"].as_map().size());
     EXPECT_EQ("fish", yaml["names"][0].get_value<std::string>());
+    EXPECT_EQ("class_1", yaml["names"][1].get_value<std::string>());
+    EXPECT_EQ("class_2", yaml["names"][2].get_value<std::string>());
     ASSERT_TRUE(yaml["names"].contains(3));
     EXPECT_EQ("class_3", yaml["names"][3].get_value<std::string>());
 

@@ -375,6 +375,12 @@ void append_yolo_metadata(YamlNode& yaml, const AnnotationMap& annotations, cons
         nc = max(narrow_cast<size_t>(id) + 1, nc);
     }
 
+    for(size_t id = 0; id < nc; ++id) {
+        const auto key = narrow_cast<int64_t>(id);
+        if(not names.contains(key))
+            names[key] = "class_" + Meta::toStr(id);
+    }
+
     yaml["nc"] = nc;
     yaml["names"] = std::move(names);
     switch(options.detect_format) {
@@ -387,9 +393,7 @@ void append_yolo_metadata(YamlNode& yaml, const AnnotationMap& annotations, cons
     }
     if(options.detect_format == ObjectDetectionFormat::points) {
         auto radii = YamlNode::mapping();
-        for(const auto& [id, name] : yaml["names"].as_map()) {
-            (void)name;
-            const auto clid = id.get_value<int>();
+        for(int clid : ids) {
             radii[clid] = point_radius(clid, options.point_radii, options.fallback_point_radius);
         }
         yaml["radii"] = std::move(radii);
