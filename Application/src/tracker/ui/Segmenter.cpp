@@ -479,6 +479,12 @@ std::tuple<bool, cv::Mat> Segmenter::get_preliminary_background(Size2 size) {
 }
 
 void Segmenter::set_metadata() {
+    auto meta_source_path = READ_SETTING(meta_source_path, file::PathArray);
+    if(meta_source_path.empty_or_invalid()) {
+        meta_source_path = READ_SETTING(source, file::PathArray);
+        SETTING(meta_source_path) = meta_source_path;
+    }
+
     auto config = default_config::generate_delta_config(AccessLevelType::LOAD);
     sprite::Map diff;
     for(auto &[key, value] : config.map) {
@@ -493,9 +499,6 @@ void Segmenter::set_metadata() {
     if(video_conversion_range.end != -1)
         conversion_range.end = video_conversion_range.end;
     
-    auto meta_source_path = READ_SETTING(meta_source_path, file::PathArray);
-    if(meta_source_path.empty_or_invalid())
-        meta_source_path = READ_SETTING(source, file::PathArray);
     const auto expression = meta_source_path.expression();
     _output_file->set_source(expression ? std::string(*expression) : meta_source_path.toStr());
     _output_file->set_conversion_range(conversion_range);

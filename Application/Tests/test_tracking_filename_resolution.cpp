@@ -838,6 +838,7 @@ TEST_F(SettingsPrecedenceTest, ReadsMetadataFromALiteralPvRelativeToLaunch) {
     context.combined.values["source"] = source;
     context.estimate_meta_variables();
     EXPECT_EQ(context.combined.at("meta_video_size").value<Size2>(), Size2(16, 16));
+    EXPECT_EQ(context.combined.at("meta_source_path").value<file::PathArray>(), file::PathArray::from_input("shoal.mov"));
 }
 
 TEST_F(SettingsPrecedenceTest, RelativeDetectionFilesKeepTheirCacheSubdirectories) {
@@ -2540,6 +2541,7 @@ TEST_F(SettingsPrecedenceTest, ExplicitSettingsFileReplacesAutomaticVideoSetting
 TEST_F(SettingsPrecedenceTest, ExistingPvMetadataIsFallbackForFilesAndGuiSettings) {
     const ScopedCurrentPath current_path(root);
     const auto video_base = input_dir / "settings-precedence";
+    const auto moved_movie = file::PathArray::from_file(copy_guppies_video_fixture(input_dir / "moved.mp4"));
     const auto video_path = video_base.add_extension("pv");
     const auto video_settings_file = video_base.add_extension("settings");
     write_settings(default_settings,
@@ -2603,6 +2605,8 @@ TEST_F(SettingsPrecedenceTest, ExistingPvMetadataIsFallbackForFilesAndGuiSetting
                 "individual_prefix = \"from-video-settings\"\n"
                 "output_csv_decimals = 5\n");
         } else if(layer == Layer::Gui) {
+            ASSERT_EQ(GlobalSettings::access_level("meta_source_path"), AccessLevelType::PUBLIC);
+            user_settings["meta_source_path"] = moved_movie;
             user_settings["individual_prefix"] = std::string("from-gui");
         } else if(layer == Layer::CommandLine) {
             CommandLine::instance().add_setting("track_threshold", "21");
@@ -2619,6 +2623,10 @@ TEST_F(SettingsPrecedenceTest, ExistingPvMetadataIsFallbackForFilesAndGuiSetting
         });
 
         EXPECT_EQ(READ_SETTING(track_threshold, int), threshold);
+        if(layer == Layer::Gui) {
+            EXPECT_EQ(READ_SETTING(source, file::PathArray), file::PathArray::from_file(video_path));
+            EXPECT_EQ(READ_SETTING(meta_source_path, file::PathArray), moved_movie);
+        }
         EXPECT_EQ(READ_SETTING(individual_prefix, std::string), prefix);
         EXPECT_EQ(READ_SETTING(output_csv_decimals, uint8_t), decimals);
         // Sparse PV metadata supplies selected video fields alongside file or GUI settings.

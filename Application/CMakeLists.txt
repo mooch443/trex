@@ -274,24 +274,11 @@ endif()
 message(STATUS "CMAKE_CXX_COMPILER_ID: ${CMAKE_CXX_COMPILER_ID}")
 message(STATUS "CMAKE_CXX_COMPILER_VERSION: ${CMAKE_CXX_COMPILER_VERSION}")
 
-include(CheckCXXCompilerFlag)
-
 if(MSVC)
-    check_cxx_compiler_flag("/std:c++23" COMPILER_SUPPORTS_CXX23)
-    if(NOT COMPILER_SUPPORTS_CXX23)
-        set(COMPILER_SUPPORTS_CXX23 ON) # we dont have a way to check for C++23 in MSVC?
-    endif()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /Zc:__cplusplus /MP")
-else()
-    check_cxx_compiler_flag("-std=c++2b" COMPILER_SUPPORTS_CXX23)  # c++2b is often used for C++23 in GCC and Clang
 endif()
 
-if(COMPILER_SUPPORTS_CXX23)
-    set(CMAKE_CXX_STANDARD 23)
-else()
-    set(CMAKE_CXX_STANDARD 20)
-endif()
-
+set(CMAKE_CXX_STANDARD 23)
 if(MSVC)
     message(STATUS "Using latest C++ standard.")
 else()

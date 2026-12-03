@@ -319,6 +319,32 @@ TEST(GlobalSettingsTests, ApplyingMutableSnapshotNotifiesExistingCallbacks) {
     GlobalSettings::unregister_callbacks(std::move(callback));
 }
 
+TEST(GlobalSettingsTests, FilteredSnapshotNotifiesAfterAllImportedValuesAreAvailable) {
+    const auto restore = GlobalSettings::read(GlobalSettings::snapshot);
+    SETTING(track_threshold) = int(15);
+    SETTING(individual_prefix) = std::string("fish");
+    SETTING(output_prefix) = file::RelativePath("current");
+
+    auto imported = GlobalSettings::mutable_snapshot();
+    imported->config.values["track_threshold"] = int(27);
+    imported->config.values["individual_prefix"] = std::string("guppy");
+    imported->config.values["output_prefix"] = file::RelativePath("other-recording");
+
+    std::vector<std::string> changes;
+    auto callback = GlobalSettings::register_callbacks<sprite::RegisterInit::DONT_TRIGGER>(
+        {"track_threshold", "individual_prefix", "output_prefix"}, [&](auto key) {
+            changes.emplace_back(key);
+            EXPECT_EQ(READ_SETTING(track_threshold, int), 27);
+            EXPECT_EQ(READ_SETTING(individual_prefix, std::string), "guppy");
+            EXPECT_EQ(READ_SETTING(output_prefix, file::RelativePath).str(), "current");
+        });
+
+    imported->apply({"output_prefix"});
+    GlobalSettings::unregister_callbacks(std::move(callback));
+    std::sort(changes.begin(), changes.end());
+    EXPECT_EQ(changes, (std::vector<std::string>{"individual_prefix", "track_threshold"}));
+}
+
 TEST(GlobalSettingsTests, SnapshotRestoresConfigurationAndDefaults) {
     GlobalSettings::write([](Configuration& config) {
         GlobalSettings::reset();

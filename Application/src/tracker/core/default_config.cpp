@@ -770,7 +770,7 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
                 }}}
             }
         }});
-        CONFIG("meta_source_path", file::PathArray(), "Original conversion source (a video path, pattern, ordered file list, or camera name), saved as recording metadata.", LOAD);
+        CONFIG("meta_source_path", file::PathArray(), "Original conversion source (a video path, pattern, ordered file list, or camera name), saved as recording metadata.");
         CONFIG("meta_species", std::string(""), "Name of the species used.");
         CONFIG("meta_age_days", long_t(-1), "Age of the individuals used in days.");
         CONFIG("meta_conditions", std::string(""), "Treatment name.");

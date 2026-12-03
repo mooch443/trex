@@ -544,7 +544,6 @@ void ConvertScene::activate()  {
     }
     
     Print("Loading source = ", no_quotes(utils::ShortenText(source.toStr(), 1000)));
-    SETTING(meta_source_path) = source;
     try {
         if (settings::is_camera_source(source))
             open_camera();

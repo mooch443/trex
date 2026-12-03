@@ -122,19 +122,19 @@
                         },
                         {
                             "type":"button",
-                            "disabled":"{not:{source_is_set}}",
+                            "disabled":"{not:{valid_conversion_source}}",
                             "corners":["none"],
                             "text":"<sym>🔍</sym>",
-                            "tooltip":"Preview the input video and adjust the detection model and threshold.{if:{source_is_set}:'':' Select an input file in Locations to open this tab.'}",
-                            "color":"{if:{not:{source_is_set}}:[130,110,150,150]:[235,210,255,255]}",
-                            "fill":"{if:{not:{source_is_set}}:[60,40,80,100]:[60,40,80,220]}",
-                            "line":"{if:{not:{source_is_set}}:[130,95,165,100]:{if:{||:{selected}:{hovered}}:[180,125,240,200]:[130,95,165,150]}}",
+                            "tooltip":"Preview the input video and adjust the detection model and threshold.{if:{valid_conversion_source}:'':' Select an original input in Locations to open this tab.'}",
+                            "color":"{if:{not:{valid_conversion_source}}:[130,110,150,150]:[235,210,255,255]}",
+                            "fill":"{if:{not:{valid_conversion_source}}:[60,40,80,100]:[60,40,80,220]}",
+                            "line":"{if:{not:{valid_conversion_source}}:[130,95,165,100]:{if:{||:{selected}:{hovered}}:[180,125,240,200]:[130,95,165,150]}}",
                             "size":[50,50],
                             "font":{
                                 "align":"center",
                                 "size":0.75
                             },
-                            "action": "{if:{source_is_set}:'change_layout:preview_settings_layout':'show-message:<lightgray>please select an input file first</lightgray>'}"
+                            "action": "change_layout:preview_settings_layout"
                         },
                         {
                             "type":"button",
@@ -181,22 +181,42 @@
                     },
                     [{
                         "type":"vlayout",
+                        "pad":[0,5,0,5],
+                        "outer_pad": [0, -20, 0, 0],
                         "children":[
-                            
                             {
                                 "type":"rect",
                                 "fill":[0,0,0,0],
                                 "size":"[{-:{element_w}:0},30]"
                             },
+                            
                             {
+                                "type":"gridlayout",
+                                "pad":[0,0,0,-1],
+                                "outer_pad":[5,0,10,0],
+                                "vertical_clr":[0,0,0,0],
+                                "horizontal_clr":[10,50,80,0],
+                                "cellfillclr":[60,60,60,150],
+                                "celllineclr":[100,100,100,50],
+                                "cellfillinterval":2,
+                                "clickable":true,
+                                "halign":"left",
+                                "children":[
+                                    [
+                                        {
+                                            "type":"stext",
+                                            "text":"Input",
+                                            "pad":[5,0,5,0],
+                                            "origin":"{label_origin}", "pos":[0,10]
+                                        },
+                                        {
                                 "type":"hlayout",
                                 "align":"top",
                                 "children":[
                                     {
-
                                         "type":"settings",
                                         "label":{
-                                            "corners":"{if:{not:{source_is_set}}:[\"left\"]:[\"all\"]}", 
+                                            "corners":"{if:{not:{source_is_set}}:[\"none\"]:[\"topright\"]}", 
                                             "color":[255,255,255] 
                                         },
                                         "var":"source",
@@ -205,14 +225,14 @@
                                         "list":{
                                             "line":[220,220,220,200],
                                             "fill":[25,25,25,220],
-                                            "size":"[{element_w},200]",
+                                            "size":"[{-:{element_w}:{if:{not:{source_is_set}}:176:101}},200]",
                                             "font":{"size":0.6},
                                             "color":[255,0,0]
                                         },
-                                        "size":"[{-:{element_w}:{if:{not:{source_is_set}}:35:0}},40]",
+                                        "size":"[{-:{element_w}:{if:{not:{source_is_set}}:176:101}},40]",
                                         "desc":"",
                                         "preview":{
-                                            "show":true,
+                                            "show":false,
                                             "font":{"size":0.35},
                                             "color":[125,125,125,125],
                                             "max_size":"[{-:{element_w}:300},80]",
@@ -224,7 +244,7 @@
                                         "var":"{not:{source_is_set}}",
                                         "then": {
                                             "type":"button",
-                                            "corners":["right"],
+                                            "corners":["topright"],
                                             "text":"<sym>🗁</sym>",
                                             "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
                                             "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
@@ -239,10 +259,94 @@
                                         }
                                     }
                                 ]
+                            }
+                                    ],
+                                    [
+                                        {
+                                            "type":"condition",
+                                            "var":"{selected_source_exists}",
+                                            "then": {
+                                                "type":"stext",
+                                                "text":"Video source",
+                                                "pad":[5,0,5,0],
+                                                "origin":"{label_origin}", "pos":[0,10]
+                                            }
+                                        },
+                                        {
+                                            "type":"condition",
+                                            "var":"{selected_source_exists}",
+                                            "then": {
+                                            "type":"hlayout",
+                                            "align":"top",
+                                            "children":[
+                                        {
+                                            "type":"settings",
+                                            "var":"meta_source_path",
+                                            "size":"[{-:{element_w}:141},40]",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                            "list":{
+                                                "line":[220,220,220,200],
+                                                "fill":[25,25,25,220],
+                                                "size":"[{-:{element_w}:141},200]",
+                                                "font":{"size":0.6}
+                                            },
+                                            "label":{
+                                                "corners":["none"]
+                                            },
+                                            "desc":"The original input used for playback, detection preview, and reconversion."
+                                        },
+                                        {
+                                            "type":"button",
+                                            "corners":["none"],
+                                            "text":"<sym>🗁</sym>",
+                                            "tooltip":"Choose the original video files.",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                            "size":[40,40],
+                                            "pad":[1,0,0,0],
+                                            "font":{
+                                                "align":"center",
+                                                "size":0.8,
+                                                "style":"bold"
+                                            },
+                                            "action":"choose-file:meta_source_path"
+                                        }
+                                    ]
+                                }
+                                        }
+                                    ],
+                                    [
+                                        {
+                                            "type":"stext",
+                                            "line":[100,100,100,50],
+                                            "text":"<sym>🎞</sym> Range\n<c>[from,to]</c>",
+                                            "origin":"{label_origin}", 
+                                            "pad":[5,5,5,0]
+                                        },
+                                        {
+                                            "type":"settings",
+                                            "var":"video_conversion_range",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                            "list":{
+                                                "line":[220,220,220,200],
+                                                "fill":[25,25,25,220],
+                                                "size":"[{min:150:{element_w}},200]",
+                                                "font":{"size":0.6}
+                                            },
+                                            "corners": ["bottomright"],
+                                            "size":"[{-:{element_w}:{if:{not:{source_is_set}}:136:101}},50]",
+                                            "desc":""
+                                        }
+                                    ]
+                                ]
                             },
+
                             {
                                 "type":"gridlayout",
                                 "pad":[0,2,5,5],
+                                "name":"settings_options",
                                 "halign":"left",
                                 "children":[
                                     [
@@ -308,36 +412,6 @@
                                         }
                                     ]
                                 ]
-                            },
-                            {
-                                "type":"hlayout",
-                                "pad":[0,20,10,-10],
-                                "children":[
-                                    {
-                                        "type":"stext",
-                                        "text":"<sym>🎞</sym> convert <c>[from,to]</c> frame:",
-                                        "origin":"{label_origin}", "pos":[0,10]
-                                    },
-                                    {
-                                        "type":"settings",
-                                        "var":"video_conversion_range",
-                                        "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                                        "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
-                                        "list":{
-                                            "line":[220,220,220,200],
-                                            "fill":[25,25,25,220],
-                                            "size":"[{min:150:{element_w}},200]",
-                                            "font":{"size":0.6}
-                                        },
-                                        "size":"[{min:150:{-:{element_w}:200}},40]",
-                                        "desc":""
-                                    }
-                                ]
-                            },
-                            {
-                                "type":"rect",
-                                "fill":[0,0,0,0],
-                                "size":[1,10]
                             }
                         ]
                     }]

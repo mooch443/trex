@@ -84,6 +84,16 @@ void run_configured_segmenter_to_completion(bool start_over) {
     }
 }
 
+void expect_pv_source(pv::File& video, const PathArray& expected) {
+    ASSERT_TRUE(video.header().source);
+    EXPECT_EQ(PathArray::from_input(*video.header().source), expected);
+    ASSERT_TRUE(video.header().metadata);
+    sprite::Map metadata;
+    pv::load_metadata_settings(metadata, video.filename(), *video.header().metadata);
+    ASSERT_TRUE(metadata.has("meta_source_path"));
+    EXPECT_EQ(metadata.at("meta_source_path").value<PathArray>(), expected);
+}
+
 void expect_frame_payloads_equal(const pv::Frame& resumed,
                                  const pv::Frame& reference,
                                  size_t frame_index)
@@ -414,9 +424,12 @@ TEST(SegmenterExistingOutputTest, InvalidPvRequiresExplicitStartOver) {
     }
     EXPECT_EQ(output_pv.read_file(), before_failed_resume);
 
+    const auto original_movie = PathArray::from_input("original.mp4");
+    SETTING(meta_source_path) = original_movie;
     run_configured_segmenter_to_completion(true);
     auto output = pv::File::Read(output_pv);
     EXPECT_EQ(output.length(), 4_f);
+    expect_pv_source(output, original_movie);
 }
 
 // Policy: Opening an existing PV restores its detection type. Its automatic
@@ -433,6 +446,11 @@ TEST(SegmenterExistingOutputTest, LoadContextLoadsExistingPvAndClearsDerivedFile
     configure_segmenter_case(ws, source_paths, std::nullopt, meta_encoding_t::gray);
     run_configured_segmenter_to_completion(false);
     ASSERT_TRUE(output_pv.is_regular());
+
+    {
+        auto video = pv::File::Read(output_pv);
+        expect_pv_source(video, PathArray::from_files(source_paths));
+    }
 
     GlobalSettings::write([](Configuration& config) {
         default_config::get(config);

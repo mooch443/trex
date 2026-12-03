@@ -1198,7 +1198,7 @@ void TrackingScene::deactivate() {
     GlobalSettings::set_current_defaults(combined.values);
     GlobalSettings::set_current_defaults_with_config(combined.values);
     
-    GlobalSettings::write([&combined](Configuration& config) {
+    GlobalSettings::write([&combined](Configuration& config) mutable {
         std::unordered_set<std::string_view> prop_print_by_default;
         bool print_by_default = config.values.print_by_default();
         
@@ -1216,11 +1216,11 @@ void TrackingScene::deactivate() {
         /// dont print anything upon insertion and deactivate all `do_prints`
         config.values.set_print_by_default(false);
         config.values.apply([&](std::string_view key, auto& value) {
-            if(not value->do_print())
+            if(not value.do_print())
                 return;
             
             prop_print_by_default.insert(key);
-            value->set_do_print(false);
+            value.set_do_print(false);
         });
         
         /// actually copy the values over
@@ -1230,9 +1230,9 @@ void TrackingScene::deactivate() {
         config.values.set_print_by_default(print_by_default);
         config.values.apply([&](std::string_view key, auto& value) {
             if(prop_print_by_default.contains(key))
-                value->set_do_print(true);
+                value.set_do_print(true);
             else
-                value->set_do_print(print_by_default);
+                value.set_do_print(print_by_default);
         });
         
         //Print("* resetting parameter history");

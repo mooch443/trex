@@ -134,6 +134,29 @@ modify the PV. Tracking still works. Capture `03-before`, `03-dialog`, and
 `03-after`. If a local model was supplied, repeat with its detector configuration
 and record that subcase separately; otherwise report model preservation blocked.
 
+### GUI-03 playback source
+
+1. Paste the path to a playable PV with an available original movie. Verify that
+   **Locations**, **Detection**, and **Tracking** play the original movie, and
+   **Preview** processes its frames. Open **Convert**, verify the overwrite
+   target is the selected PV, and cancel.
+2. In **Locations**, replace **Original video** with the path to a missing file
+   and verify the field commits it. Verify playback falls back to the PV,
+   **Preview** is disabled in all three tabs, and **Track** still opens the PV.
+3. Paste the PV again in **Locations**, set **Original video** to the valid movie
+   path, and verify both fields. Confirm that the movie takes over and **Preview**
+   opens again.
+4. Use an existing PV file with an existing original video and path, use the open button on the starting screen that allows you to open a new session. In there, select only the pv file. Check that it displays the movie in the background. Then go back to the welcome screen, move the original video to a different location, verify that now it displays the pv file in the background and Convert is disabled. Then make sure the meta_source_path selector is available in the UI and use it to adjust the path. Verify that then the original video is played back and Convert is enabled.
+
+5. Paste the path to a camera PV whose original source is the scalar `webcam`
+   or `basler`. Verify the committed PV and camera token in **Locations**.
+   The background should play the recorded PV, **Preview** and **Convert**
+   should be disabled, and **Track** should open the recording.
+6. Paste the path to a camera PV recorded with **Save raw movie** enabled and
+   its MP4 present. Verify the committed PV and MP4 paths in **Locations**.
+   Confirm the background plays the MP4, **Preview** processes it, and
+   **Convert** offers to overwrite the selected PV. Cancel the dialog.
+
 ## GUI-04 — Start over
 
 Use a disposable copy of the baseline PV in its own folder under `RUN`; ensure

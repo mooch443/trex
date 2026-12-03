@@ -14,6 +14,7 @@ library for shared utilities and GUI infrastructure.
 - `website/`, `images/`, `videos/`: site + assets.
 
 Do not use whitespace cleanup tools if they produce lots of diff, never commit huge diff that is just whitespace changes.
+Never use the word “sidecar” in replies or authored material. Name the file directly, for example “the recording’s `.settings` file.”
 Write inline code comments in terms of current invariants, responsibilities,
 and behavior. Do not use them to narrate code history or earlier implementations.
 Preserve the detail in existing comments, diagnostics, help text, and other

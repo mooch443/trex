@@ -238,7 +238,7 @@ struct RAIIQuietRestore {
         by_default = values.print_by_default();
 
         values.apply([&](std::string_view key, const auto& property) {
-            const bool before = property->do_print();
+            const bool before = property.do_print();
             if(before != by_default)
                 printed_before.emplace_back(key, before);
         });
@@ -854,7 +854,7 @@ void LoadContext::load_gui_settings() {
     
 }
 
-std::optional<VideoInfo> retrieve_video_info(const file::PathArray& source) {
+std::optional<VideoInfo> retrieve_video_info(const file::PathArray& source, sprite::Map& values) {
     try {
         if(is_camera_source(source)) {
             return VideoInfo{
@@ -874,6 +874,16 @@ std::optional<VideoInfo> retrieve_video_info(const file::PathArray& source) {
             pv::File video(source.get_paths().front());
             if(video.size().empty())
                 throw InvalidArgumentException("Invalid video size read from ", video.filename());
+            if(const auto& original = video.header().source;
+               original && not original->empty()
+               && values.at("meta_source_path").value<file::PathArray>().empty_or_invalid())
+            {
+                try {
+                    values["meta_source_path"] = file::PathArray::from_input(*original);
+                } catch(const std::exception& ex) {
+                    FormatWarning("Cannot read the original video source from ", video.filename(), ": ", ex.what());
+                }
+            }
             //config.values["meta_video_size"] = Size2(video.size());
             return VideoInfo{
                 .base = source,
@@ -929,7 +939,7 @@ void LoadContext::estimate_meta_variables() {
             if(recording.is_regular())
                 source = file::PathArray::from_file(recording);
         }
-        if((info = retrieve_video_info(source))) {
+        if((info = retrieve_video_info(source, combined.values))) {
 #ifndef NDEBUG
             if(not quiet)
                 Print("Retrieved video info for ", *info);

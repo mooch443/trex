@@ -118,6 +118,7 @@
                         },
                         {
                             "type":"button",
+                            "disabled":"{not:{valid_conversion_source}}",
                             "corners":["none"],
                             "text":"<sym>🔍</sym>",
                             "tooltip":"Preview the input video and adjust the detection model and threshold.",
