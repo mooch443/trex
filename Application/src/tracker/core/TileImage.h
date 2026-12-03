@@ -5,6 +5,7 @@
 #include <misc/Image.h>
 #include <core/TaskPipeline.h>
 #include <core/DetectionImageTypes.h>
+#include <core/GPURecognitionTypes.h>
 
 using namespace cmn;
 
@@ -17,9 +18,9 @@ std::pair<Size2, Size2> compute_tiling_dimensions(
     uint16_t detect_tile_target_width,
     size_t detect_tile_image);
 
-/// Return tile rectangles in original video-pixel coordinates for the given
+/// Return tile rectangles in source image-pixel coordinates for the given
 /// settings, replicating exactly what the prediction path produces.
-std::vector<Bounds> compute_tile_bounds(
+std::vector<track::SourceRect> compute_tile_bounds(
     Size2 video_size,
     Size2 detector_size,
     uint16_t detect_tile_target_width,
@@ -29,13 +30,10 @@ std::vector<Bounds> compute_tile_bounds(
 struct TileImage {
     Size2 tile_size;
     SegmentationData data;
-    std::vector<Image::Ptr> images;
-    std::vector<Vec2> _offsets;
-    Size2 source_size, original_size;
+    std::vector<track::detect::YoloImage> images;
+    Size2 source_size, prepared_size;
     std::unique_ptr<std::promise<SegmentationData>> promise;
     std::function<void()> callback;
-
-    static void move_back(Image::Ptr&& ptr);
 
     TileImage() = default;
     TileImage(TileImage&&) = default;
@@ -44,20 +42,19 @@ struct TileImage {
     TileImage& operator=(TileImage&&) = default;
     TileImage& operator=(const TileImage&) = delete;
 
-    TileImage(const useMat_t& source, Image::Ptr&& original, Size2 tile_size, Size2 original_size, float overlap_ratio = 0.f);
+    TileImage(const useMat_t& prepared, Image::Ptr&& source, Size2 tile_size, Size2 source_size, float overlap_ratio = 0.f);
 
     ~TileImage();
+
+    // An empty future means the pipeline closed before accepting this tile.
+    std::future<SegmentationData> enqueue(PipelineManager<TileImage>& manager) &&;
 
     operator bool() const {
         return not images.empty();
     }
 
-    std::vector<Vec2> offsets() const {
-        return _offsets;
-    }
-
-    /// Tile bounds scaled back to original video-pixel coordinates.
-    std::vector<Bounds> scaled_tile_bounds() const;
+    std::vector<track::TileGeometry> tile_geometries() const;
+    std::vector<track::SourceCoord> tile_origins() const;
 
     static std::vector<int> compute_offsets(int extent, int tile_extent, int stride);
 

@@ -1,10 +1,18 @@
 #include "TrainingData.h"
 #include <gui/Transform.h>
+#include <misc/Image.h>
 #include <misc/GlobalSettings.h>
+#include <processing/Background.h>
+#include <tracking/Individual.h>
+#include <tracking/LockGuard.h>
+#include <tracking/PPFrame.h>
+#include <tracking/Stuffs.h>
+#include <tracking/TrackletInformation.h>
 #include <tracking/Tracker.h>
 #include <processing/PixelTree.h>
 #include <tracking/FilterCache.h>
 #include <tracking/IndividualManager.h>
+#include <misc/Median.h>
 
 //#undef NDEBUG
 
@@ -272,16 +280,16 @@ void TrainingData::set_classes(const std::set<Idx_t>& classes) {
     _all_classes = classes;
 }
 
-Image::Ptr TrainingData::draw_coverage(const std::map<Frame_t, float>& unique_percentages, const std::vector<Range<Frame_t>>& next_ranges, const std::vector<Range<Frame_t>>& added_ranges, const std::map<Frame_t, float>& uniquenesses_temp, std::shared_ptr<TrainingData::DataRange> current_salt, const std::map<Range<Frame_t>, std::tuple<double, FrameRange>>& assigned_unique_averages) const
+Image::Ptr TrainingData::draw_coverage(const Tracker& tracker, const std::map<Frame_t, float>& unique_percentages, const std::vector<Range<Frame_t>>& next_ranges, const std::vector<Range<Frame_t>>& added_ranges, const std::map<Frame_t, float>& uniquenesses_temp, std::shared_ptr<TrainingData::DataRange> current_salt, const std::map<Range<Frame_t>, std::tuple<double, FrameRange>>& assigned_unique_averages) const
 {
-    auto analysis_range = Tracker::analysis_range();
+    auto analysis_range = tracker.frames().analysis_range();
     auto image = Image::Make(500, 1800, 4);
     auto mat = image->get();
     mat = cv::Scalar(0, 0, 0, 0);
     
     std::map<Idx_t, gui::Color> colors;
     
-    int rows = cmn::max(1, (long_t)Tracker::identities().size());
+    int rows = cmn::max(1, (long_t)tracker.identities().size());
     
     float row_height = float(image->rows) / float(rows);
     float column_width = float(image->cols) / float(analysis_range.length().get());
@@ -294,7 +302,7 @@ Image::Ptr TrainingData::draw_coverage(const std::map<Frame_t, float>& unique_pe
     
     
     cmn::gui::ColorWheel wheel;
-    for(auto id : Tracker::identities()) {
+    for(auto id : tracker.identities()) {
         gui::Color color = wheel.next();
         colors[id] = color;
     }
@@ -796,7 +804,7 @@ std::shared_ptr<TrainingData::DataRange> TrainingData::add_salt(const std::share
     
     const double number_classes = READ_SETTING(track_max_individuals, uint32_t);
     const double gpu_max_sample_mb = double(READ_SETTING(gpu_max_sample_gb, float)) * 1000;
-    const Size2 output_size = SETTING(individual_image_size);
+    const Size2 output_size = SETTING(individual_image_size).value<Size2>();
     const double max_images_per_class = gpu_max_sample_mb * 1000 * 1000 / number_classes / output_size.width / output_size.height / 4;
     
     for(auto && [id, ranges] : ranges_to_add) {
@@ -876,13 +884,15 @@ std::shared_ptr<TrainingData::DataRange> TrainingData::add_salt(const std::share
     return add_range;
 }
 
-bool TrainingData::generate(const std::string& step_description, pv::File & video_file, std::map<Frame_t, std::set<Idx_t> > individuals_per_frame, const std::function<void(float)>& callback, const TrainingData* source) {
+bool TrainingData::generate(const std::string& step_description, const Tracker& tracker, pv::File & video_file, std::map<Frame_t, std::set<Idx_t> > individuals_per_frame, const std::function<void(float)>& callback, const TrainingData* source) {
     auto frames = extract_keys(individuals_per_frame);
     
     LockGuard guard(ro_t{}, "generate_training_data");
+    const auto& background = *tracker.background();
+    const auto& repo = tracker.frames();
     PPFrame pp;
     pv::Frame video_frame;
-    const Size2 output_size = SETTING(individual_image_size);
+    const Size2 output_size = SETTING(individual_image_size).value<Size2>();
     const auto& custom_midline_lengths = filters();
     
     std::map<Idx_t, std::set<Frame_t>> illegal_frames;
@@ -924,7 +934,7 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
     if(fewest_samples == std::numeric_limits<double>::max())
         fewest_samples = most_samples = 0;
     
-    const double number_classes = Tracker::identities().size();
+    const double number_classes = tracker.identities().size();
     const double gpu_max_sample_gb = double(READ_SETTING(gpu_max_sample_gb, float));
     double percentile = ceil((most_samples - fewest_samples) * 0.65 + fewest_samples); // 0.65 percentile of #images/class
     const double current_filesize_per_class = percentile * (double)output_size.width * (double)output_size.height * 4;
@@ -1030,6 +1040,7 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
     const bool calculate_posture = FAST_SETTING(calculate_posture);
     std::map<Idx_t, std::vector<std::tuple<Frame_t, Image::SPtr>>> individual_training_images;
     size_t failed_blobs = 0, found_blobs = 0;
+    cv::Mat mask_buffer, image_buffer;
     
     for(auto frame : frames) {
         if(individuals_per_frame.find(frame) == individuals_per_frame.end()) {
@@ -1048,7 +1059,7 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
         // check so that we do not generate images again, that we have generated before
         std::set<Idx_t> filtered_ids;
         
-        for(auto id : Tracker::identities()) {
+        for(auto id : tracker.identities()) {
             if(individuals_per_frame.at(frame).find(id) != individuals_per_frame.at(frame).end())
                 filtered_ids.insert(id);
         }
@@ -1095,7 +1106,8 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
         }
         
         video_file.read_with_encoding(video_frame, frame, Background::meta_encoding());
-        Tracker::preprocess_frame(std::move(video_frame), pp, nullptr, PPFrame::NeedGrid::NoNeed, video_file.header().resolution);
+        tracker.preprocess_frame(std::move(video_frame), pp, nullptr, repo, background,
+                                  NeedGrid::NoNeed, HistorySplitPolicy::Apply);
         
         IndividualManager::transform_ids(filtered_ids, [&](auto id, auto fish){
             /**
@@ -1132,7 +1144,7 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
             auto bid = basic->blob.blob_id();
             auto pid = basic->blob.parent_id;
             
-            auto blob = Tracker::find_blob_noisy(pp, bid, pid, basic->blob.calculate_bounds());
+            auto blob = tracker.find_blob_noisy(pp, bid, pid, basic->blob.calculate_bounds());
             if(!blob)
                 ++failed_blobs;
             else
@@ -1147,7 +1159,7 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
             maximum_size = max(maximum_size, blob->bounds().size());
             
             // try loading it all into a vector
-            Image::SPtr image;
+            Image::SPtr image = Image::Make();
             
             /*auto iit = did_image_already_exist.find({id, frame});
             if(iit != did_image_already_exist.end()) {
@@ -1160,7 +1172,8 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
                 ? fish->calculate_midline_for(*posture)
                 : nullptr;
             
-            image = std::get<0>(constraints::diff_image(normalized(), blob.get(), midline ? midline->transform(normalized()) : gui::Transform(), filters.median_midline_length_px, output_size, Tracker::background()));
+            auto pos = constraints::diff_image_cached(mask_buffer, image_buffer, *image,
+               normalized(), blob.get(), midline ? midline->transform(normalized()) : gui::Transform(), filters.median_midline_length_px, output_size, &background);
             
             if(blob->bounds().width > output_size.width
                || blob->bounds().height > output_size.height)
@@ -1168,7 +1181,7 @@ bool TrainingData::generate(const std::string& step_description, pv::File & vide
                 ++failed;
             }
             
-            if(image != nullptr) {
+            if(pos) {
                 image->set_index(frame.get());
                 
                 assert(!image->custom_data());

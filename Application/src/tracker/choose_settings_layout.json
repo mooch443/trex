@@ -8,6 +8,7 @@
     "window_color":[10,10,10],
     "vars":{
         "label_w":200,
+        "tab_scale":"{min:1:{max:0.8:{/:{window_size.x}:1000}}}",
         "element_w":"{min:1024:{-:{-:{window_size.x}:{label_w}}:115}}",
         "is_small_window":"{<:{element_w}:1020004}",
         "inside_label_w":"{+:{label_w}:10}",
@@ -20,17 +21,17 @@
         "selected_video_y":"{if:{video_file}:{video_size.y}:576}",
         "ratio":"{max:{/:{window_size.x}:{video_size.x}}:{/:{window_size.y}:{video_size.y}}}",
         "bg_scale":"[{ratio},{ratio}]",
-        "valid_pv_file":"{file_exists:{resulting_path}.pv}",
 
         "circles":"[○,◔,◑,◕,●]",
-        "animation":"<sym>{at:{mod:{time}:{array_length:{circles}}}:{circles}}</sym>"
+        "animation":"<sym>{at:{mod:{time}:{array_length:{circles}}}:{circles}}</sym>",
+        "source_is_set":"{bool:{global.source}}"
     }
   },
   "objects":[
     {
         "type":"video",
         "clickable":true,
-        "path":"{if:{video_file}:{video_file}:gfx/menu_{lower:{season}}.mov}",
+        "path":"{if:{video_file}:{video_file}:{app_path:gfx/menu_{lower:{season}}.mov}}",
         "pos":"[{*:{window_size.x}:0.5},{*:{window_size.y}:0.5}]",
         "origin":[0.5,0.5],
         "blur":"{if:{hovered}:0.01:0.7}",
@@ -46,11 +47,12 @@
     "fill":"{if:{is_small_window}:[0,0,0,0]:[0,0,0,50]}",
     "pos":"{if:{is_small_window}:[0,0]:[{*:{window_size.x}:0.5},20]}",
     "origin":"{if:{is_small_window}:[0,0]:[0.5,0]}",
-    "pad":[20,0,0,5],
+    "outer_pad":[20,5,0,0],
+    "pad":[0,-1,0,0],
     "children":[
         {
             "type":"vlayout",
-            "pad":[0,20,0,-1],
+            "outer_pad":[0,5,0,5],
             "children":[
                 { "type":"stext",
                 "name":"title",
@@ -65,21 +67,22 @@
         },
         {
             "type":"hlayout",
-            "pad":[0,-10,-36,-1.5],
+            "outer_pad":[0,-10,-36,-1.5],
             "children":[
                 {
                     "type":"hlayout",
+                    "scale":"[{tab_scale},{tab_scale}]",
                     "align":"center",
                     "corners" :["top"],
                     "origin":[0,0],
                     "clickable":true,
-                    "pad":[0,0,-1,0],
-                    "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}",
+                    "outer_pad":[0,0,-1,0],
                     "children":[
                         {
                             "type":"collection",
                             "fill":[20,50,80,220],
                             "clickable":true,
+                            "tooltip":"Choose the input file, frame range, and output location.",
                             "corners" :["topleft"],
                             "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}",
                             "size":[249,50],
@@ -103,29 +106,51 @@
                         },
                         {
                             "type":"button",
+                            "disabled":"{not:{source_is_set}}",
                             "corners":["none"],
+                            "tooltip":"Choose a detection method and configure its options.{if:{source_is_set}:'':' Select an input file in Locations to open this tab.'}",
                             "text":"<sym>💻</sym> Detection",
-                            "fill":[40,40,40,220],
-                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}",
+                            "color":"{if:{not:{source_is_set}}:[100,100,100,150]:[220,220,220,200]}",
+                            "fill":"{if:{not:{source_is_set}}:[40,40,40,100]:[40,40,40,220]}",
+                            "line":"{if:{not:{source_is_set}}:[100,100,100,150]:{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}}",
                             "size":[249,50],
                             "font":{
                                 "align":"center",
                                 "size":0.75
                             },
-                            "action": "change_layout:settings_layout"
+                            "action": "{if:{source_is_set}:'change_layout:settings_layout':'show-message:<lightgray>please select an input file first</lightgray>'}"
                         },
                         {
                             "type":"button",
+                            "disabled":"{not:{valid_conversion_source}}",
+                            "corners":["none"],
+                            "text":"<sym>🔍</sym>",
+                            "tooltip":"Preview the input video and adjust the detection model and threshold.{if:{valid_conversion_source}:'':' Select an original input in Locations to open this tab.'}",
+                            "color":"{if:{not:{valid_conversion_source}}:[130,110,150,150]:[235,210,255,255]}",
+                            "fill":"{if:{not:{valid_conversion_source}}:[60,40,80,100]:[60,40,80,220]}",
+                            "line":"{if:{not:{valid_conversion_source}}:[130,95,165,100]:{if:{||:{selected}:{hovered}}:[180,125,240,200]:[130,95,165,150]}}",
+                            "size":[50,50],
+                            "font":{
+                                "align":"center",
+                                "size":0.75
+                            },
+                            "action": "change_layout:preview_settings_layout"
+                        },
+                        {
+                            "type":"button",
+                            "disabled":"{not:{source_is_set}}",
                             "corners":["topright"],
                             "text":"<sym>🐟</sym> Tracking",
-                            "fill":[40,40,40,220],
-                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}",
+                            "tooltip":"Configure how individuals are tracked across frames and how posture is estimated.{if:{source_is_set}:'':' Select an input file in Locations to open this tab.'}",
+                            "color":"{if:{not:{source_is_set}}:[100,100,100,150]:[220,220,220,200]}",
+                            "fill":"{if:{not:{source_is_set}}:[40,40,40,100]:[40,40,40,220]}",
+                            "line":"{if:{not:{source_is_set}}:[100,100,100,150]:{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}}",
                             "size":[249,50],
                             "font":{
                                 "align":"center",
                                 "size":0.75
                             },
-                            "action": "change_layout:tracking_settings_layout"
+                            "action": "{if:{source_is_set}:'change_layout:tracking_settings_layout':'show-message:<lightgray>please select an input file first</lightgray>'}"
                         }
                     ]
                 }
@@ -139,7 +164,8 @@
             "cellfillclr":[20,20,20,180],
             "line":[100,100,100,150],
             "mincellsize":[227,0],
-            "pad":[10,0,10,0],
+            "pad":[5,0,0,0],
+            "outer_pad":[0,0,0,0],
             "clickable":true,
             "halign":"left",
             "valign":"top",
@@ -155,33 +181,58 @@
                     },
                     [{
                         "type":"vlayout",
+                        "pad":[0,5,0,5],
+                        "outer_pad": [0, -20, 0, 0],
                         "children":[
-                            
                             {
                                 "type":"rect",
                                 "fill":[0,0,0,0],
                                 "size":"[{-:{element_w}:0},30]"
                             },
+                            
                             {
+                                "type":"gridlayout",
+                                "pad":[0,0,0,-1],
+                                "outer_pad":[5,0,10,0],
+                                "vertical_clr":[0,0,0,0],
+                                "horizontal_clr":[10,50,80,0],
+                                "cellfillclr":[60,60,60,150],
+                                "celllineclr":[100,100,100,50],
+                                "cellfillinterval":2,
+                                "clickable":true,
+                                "halign":"left",
+                                "children":[
+                                    [
+                                        {
+                                            "type":"stext",
+                                            "text":"Input",
+                                            "pad":[5,0,5,0],
+                                            "origin":"{label_origin}", "pos":[0,10]
+                                        },
+                                        {
                                 "type":"hlayout",
                                 "align":"top",
                                 "children":[
                                     {
                                         "type":"settings",
-                                        "label":{ "corners":["left"], "color":[255,255,255] },
+                                        "label":{
+                                            "corners":"{if:{not:{source_is_set}}:[\"none\"]:[\"topright\"]}", 
+                                            "color":[255,255,255] 
+                                        },
                                         "var":"source",
                                         "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
                                         "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
                                         "list":{
                                             "line":[220,220,220,200],
                                             "fill":[25,25,25,220],
-                                            "size":"[{element_w},200]",
+                                            "size":"[{-:{element_w}:{if:{not:{source_is_set}}:176:101}},200]",
                                             "font":{"size":0.6},
                                             "color":[255,0,0]
                                         },
-                                        "size":"[{-:{element_w}:35},40]",
+                                        "size":"[{-:{element_w}:{if:{not:{source_is_set}}:176:101}},40]",
                                         "desc":"",
                                         "preview":{
+                                            "show":false,
                                             "font":{"size":0.35},
                                             "color":[125,125,125,125],
                                             "max_size":"[{-:{element_w}:300},80]",
@@ -189,25 +240,113 @@
                                         }
                                     },
                                     {
-                                        "type":"button",
-                                        "corners":["right"],
-                                        "text":"<sym>🗁</sym>",
-                                        "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                                        "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
-                                        "size":[40,40],
-                                        "pad":[1,0,0,0],
-                                        "font":{
-                                            "align":"center",
-                                            "size":0.8,
-                                            "style":"bold"
-                                        },
-                                        "action": "choose-file:source:{folder:{source}}:Videos:*.pv *.mp4 *.avi *.mov *.mkv *.flv *.wmv *.webm *.m4v *.mpg *.mpeg *.m2v *.m4v *.ts *.mts *.m2ts *.vob *.3gp *.3g2 *.asf *.ogv *.ogg *.rm *.rmvb *.divx *.xvid *.flv *.f4v *.h264 *.h265 *.hevc *.mxf *.m2p *.m2v *.m2t *.m2ts *.m4p *.m4v *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.jpg"
+                                        "type":"condition",
+                                        "var":"{not:{source_is_set}}",
+                                        "then": {
+                                            "type":"button",
+                                            "corners":["topright"],
+                                            "text":"<sym>🗁</sym>",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                            "size":[40,40],
+                                            "pad":[1,0,0,0],
+                                            "font":{
+                                                "align":"center",
+                                                "size":0.8,
+                                                "style":"bold"
+                                            },
+                                            "action": "choose-file:source:{folder:{global.source}}:Videos:*.pv *.mp4 *.avi *.mov *.mkv *.flv *.wmv *.webm *.m4v *.mpg *.mpeg *.m2v *.m4v *.ts *.mts *.m2ts *.vob *.3gp *.3g2 *.asf *.ogv *.ogg *.rm *.rmvb *.divx *.xvid *.flv *.f4v *.h264 *.h265 *.hevc *.mxf *.m2p *.m2v *.m2t *.m2ts *.m4p *.m4v *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.m4v *.m4p *.m4a *.m4b *.m4r *.jpg"
+                                        }
                                     }
                                 ]
+                            }
+                                    ],
+                                    [
+                                        {
+                                            "type":"condition",
+                                            "var":"{selected_source_exists}",
+                                            "then": {
+                                                "type":"stext",
+                                                "text":"Video source",
+                                                "pad":[5,0,5,0],
+                                                "origin":"{label_origin}", "pos":[0,10]
+                                            }
+                                        },
+                                        {
+                                            "type":"condition",
+                                            "var":"{selected_source_exists}",
+                                            "then": {
+                                            "type":"hlayout",
+                                            "align":"top",
+                                            "children":[
+                                        {
+                                            "type":"settings",
+                                            "var":"meta_source_path",
+                                            "size":"[{-:{element_w}:141},40]",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                            "list":{
+                                                "line":[220,220,220,200],
+                                                "fill":[25,25,25,220],
+                                                "size":"[{-:{element_w}:141},200]",
+                                                "font":{"size":0.6}
+                                            },
+                                            "label":{
+                                                "corners":["none"]
+                                            },
+                                            "desc":"The original input used for playback, detection preview, and reconversion."
+                                        },
+                                        {
+                                            "type":"button",
+                                            "corners":["none"],
+                                            "text":"<sym>🗁</sym>",
+                                            "tooltip":"Choose the original video files.",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                            "size":[40,40],
+                                            "pad":[1,0,0,0],
+                                            "font":{
+                                                "align":"center",
+                                                "size":0.8,
+                                                "style":"bold"
+                                            },
+                                            "action":"choose-file:meta_source_path"
+                                        }
+                                    ]
+                                }
+                                        }
+                                    ],
+                                    [
+                                        {
+                                            "type":"stext",
+                                            "line":[100,100,100,50],
+                                            "text":"<sym>🎞</sym> Range\n<c>[from,to]</c>",
+                                            "origin":"{label_origin}", 
+                                            "pad":[5,5,5,0]
+                                        },
+                                        {
+                                            "type":"settings",
+                                            "var":"video_conversion_range",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                            "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                            "list":{
+                                                "line":[220,220,220,200],
+                                                "fill":[25,25,25,220],
+                                                "size":"[{min:150:{element_w}},200]",
+                                                "font":{"size":0.6}
+                                            },
+                                            "corners": ["bottomright"],
+                                            "size":"[{-:{element_w}:{if:{not:{source_is_set}}:136:101}},50]",
+                                            "desc":""
+                                        }
+                                    ]
+                                ]
                             },
+
                             {
                                 "type":"gridlayout",
-                                "pad":[0,5,5,0],
+                                "pad":[0,2,5,5],
+                                "name":"settings_options",
                                 "halign":"left",
                                 "children":[
                                     [
@@ -232,7 +371,7 @@
                                         {
                                             "type":"button",
                                             "text":"<sym>⮞</sym> load settings from a file",
-                                            "click":"choose-settings:{folder:{source}}",
+                                            "click":"choose-settings:{folder:{global.source}}",
                                             "fill":[50,90,50],
                                             "size":[180,30],
                                             "font":{"size":0.5}
@@ -273,36 +412,6 @@
                                         }
                                     ]
                                 ]
-                            },
-                            {
-                                "type":"hlayout",
-                                "pad":[0,20,10,-10],
-                                "children":[
-                                    {
-                                        "type":"stext",
-                                        "text":"<sym>🎞</sym> convert <c>[from,to]</c> frame:",
-                                        "origin":"{label_origin}", "pos":[0,10]
-                                    },
-                                    {
-                                        "type":"settings",
-                                        "var":"video_conversion_range",
-                                        "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                                        "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
-                                        "list":{
-                                            "line":[220,220,220,200],
-                                            "fill":[25,25,25,220],
-                                            "size":"[{min:150:{element_w}},200]",
-                                            "font":{"size":0.6}
-                                        },
-                                        "size":"[{min:150:{-:{element_w}:200}},40]",
-                                        "desc":""
-                                    }
-                                ]
-                            },
-                            {
-                                "type":"rect",
-                                "fill":[0,0,0,0],
-                                "size":[1,10]
                             }
                         ]
                     }]
@@ -328,7 +437,8 @@
                             },
                             {
                                 "type":"gridlayout",
-                                "pad":[0,0,0,0],
+                                "pad":[0,0,0,-1],
+                                "outer_pad":[5,0,10,0],
                                 "vertical_clr":[0,0,0,0],
                                 "horizontal_clr":[10,50,80,0],
                                 "cellfillclr":[60,60,60,150],
@@ -376,7 +486,7 @@
                                                         "size":0.8,
                                                         "style":"bold"
                                                     },
-                                                    "action": "choose-folder:output_dir:{output_dir}"
+                                                    "action": "choose-folder:output_dir:{global.output_dir}"
                                                 }
                                             ]
                                         }
@@ -392,7 +502,7 @@
                                             "type":"settings",
                                             "corners":["none"],
                                             "var":"output_prefix",
-                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,255]}",
+                                            "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
                                             "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
                                             "size":"[{-:{element_w}:100},40]",
                                             "desc":""
@@ -417,6 +527,7 @@
                                                 "size":"[{-:{element_w}:95},200]",
                                                 "font":{"size":0.6}
                                             },
+                                            "corners":["bottomright"],
                                             "size":"[{-:{element_w}:100},40]",
                                             "desc":""
                                         }
@@ -446,7 +557,8 @@
                         "children":[
                             {
                                 "type":"hlayout",
-                                "pad":[0,30,20,20],
+                                "outer_pad":[0,10,0,10],
+                                "pad":[10,10,0,0],
                                 "align":"top",
                                 "children":[
                                     {
@@ -482,7 +594,7 @@
                                                     "fill":[0,0,0,0],
                                                     "pad":[10,20,10,20],
                                                     "max_size":"[{min:750:{*:0.45:{element_w}}},0]",
-                                                    "text":"<cyan><sym>\u2713</sym> this pv file exists.</cyan> <i>you probably have converted this video before. select <c>track</c> below to skip segmentation and proceed to the tracking view right away.</i>\n\n{if:{file_exists:{resulting_path}.settings}:<cyan><sym>\u2713</sym> settings file exists.</cyan>:<orange><sym>🗶</sym> configuration file <c>{shorten:{resulting_path}:30}.settings</c> does not exist yet</orange>}\n\n{if:{equal:{global.detect_type}:yolo}:'Using <c><cyan>YOLO</cyan></c> for <c>detection</c>: <cyan><c>{shorten:{filename:{global.detect_model}}:20}</c></cyan><small><gray>{at:0:{global.detect_resolution}}<i>px</i></gray></small>':'Detection using <cyan><c>background subtraction</c></cyan>.'}{if:{&&:{equal:{global.detect_type}:yolo}:{global.region_model}}:'<sym> 🞙</sym> <c>regions</c> using <cyan><c>{shorten:{filename:{global.region_model}}:20}</c></cyan><small><gray>{at:0:{global.region_resolution}}<i>px</i></gray></small>.':''}"
+                                                    "text":"<cyan><sym>\u2713</sym> an existing pv file is available.</cyan> <i>you probably have converted this video before. select <c>track</c> below to skip segmentation and proceed to the tracking view right away.</i>\n\n{if:{file_exists:{resulting_path}.settings}:<cyan><sym>\u2713</sym> settings file exists.</cyan>:<orange><sym>🗶</sym> configuration file <c>{shorten:{resulting_path}:30}.settings</c> does not exist yet</orange>}\n\n{if:{equal:{global.detect_type}:yolo}:Using <c><cyan>YOLO</cyan></c> for <c>detection</c>':' <cyan><c>{shorten:{filename:{global.detect_model}}:20}</c></cyan><small><gray>{at:0:{model_detect_resolution}}<i>px</i></gray></small>:{if:{equal:{global.detect_type}:null}:Automatic detection mode.:Detection mode <cyan><c>{global.detect_type}</c></cyan>.}}{if:{&&:{equal:{global.detect_type}:yolo}:{global.region_model}}:<sym> 🞙</sym> <c>regions</c> using <cyan><c>{shorten:{filename:{global.region_model}}:20}</c></cyan><small><gray>{at:0:{model_region_resolution}}<i>px</i></gray></small>.:''}"
                                                 },
                                                 "else":{
                                                     "type":"stext",
@@ -500,7 +612,7 @@
                                         "fill":[0,0,0,0],
                                         "line":[100,100,200,250],
                                         "max_size":"[{min:750:{-:{*:0.55:{element_w}}:20}},{+:50:{at:1:{dimensions:left_summary}}}]",
-                                        "text":"<h4><lightgray>Changed settings (subset)</lightgray></h4>\n{if:{not:{checks_running}}:{settings_summary}:'<gray>Loading {animation}...</gray>'}"
+                                        "text":"<h4><lightgray>Changed settings (subset)</lightgray></h4>\n{if:{not:{checks_running}}:{settings_summary}:<gray>Loading {animation}...</gray>}"
                                     }
                                 ]
                             }
@@ -522,7 +634,7 @@
             "alpha":1,
             "pad":[10,10,10,10],
             "font":{"size":0.75},
-            "text": "<lightgray>Below are three sections where you can configure the input and output of your project as well as the detection and tracking settings. If you are unsure what to do, you can leave most default settings as they are.</lightgray>",
+            "text": "<lightgray>Below you can configure the input and output of your project as well as the detection and tracking settings. If you are unsure what to do, you can leave most default settings as they are.</lightgray>",
             "max_size":"[{min:512:{-:{window_size.x}:25}},150]"
         }
     },
@@ -600,10 +712,11 @@
                     },
                     {
                         "type":"condition",
-                        "var":"{not:{checks_running}}",
+                        "var":"{&&:{valid_detection_model}:{valid_conversion_source}:{not:{checks_running}}}",
                         "then":{
                             "type":"button",
                             "text":"Convert <sym>⮞</sym>",
+                            "tooltip":"Process the input <gray><c>{current_conversion_source}</c></gray> with the current detection settings and write a PV file to <gray><c>{resulting_path}.pv</c></gray>.",
                             "fill":[40,40,40,220],
                             "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}",
                             "size":[100,40],
@@ -615,7 +728,9 @@
                         },
                         "else":{
                             "type":"button",
-                            "text":"{animation}",
+                            "text":"{if:{checks_running}:{animation}:<orange><sym>⚠</sym></orange>}",
+                            "tooltip":"{if:{checks_running}:'Wait for the input and detection checks to finish before converting.':{if:{valid_conversion_source}:The detection model <key><c>{global.detect_model}</c></key> could not be used. Choose a valid model in Detection.:{if:{bool:{global.source}}:The selected input <gray><c>{global.source}</c></gray> could not be used for conversion. Restore the original input or update the source in Locations. For a PV file, update <c>meta_source_path</c>.:'Choose an input in Locations before converting.'}}{if:{valid_pv_file}:' You can still open the existing PV at '<gray><c>{existing_pv_file}</c></gray> with Track.:''}}",
+                            "test":"{if:{||:{checks_running}:{valid_conversion_source}}:'-':'The original input video could not be found. Restore it or update source (meta_source_path for PV files) before converting. An existing PV can still be tracked.'}{if:{&&:{not:{checks_running}}:{machine_learning}:{not:{valid_detection_model}}}: The detection model <key><c>{global.detect_model}</c></key> is invalid or does not exist.:''}",
                             "fill":[40,40,40,120],
                             "line":[100,100,100,150],
                             "color":[100,100,100],
@@ -632,6 +747,7 @@
                         "then":{
                             "type":"button",
                             "text":"Track <sym>⮞</sym>",
+                            "tooltip":"Open the existing PV at <gray><c>{existing_pv_file}</c></gray> in the tracking view.",
                             "fill":[40,40,40,220],
                             "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,150]}",
                             "size":[100,40],
@@ -647,6 +763,7 @@
                             "then":{
                                 "type":"button",
                                 "text":"{animation}",
+                                "tooltip":"Wait for the input and detection checks to finish before opening an existing PV.",
                                 "fill":[40,40,40,120],
                                 "line":[100,100,100,150],
                                 "color":[100,100,100],

@@ -14,16 +14,16 @@ Recommended System Requirements
 
 |trex| supports all major platforms. While |trex| is designed to be lightweight, ensuring a modern CPU, sufficient RAM (8GB or more), and a dedicated GPU (optional but beneficial for advanced machine learning tasks) can optimize performance. Our test systems cover a broad spectrum of operating systems and architectures, such as Windows, macOS, and Linux, and we recommend using a system with at least the following specifications:
 
-- **Operating System**: Windows 10, macOS 14, or Ubuntu 20.04 LTS
+- **Operating System**: Windows 10, macOS 15, or Ubuntu 20.04 LTS. The macOS Conda packages require macOS 15.0 or later.
 - **Processor**: Intel Core i5 or AMD Ryzen 5
 - **Memory**: 8GB RAM
 - **Graphics** (optional but recommended): dedicated NVIDIA GPU with 2GB VRAM, or Apple Silicon's integrated GPU
 
 This is a general recommendation, and |trex| can run on systems with lower specifications depending on the specific task at hand. However, the performance may be slower, especially for larger videos or more complex scenes. If you encounter any issues with the software that you think should not be happening, feel free to file a bug report on our `GitHub repository <https://github.com/mooch443/trex>`_.
 
-.. WARNING::
+.. NOTE::
 
-	Our macOS recommendation is based on the fact that there seems to be a bug in the Apple Metal framework that can make YOLO outputs inaccurate when using accelerated hardware. This is not a problem on Windows or Linux, of course, and even on macOS >= 11 you can probably use the software without issues, but you may want set :param:`gpu_torch_device` to ``cpu`` in the settings to avoid this problem.
+	On macOS, set :param:`gpu_torch_device` to ``cpu`` to run YOLO detection on the CPU.
 
 Installation
 ------------
@@ -100,22 +100,28 @@ Once this is done, you can clone the |trex| repository and change your directory
 
 Next, make sure you have Visual Studio 2022 installed, or Xcode on macOS. Linux should work out of the box, and if not you could try to install `build-essential` first to get ``g++`` (at least version 11).
 
-On MacOS you may need to adjust the SDK location as well as the deployment target. This can be done in the ``conda_build_config.yaml`` file - so these lines here need to be changed::
-
-	SDKROOT:
-      - /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk # [osx]
-
-    CONDA_BUILD_SYSROOT:
-      - /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.2.sdk # [osx]
-
-Change them to the correct location within your filesystem. You may also have to adapt the ``MACOSX_DEPLOYMENT_TARGET`` and SDK paths in ``build.sh``.
+On macOS, ``conda/build.sh`` uses the SDK from the selected Xcode installation. To use a different SDK, set ``CONDA_BUILD_SYSROOT`` or ``SDKROOT`` to its directory. The ``MACOSX_DEPLOYMENT_TARGET`` pin in ``conda/build.sh`` sets both the binary deployment target and the macOS version required by the package.
 
 Finally, you can build the package using::
 
+	# Default: bundled OpenCV/libpng/libzip/zlib
+	python select_config.py buildall
 	conda build .
 
+To use the faster environment-provider profile instead, select it before the build::
+
+	python select_config.py minimal
+	conda build .
+
+The selector reports the active recipe with ``python select_config.py status`` and
+refuses to overwrite an unrecognized, locally modified ``meta.yaml`` unless
+``--force`` is supplied. Restore the repository default with
+``python select_config.py buildall``. The minimal recipe uses Conda's headless
+OpenCV 4, libpng, libzip and zlib packages; FFmpeg remains a shared Conda
+dependency below version 8 in both profiles.
+
 .. NOTE::
-	Note that if you want to enable/disable certain features (e.g. use a locally installed OpenCV library, enable the Pylon SDK, etc.) the build script (namely ``build.sh`` or ``bld.bat`` on Windows) is the place where you can do that. You may need to add absolute paths to the cmake call (e.g. adding folders to ``CMAKE_PREFIX_PATH`` in ``build.sh``) so that it can find all your locally installed libraries -- in which case your conda package will probably not be portable.
+	The Conda selector is the canonical way to choose bundled or environment-provided native dependencies. For other features such as the Pylon SDK, adjust the CMake arguments in ``build.sh`` or ``bld.bat``. Locally supplied absolute dependency paths can make the resulting package non-portable.
 
 After compilation is successful, |trex| can be installed using:
 
@@ -149,7 +155,7 @@ As well as the general requirements:
 
 The easiest way to ensure that all requirements are met, is by using conda to create a new environment::
 
-	conda create -n trex git cmake ffmpeg pip numpy==1.26.4 python=3.11 nasm
+	conda create -n trex git cmake ffmpeg pip numpy python=3.11 nasm
 
 You can also bootstrap a fresh environment directly from the repository root::
 
@@ -181,11 +187,7 @@ Create and switch to the build folder::
 	mkdir build
 	cd build
 
-On MacOS you may need to adjust the SDK location as well as the deployment target. This can be done in the ``Application/trex_build_unix.sh`` script - there is a line that defines e.g.::
-
-	MACOSX_DEPLOYMENT_TARGET="15.2"
-
-Which you can change to your installed SDK version.
+On macOS, ``trex_build_unix.sh`` uses the selected Xcode SDK and defaults to the installed macOS major and minor version. Set ``MACOSX_DEPLOYMENT_TARGET`` when invoking the script to override the default. To pin the target in the script, edit its ``MACOSX_DEPLOYMENT_TARGET`` assignment. The separate ``trex_build_modules_osx.sh`` script also accepts this environment variable and can be pinned through its ``DEPLOY_TARGET`` assignment.
 	
 Now we have to generate the project files for the given platform and compiler. The required CMake command varies slightly depending on the operating system. Within the environment, execute the compile script for your platform::
 
@@ -197,7 +199,20 @@ Now we have to generate the project files for the given platform and compiler. T
 
 Regarding switches, TRex offers a couple of additional options, with which you can decide to either compile libraries on your own or use existing ones in your system/environment path -- see next section.
 
-The compile scripts will attempt to compile the software in Release mode and compile sub packages in a specific order, *since I was too lazy to make the CMakeLists work by themselves*. To compile in a different mode, let this run and then simply run ``cmake --build . --config Debug``, for example. If compilation succeeds, you should now be able to run |trex| from the command-line, within the environment selected during compilation.
+The compile scripts default to ``TREX_CONFIGURE=buildall``. Select the faster
+environment-provider build when the active environment contains OpenCV 4,
+libpng, libzip and zlib::
+
+	# Linux/macOS
+	TREX_CONFIGURE=minimal ../trex_build_unix.sh
+
+	# Windows (cmd.exe)
+	set TREX_CONFIGURE=minimal
+	..\trex_build_windows.bat
+
+The normal CMake target graph builds any selected bundled dependencies in the
+required order. If compilation succeeds, |trex| can be run from the environment
+selected during compilation.
 
 .. NOTE::
 
@@ -218,10 +233,12 @@ Special needs
 
 * **WITH_PYLON**: Activates Pylon compatibility, enabling support for machine vision cameras from Basler (using USB interfaces). We tested this with versions 5 and 6. See `Basler Pylon support`_ below.
 * **WITH_FFMPEG**: Enabled by default, but can be forcibly turned off. This enables the streaming of MP4 video when recording from a camera in |grabs|. See `FFMPEG support`_.
-* **TREX_BUILD_OPENCV**: If set to ``ON``, |trex| builds its own version of OpenCV with OpenCL support enabled, but otherwise limited features. Avoids using system provided binaries (or binaries in the conda environment) if enabled. See `Use an existing OpenCV distribution`_.
-* **TREX_BUILD_ZIP**: Builds libzip and libz.
-* **TREX_BUILD_PNG**: Builds libpng. If set to ``OFF``, then both libraries have to be provided in a way that CMake can find them.
-* **TREX_BUILD_GLFW**: In order to display windows and graphics inside these windows, GLFW is required. You can use a custom build by enabling this option.
+* **TREX_CONFIGURE**: ``buildall`` builds bundled OpenCV, libpng, libzip and zlib; ``minimal`` requires and dynamically links environment-provided versions. An explicit profile is authoritative and conflicts with individual switches are configuration errors. If this option is omitted, all four dependencies default to bundled builds while the individual switches below remain independently overridable.
+* **COMMONS_BUILD_OPENCV**: Build the bundled OpenCV 4 with OpenCL enabled. ``OFF`` requires a discoverable OpenCV 4 config package containing the modules used by |trex|. Conda's headless OpenCV is supported; its lack of OpenCL is an expected minimal-profile tradeoff.
+* **COMMONS_BUILD_ZLIB**: Build bundled zlib. ``OFF`` requires ``ZLIB::ZLIB`` from the environment.
+* **COMMONS_BUILD_ZIP**: Build bundled libzip. ``OFF`` requires the libzip config package or a discoverable ``ZIP::ZIP`` fallback.
+* **COMMONS_BUILD_PNG**: Build bundled libpng. ``OFF`` requires ``PNG::PNG`` from the environment.
+* **COMMONS_BUILD_GLFW**: Build bundled GLFW. Both dependency profiles leave this enabled.
 * **TREX_WITH_TESTS**: Build or don't build additional test executables.
 
 Basler Pylon support

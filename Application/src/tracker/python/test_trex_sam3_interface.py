@@ -9,9 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
+from ultralytics.cfg import DEFAULT_CFG_DICT, get_cfg
 
 import trex_sam3_interface as sam3
 
@@ -261,29 +263,39 @@ class FakeOffset:
     y: float = 0.0
 
 
+class FakeTileGeometry:
+    def __init__(self, offset=None, scale=None, **values):
+        self._offset = offset or FakeOffset()
+        self._scale = scale or FakeScale()
+        for name, value in values.items():
+            setattr(self, name, value)
+
+    def offset(self):
+        return self._offset
+
+    def scale(self):
+        return self._scale
+
+
 class FakeBaseInput:
-    def __init__(self, images, orig_ids, offsets, scales):
+    def __init__(self, images):
         self._images = images
-        self._orig_ids = orig_ids
-        self._offsets = offsets
-        self._scales = scales
 
     def images(self):
         return self._images
 
-    def orig_id(self):
-        return self._orig_ids
-
-    def offsets(self):
-        return self._offsets
-
-    def scales(self):
-        return self._scales
-
 
 class FakeSam3Input:
-    def __init__(self, images, orig_ids, offsets, scales, prompts_per_image):
-        self._base = FakeBaseInput(images, orig_ids, offsets, scales)
+    def __init__(self, images, orig_ids, prompts_per_image):
+        tiles = []
+        for image, orig_id in zip(images, orig_ids, strict=True):
+            height, width = image.shape[:2]
+            geometry = FakeTileGeometry(
+                source_x=0, source_y=0, source_width=width, source_height=height,
+                tile_x=0, tile_y=0, tile_width=width, tile_height=height,
+            )
+            tiles.append(SimpleNamespace(pixels=image, orig_id=orig_id, geometry=geometry))
+        self._base = FakeBaseInput(tiles)
         self._prompts_per_image = prompts_per_image
 
     def base(self):
@@ -332,13 +344,11 @@ class Sam3InterfaceTest(unittest.TestCase):
         response = sam3.create_session(request)
         self.assertTrue(response["ok"])
 
-    def frame_input(self, frame_index: int, prompts, *, image_shape=(8, 8, 3), offset=None, scale=None):
+    def frame_input(self, frame_index: int, prompts, *, image_shape=(8, 8, 3)):
         image = np.zeros(image_shape, dtype=np.uint8)
         return FakeSam3Input(
             [image],
             [frame_index],
-            [offset or FakeOffset()],
-            [scale or FakeScale()],
             [prompts],
         )
 
@@ -352,6 +362,43 @@ class Sam3InterfaceTest(unittest.TestCase):
         self.assertEqual(result1.frame_index, 1)
         self.assertEqual(len(result0.masks), 1)
         self.assertEqual(len(result1.masks), 1)
+        self.assertIsNone(sam3._require_session().predictor.batch)
+
+    def test_preprocessing_failure_releases_the_batch(self):
+        self.create_session()
+        predictor = sam3._require_session().predictor
+        frame = self.frame_input(0, [])
+
+        with patch.object(predictor, "preprocess", side_effect=RuntimeError("preprocessing failed")):
+            with self.assertRaisesRegex(RuntimeError, "preprocessing failed"):
+                sam3.predict_frame(frame)
+
+        self.assertIsNone(predictor.batch)
+
+    def test_preview_discards_prompts_between_frames_and_tiles(self):
+        self.create_session(preview=True)
+        prompted = sam3.predict_frame(self.frame_input(20, [text_prompt("fish")]))[0]
+        self.assertEqual(len(prompted.masks), 1)
+
+        # The prompt was cleared for the next frame. Only its second tile has a box prompt.
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+        tiles = FakeSam3Input(
+            [image, image, image], [21, 21, 21],
+            [[], [box_prompt(0.1, 0.1, 0.4, 0.4)], []],
+        )
+        first, prompted_tile, last = sam3.predict_frame(tiles)
+        self.assertEqual(len(first.masks), 0)
+        self.assertEqual(len(prompted_tile.masks), 1)
+        self.assertEqual(len(last.masks), 0)
+        self.assertEqual([first.frame_index, prompted_tile.frame_index, last.frame_index], [21, 21, 21])
+
+    def test_rewinding_video_discards_future_tracking_state(self):
+        self.create_session()
+        tracked = sam3.predict_frame(self.frame_input(24, [text_prompt("whaleshark")]))[0]
+        self.assertEqual(len(tracked.masks), 1)
+
+        restarted = sam3.predict_frame(self.frame_input(0, []))[0]
+        self.assertEqual(len(restarted.masks), 0)
 
     def test_frame_local_bbox_persists_forward(self):
         self.create_session()
@@ -421,6 +468,24 @@ class Sam3InterfaceTest(unittest.TestCase):
         current = sam3._require_session()
 
         self.assertEqual(current.predictor.imgsz, (96, 64))
+
+    def test_create_session_uses_supported_full_precision_option_on_mps(self):
+        def configure_predictor(overrides):
+            """Validate the fake predictor's options with Ultralytics' config parser."""
+            predictor = FakePredictor(overrides)
+            predictor.args = get_cfg(overrides=overrides)
+            return predictor
+
+        with patch.object(FakeTRex, "choose_device", return_value="mps"), \
+             patch.object(sam3, "SAM3VideoSemanticPredictor", configure_predictor):
+            self.create_session(half=True)
+
+        overrides = sam3._require_session().predictor.overrides
+        if "quantize" in DEFAULT_CFG_DICT:
+            self.assertNotIn("half", overrides)
+            self.assertEqual(overrides["quantize"], 32)
+        else:
+            self.assertIs(overrides["half"], False)
 
     def test_session_applies_keep_alive_directly_to_predictor_and_survives_frame30(self):
         self.create_session()
@@ -504,28 +569,35 @@ class Sam3InterfaceTest(unittest.TestCase):
         self.assertEqual(masks_np.shape[0], 2)
         self.assertEqual(FakePredictor.non_overlap_calls, 1)
 
-    def test_build_result_inverse_maps_letterboxed_masks(self):
+    def test_build_result_emits_integer_xyxy_with_exact_local_mask_size(self):
+        geometry = FakeTileGeometry(
+            offset=FakeOffset(5.0, 7.0),
+            scale=FakeScale(2.0, 3.0),
+            source_x=10.0,
+            source_y=20.0,
+            source_width=20.0,
+            source_height=30.0,
+            tile_x=0.0,
+            tile_y=0.0,
+            tile_width=8.0,
+            tile_height=8.0,
+        )
         result = sam3._build_result(
             frame_index=0,
-            scale=FakeScale(2.0, 2.0),
-            offset=FakeOffset(-2.0, 0.0),
-            image_shape=(6, 8),
-            masks_np=np.asarray(
-                [[[0, 0, 1, 1, 1, 1, 0, 0],
-                  [0, 0, 1, 1, 1, 1, 0, 0],
-                  [0, 0, 1, 1, 1, 1, 0, 0],
-                  [0, 0, 1, 1, 1, 1, 0, 0],
-                  [0, 0, 1, 1, 1, 1, 0, 0],
-                  [0, 0, 1, 1, 1, 1, 0, 0]]],
-                dtype=np.uint8,
-            ),
+            geometry=geometry,
+            image_shape=(8, 8),
+            masks_np=np.ones((1, 8, 8), dtype=np.uint8),
             conf_np=np.asarray([0.9], dtype=np.float32),
             cls_np=np.asarray([3.0], dtype=np.float32),
+            pred_boxes_np=np.asarray([[1.2, 1.4, 4.1, 5.2]], dtype=np.float32),
         )
 
         self.assertEqual(result.boxes.shape, (1, 6))
-        self.assertAlmostEqual(float(result.boxes[0, 0]), 0.0, places=5)
-        self.assertAlmostEqual(float(result.boxes[0, 2]), 7.0, places=5)
+        np.testing.assert_array_equal(
+            result.boxes[0, :4],
+            np.asarray([12.0, 25.0, 19.0, 37.0], dtype=np.float32),
+        )
+        self.assertEqual(result.masks[0].shape, (12, 7))
 
     def test_predict_frame_uses_live_thresholds_from_trex_settings(self):
         FakePredictor.box_detection_score_overrides[(0, 0)] = 0.6
@@ -572,17 +644,12 @@ class Sam3InterfaceTest(unittest.TestCase):
         self.assertTrue(predictor.shutdown_called)
         self.assertIsNone(sam3._SESSION)
 
-    def test_predict_frame_rejects_mismatched_offsets_length(self):
+    def test_predict_frame_rejects_mismatched_prompt_count(self):
         self.create_session()
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
 
-        with self.assertRaisesRegex(ValueError, "offsets"):
-            sam3.predict_frame(FakeSam3Input(
-                [np.zeros((8, 8, 3), dtype=np.uint8)],
-                [0],
-                [],
-                [FakeScale()],
-                [[]],
-            ))
+        with self.assertRaisesRegex(ValueError, "prompts_per_image"):
+            sam3.predict_frame(FakeSam3Input([image], [0], [[], []]))
 
 
 if __name__ == "__main__":
