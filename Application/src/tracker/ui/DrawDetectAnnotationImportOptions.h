@@ -10,6 +10,8 @@ struct DrawDetectAnnotationImportOptions {
 
 public:
     DrawDetectAnnotationImportOptions();
+    DrawDetectAnnotationImportOptions(const DrawDetectAnnotationImportOptions&) = delete;
+    DrawDetectAnnotationImportOptions& operator=(const DrawDetectAnnotationImportOptions&) = delete;
     ~DrawDetectAnnotationImportOptions();
     void draw(DrawStructure&);
 };
