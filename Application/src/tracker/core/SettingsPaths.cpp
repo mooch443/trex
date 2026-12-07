@@ -88,7 +88,7 @@ static std::optional<VideoInfo> retrieve_video_info(
 
             return VideoInfo{
                 .base = source,
-                .mp4_source = resolved.value_or({}),
+                .mp4_source = resolved.value_or(file::PathArray{}),
                 .resolution = Size2(video.size()),
                 .framerate = video.framerate(),
                 .finite = true,

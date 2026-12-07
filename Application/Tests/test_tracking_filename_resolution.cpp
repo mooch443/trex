@@ -273,7 +273,7 @@ protected:
         const auto pv = file::PathArray::from_file(recording.add_extension("pv")).resolve_if();
         const Configuration values{.values = settings_map(pv)};
         const auto resolved = settings::resolve_video_source(values);
-        EXPECT_EQ(resolved.value_or({}), file::PathArray::from_file(movie));
+        EXPECT_EQ(resolved.value_or(file::PathArray{}), file::PathArray::from_file(movie));
         ASSERT_TRUE(resolved.has_value()) << resolved.error();
     }
 };
@@ -344,7 +344,7 @@ TEST_F(VideoSourceResolutionTest, BasicBehaviorMovedLocation) {
     const auto expect_source = [&](const file::Path& expected) {
         SCOPED_TRACE(expected.str());
         const auto resolved = settings::resolve_video_source(values);
-        EXPECT_EQ(resolved.value_or({}), file::PathArray::from_file(expected));
+        EXPECT_EQ(resolved.value_or(file::PathArray{}), file::PathArray::from_file(expected));
         ASSERT_TRUE(resolved.has_value()) << resolved.error();
     };
 
