@@ -223,8 +223,8 @@ namespace yolo {
 bool is_valid_default_model(const std::string&);
 
 /// Resolves the detection model from the supplied snapshot or within a global settings read.
-cmn::file::Path current_detect_model_path(const cmn::sprite::Map* source = nullptr);
-cmn::file::Path current_region_model_path(const cmn::sprite::Map* = nullptr);
+cmn::file::Path current_detect_model_path(const cmn::Configuration* source = nullptr);
+cmn::file::Path current_region_model_path(const cmn::Configuration* = nullptr);
 std::vector<cmn::file::Path> detect_model_candidates(cmn::file::Path detect_model);
 bool valid_model(const cmn::file::Path&, const cmn::file::FilesystemInterface& = cmn::file::RealFilesystem{});
 bool is_default_model(const cmn::file::Path&);

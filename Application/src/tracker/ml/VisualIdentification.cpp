@@ -296,10 +296,10 @@ static bool loadable_weights_at(const file::Path& path) {
 
 static file::Path find_weights(const file::Path& requested, bool (*available)(const file::Path&)) {
     return GlobalSettings::read([&](const Configuration& config) {
-        const auto input = file::DataLocation::parse("input", requested, &config.values);
+        const auto input = file::DataLocation::parse("input", requested, &config);
         if(requested.is_absolute() || available(input))
             return input;
-        const auto output = file::DataLocation::parse("output", requested, &config.values);
+        const auto output = file::DataLocation::parse("output", requested, &config);
         return available(output) ? output : requested;
     });
 }

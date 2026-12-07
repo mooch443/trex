@@ -666,7 +666,7 @@
                     },
                     {
                         "type":"condition",
-                        "var":"{&&:{valid_detection_model}:{valid_conversion_source}:{not:{checks_running}}}",
+                        "var":"{&&:{valid_detection_model}:{valid_conversion_source}:{not:{conversion_destination_mismatch}}:{not:{checks_running}}}",
                         "then":{
                             "type":"button",
                             "text":"Convert <sym>⮞</sym>",
@@ -683,7 +683,7 @@
                         "else":{
                             "type":"button",
                             "text":"{if:{checks_running}:{animation}:<orange><sym>⚠</sym></orange>}",
-                            "tooltip":"{if:{checks_running}:'Wait for the input and detection checks to finish before converting.':{if:{valid_conversion_source}:The detection model <key><c>{global.detect_model}</c></key> could not be used. Choose a valid model in Detection.:{if:{bool:{global.source}}:The selected input <gray><c>{global.source}</c></gray> could not be used for conversion. Restore the original input or update the source in Locations. For a PV file, update <c>meta_source_path</c>.:'Choose an input in Locations before converting.'}}{if:{valid_pv_file}:' You can still open the existing PV at '<gray><c>{existing_pv_file}</c></gray> with Track.:''}}",
+                            "tooltip":"{if:{checks_running}:'Wait for the input and detection checks to finish before converting.':{if:{conversion_destination_mismatch}:The selected PV is <gray><c>{existing_pv_file}</c></gray>.\nConversion would write <gray><c>{resulting_path}.pv</c></gray>. Match the output location to the selected PV to reconvert it, or open the original video file directly.:{if:{valid_conversion_source}:The detection model <key><c>{global.detect_model}</c></key> could not be used. Choose a valid model in Detection.:{if:{bool:{global.source}}:The selected input <gray><c>{global.source}</c></gray> could not be used for conversion. Restore the original input or update the source in Locations. For a PV file, update <c>meta_source_path</c>.:'Choose an input in Locations before converting.'}}}{if:{valid_pv_file}:' You can still <b>Track</b>.':''}}",
                             "fill":[40,40,40,120],
                             "line":[100,100,100,150],
                             "color":[100,100,100],

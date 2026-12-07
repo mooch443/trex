@@ -941,7 +941,7 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
         if(source.empty_or_invalid() || settings::is_camera_source(source))
             return {};
 
-        const auto files = file::DataLocation::parse("input", source, &config.values);
+        const auto files = file::DataLocation::parse("input", source, &config);
         if(not files.has_single_match() || not files[0].is_regular())
             return {};
 

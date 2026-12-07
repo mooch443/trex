@@ -1342,14 +1342,39 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         //config.set_print_by_default(old);
     }
 
-    std::string Config::to_settings() const {
+    void make_ready_for_export(sprite::Map& config, const ExtendableVector& exclude) {
+        if(not file::DataLocation::is_registered_for_arrays("project"))
+            return; /// TODO: silent return for now, lets see if we need a throw here instead
+        for(auto key : project_relative_keys) {
+            if(exclude.contains(key))
+                continue;
+            if(config.has(key))
+            {
+                config[key] = file::DataLocation::parse("project", config.at(key).value<file::PathArray>());
+            }
+        }
+    }
+
+    std::string to_settings(const Config& config) {
+        sprite::Map output;
+        config.write_to(output);
+        default_config::make_ready_for_export(output);
+        
         std::stringstream ss;
-        for (auto& [key, value] : map) {
-            ss << key << " = " << value->valueString() << "\n";
+        for (auto key : output.keys()) {
+            auto value = output.at(key);
+            
+            if(contains(project_relative_keys, key)
+               && file::DataLocation::is_registered_for_arrays("project"))
+            {
+                const auto stored = file::DataLocation::parse("project", value->value<file::PathArray>());
+                ss << key << " = " << stored.toStr() << "\n";
+            } else
+                ss << key << " = " << value->valueString() << "\n";
         }
         return ss.str();
     }
-    void Config::write_to(sprite::Map& other) {
+    void Config::write_to(sprite::Map& other) const {
         for (auto& [key, value] : this->map) {
             value->copy_to(other);
         }
@@ -1588,57 +1613,24 @@ inline bool isRunningInAppBundle() {
 }
 #endif
     
-    /// Canonicalizes directory traversal when possible while preserving the final filename.
+    /// Resolve whole dot components without following directory or filename symlinks.
     file::Path resolve_relative_path(const file::Path& path) {
-        static constexpr auto same_folder_pattern = []() -> std::string_view {
-            if constexpr(file::Path::os_sep() == '\\') {
-                return "\\.\\";
-            } else {
-                return "/./";
-            }
-        }();
-        
-        static constexpr auto same_folder_prefix = []() -> std::string_view {
-            if constexpr(file::Path::os_sep() == '\\') {
-                return ".\\";
-            } else {
-                return "./";
-            }
-        }();
-        
-        if(path.empty())
-            return {};
-        
-        if(is_in(path.str(), "..", ".")) {
-            return path.absolute().canonical().value_or(path);
-        }
-        
-        /// shortcut technically covered by the next one
-        if(is_in(path.filename(), "..", ".")) {
-            return path.absolute().canonical().value_or(path);
-        }
-        
-        if(path.str().find(same_folder_pattern) == std::string::npos
-           && not utils::beginsWith(path.str(), same_folder_prefix)
-           && path.str().find("..") == std::string::npos)
-        {
+        if(path.str().find('.') == std::string::npos)
             return path;
+        const auto components = path.split();
+        if(not contains(components, ".") && not contains(components, ".."))
+            return path;
+        if(not path.is_absolute()) {
+            const auto absolute = path.absolute();
+            return absolute.lexically_normal().value_or(absolute);
         }
-        
-        const auto parent = path.remove_filename();
-        const auto components = utils::split(std::string_view(parent.str()), file::Path::os_sep());
-        if(contains(components, std::string_view(".."))
-           || contains(components, std::string_view("."))
-           )
-        {
-            if(auto resolved = parent.absolute().canonical())
-                return *resolved / path.filename();
-        }
-        return path;
+        if(auto normalized = path.lexically_normal())
+            return *normalized;
+        return path.absolute();
     }
 
     void register_default_locations() {
-        file::DataLocation::register_path("app", [](const sprite::Map& map, file::Path path) -> file::Path {
+        file::DataLocation::register_path("app", [](const Configuration& map, file::Path path) -> file::Path {
             if(path.is_absolute())
                 return resolve_relative_path(path);
 
@@ -1656,7 +1648,7 @@ inline bool isRunningInAppBundle() {
             return resolve_relative_path(path.empty() ? wd : wd / path);
         });
         
-        file::DataLocation::register_path("default.settings", [](const sprite::Map& map, file::Path) -> file::Path {
+        file::DataLocation::register_path("default.settings", [](const Configuration& map, file::Path) -> file::Path {
             auto settings_file = file::DataLocation::parse("app", "default.settings", &map);
             if(settings_file.empty())
                 throw U_EXCEPTION("settings_file is an empty string.");
@@ -1664,7 +1656,7 @@ inline bool isRunningInAppBundle() {
             return settings_file;
         });
         
-        file::DataLocation::register_path("settings", [](const sprite::Map& map, file::Path path) -> file::Path {
+        file::DataLocation::register_path("settings", [](const Configuration& map, file::Path path) -> file::Path {
             if(path.empty())
                 path = map.at("settings_file").value<Path>();
             if(path.empty()) {
@@ -1697,7 +1689,7 @@ inline bool isRunningInAppBundle() {
             }
         });
         
-        file::DataLocation::register_path("output_settings", [](const sprite::Map& map, file::Path) -> file::Path {
+        file::DataLocation::register_path("output_settings", [](const Configuration& map, file::Path) -> file::Path {
             file::Path settings_file = map.at("filename").value<file::Filename>().path();
             if(settings_file.empty())
                 throw U_EXCEPTION("settings_file is an empty string.");
@@ -1708,7 +1700,7 @@ inline bool isRunningInAppBundle() {
             return file::DataLocation::parse("output", settings_file, &map);
         });
         
-        file::DataLocation::register_path("backup_settings", [](const sprite::Map& map, file::Path) -> file::Path {
+        file::DataLocation::register_path("backup_settings", [](const Configuration& map, file::Path) -> file::Path {
             file::Path settings_file(map.at("filename").value<file::Filename>().path());
             if(settings_file.empty())
                 throw U_EXCEPTION("settings_file (and like filename) is an empty string.");
@@ -1719,13 +1711,66 @@ inline bool isRunningInAppBundle() {
             return file::DataLocation::parse("output", "backup", &map) / settings_file;
         });
         
-        file::DataLocation::register_path("input", [](const sprite::Map&, file::Path filename) -> file::Path {
+        file::DataLocation::register_path("screen_recordings", [](const Configuration& map, file::Path) -> file::Path {
+            auto filename = READ_SETTING(filename, file::Filename).path();
+            if(filename.has_extension("pv"))
+                filename = filename.remove_extension();
+            return file::DataLocation::parse("output", file::Path("clips") / filename, &map);
+        });
+        
+        file::DataLocation::register_path("input", [](const Configuration&, file::Path filename) -> file::Path {
             if(filename.empty())
                 return {};
             return resolve_relative_path(file::from_launch_dir(filename));
         });
         
-        file::DataLocation::register_path("output", [](const sprite::Map& map, file::Path filename) -> file::Path {
+        file::DataLocation::register_path("project", [](const Configuration&map, file::Path filename) -> file::Path {
+            if(filename.empty())
+                return {};
+            const auto abs = resolve_relative_path(file::from_launch_dir(filename));
+            const auto stored = file::DataLocation::parse("project", file::PathArray::from_file(abs), &map);
+            return stored[0];
+        });
+
+        file::DataLocation::register_paths("project", [](const Configuration&map, const file::PathArray& source) -> file::PathArray {
+            if(source.empty_or_invalid() || settings::is_camera_source(source))
+                return source;
+            
+            /// the pv file will be in the output folder unless its directly selected by source.
+            /// so any related files will need to be resolved there as the "old" project folder.
+            file::Path base;
+            if(map.opened_pv.has_value()
+               && not map.opened_pv->remove_filename().empty())
+            {
+                base = map.opened_pv->remove_filename();
+                
+            } else {
+                /// for some reason we do not have the `opened_pv` set. slightly weird, but try to recover.
+                auto original_source = map.value_with_default("source", file::PathArray{}).resolve_if();
+                Print("* original source = ", original_source);
+                
+                if(original_source.has_single_match("pv")) {
+                    auto p = original_source[0].remove_filename();
+                    base = p;
+                } else {
+                    base = file::DataLocation::parse("output", "data", &map).remove_filename();
+                }
+            }
+            
+            // Looking up a child preserves the project's spelling even when its directory is a symlink.
+            //const auto base = file::DataLocation::parse("output", "data", &map).remove_filename();
+            if(base.is_absolute()) {
+                if(auto relative = file::lexically_relative(source, base, max_relative_levels)) {
+                    if(settings::is_camera_source(*relative))
+                        return file::PathArray::from_file(file::Path(*relative->expression()));
+                    return *relative;
+                }
+            }
+
+            return source;
+        });
+
+        file::DataLocation::register_path("output", [](const Configuration& map, file::Path filename) -> file::Path {
             if(filename.empty())
                 return {};
             
@@ -1807,6 +1852,18 @@ inline bool isRunningInAppBundle() {
             }
             
             return resolve_relative_path(filename);
+        });
+
+        file::DataLocation::register_paths("output", [](const Configuration& map, const file::PathArray& source) {
+            std::optional<file::PathArray> matches;
+            const auto& files = source.needs_resolving()
+                ? matches.emplace(source.resolved_at(file::DataLocation::parse("output", ".", &map)))
+                : source;
+            std::vector<file::Path> paths;
+            paths.reserve(files.size());
+            for(const auto& path : files)
+                paths.push_back(file::DataLocation::parse("output", path, &map));
+            return file::PathArray::from_files(std::move(paths));
         });
     }
 

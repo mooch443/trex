@@ -262,9 +262,14 @@ cmn::sprite::Map effective_pv_settings(const fs::path& pv_path, cmn::sprite::Map
     const ScopedCurrentPath current_path(application_dir);
     cmn::CommandLine::instance().add_setting("wd", application_dir.string());
 
-    // Reopen the original source with the output options used for conversion.
+    // A relative original movie path starts in the directory containing the PV.
+    cmn::Configuration recorded_project;
+    recorded_project.values["output_dir"] = base.remove_filename();
+    const auto original = cmn::file::PathArray::from_input(*video.header().source);
+    const auto source = cmn::settings::is_camera_source(original)
+        ? original : cmn::file::DataLocation::parse("output", original, &recorded_project);
     cmn::settings::load(cmn::settings::LoadContext{
-        .source = cmn::file::PathArray::from_input(*video.header().source),
+        .source = source,
         .filename = base.filename(),
         .task = ::default_config::TRexTask_t::track,
         .source_map = std::move(location),

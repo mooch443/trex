@@ -543,6 +543,7 @@ std::future<void> TrackingState::load_state(GUITaskQueue_t* gui, file::Path from
     auto pending = std::make_shared<StateOperationToken>();
     _load_state_pending = pending;
 
+    from = Output::TrackingResults::load_filename(std::move(from), tracker->recording_path());
     auto fn = [this, from, gui, pending = std::move(pending)]() {
         //bool before = analysis->is_paused();
         analysis->set_paused(true).get();
@@ -835,7 +836,7 @@ std::future<void> TrackingState::load_state(GUITaskQueue_t* gui, file::Path from
     };
     
     if(gui)
-        return gui->enqueue([this, fn = std::move(fn), force](auto, DrawStructure& graph){
+        return gui->enqueue([this, fn = std::move(fn), force, from](auto, DrawStructure& graph){
             if(force) {
                 addSafeTask("Loading results...", fn);
             } else {
@@ -844,7 +845,7 @@ std::future<void> TrackingState::load_state(GUITaskQueue_t* gui, file::Path from
                         addSafeTask("Loading results...", fn);
                     }
                     
-                }, "Are you sure you want to load results from <c><cyan>"+Output::TrackingResults::expected_filename().str()+"</cyan></c>?\nThis will discard any unsaved changes.", "Load results", "Yes", "Cancel");
+                }, "Are you sure you want to load results from <c><cyan>" + from.str() + "</cyan></c>?\nThis will discard any unsaved changes.", "Load results", "Yes", "Cancel");
             }
         });
     else

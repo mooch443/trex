@@ -106,6 +106,7 @@ int handle_opencv_opencl_support() {
 }
 
 int main(int argc, char** argv) try {
+    CommandLine::use_utf8_process_arguments(argc, argv);
 #ifdef NDEBUG
     cv::utils::logging::setLogLevel(cv::utils::logging::LogLevel::LOG_LEVEL_ERROR);
 #endif
@@ -283,8 +284,8 @@ int main(int argc, char** argv) try {
     be_quiet = GlobalSettings::is_runtime_quiet();
     set_runtime_quiet(be_quiet);
 
-    sprite::Map cmd_options;
-    cmd.load_settings(cmd_options);
+    Configuration cmd_options;
+    cmd.load_settings(cmd_options.values);
     auto cmd_settings = cmd.settings_keys();
 
     auto merge_videos = READ_SETTING(merge_videos, std::vector<file::Path>);
@@ -322,7 +323,7 @@ int main(int argc, char** argv) try {
             detect_type,
             track::detect::ObjectDetectionType_t
         ),
-        .source_map = cmd_options,
+        .source_map = cmd_options.values,
         .quiet = be_quiet
     });
     
@@ -392,16 +393,16 @@ int main(int argc, char** argv) try {
         };
 
         if(BOOL_SETTING(write_settings)) {
-            auto text = default_config::generate_delta_config(AccessLevelType::PUBLIC).to_settings();
+            auto text = default_config::to_settings(default_config::generate_delta_config(AccessLevelType::PUBLIC));
             auto filename = output_file("output_settings", {}).add_extension("auto");
 
             if(filename.exists() && !be_quiet)
                 Print("Overwriting file ", filename.str(), ".");
 
-            FILE* f = fopen(filename.str().c_str(), "wb");
+            auto f = filename.fopen("wb");
             if(f) {
-                fwrite(text.data(), 1, text.length(), f);
-                fclose(f);
+                f.write(text.data(), text.size());
+                f.reset();
 
                 if(!be_quiet)
                     Print("Written settings file ", filename.str(), ".");
@@ -550,14 +551,14 @@ int main(int argc, char** argv) try {
         if(GlobalSettings::has_value("output_fps")) {
             pv::Frame frame;
             const auto filename = output_file("output", "fps.csv");
-            FILE* f = fopen(filename.c_str(), "wb");
+            auto f = filename.fopen("wb");
             if(not f) {
                 FormatError("Cannot write ", filename, ".");
                 return 1;
             }
             std::string str = "time,tdelta\n";
 
-            fwrite(str.data(), 1, str.length(), f);
+            f.write(str.data(), str.size());
 
             Timer timer;
 
@@ -570,7 +571,7 @@ int main(int argc, char** argv) try {
 
                 std::string row = "" + timestamp_t(frame.timestamp()).toStr() + "," + (timestamp_t(frame.timestamp()) - prev_timestamp).toStr() + "\n";
 
-                fwrite(row.data(), 1, row.length(), f);
+                f.write(row.data(), row.size());
                 prev_timestamp = frame.timestamp();
 
                 if(i.get() % 1000 == 0) {
@@ -578,7 +579,7 @@ int main(int argc, char** argv) try {
                 }
             }
 
-            fclose(f);
+            f.reset();
 
             Print("Elapsed: ", timer.elapsed(), "s");
         }

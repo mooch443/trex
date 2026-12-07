@@ -2,6 +2,7 @@
 #include <misc/Path.h>
 #include <tracking/AnnotationExporter.h>
 #include <core/DetectionTypes.h>
+#include <core/SettingsPaths.h>
 #include <file/DataLocation.h>
 #include <gui/DrawStructure.h>
 #include <gui/DynamicGUI.h>
@@ -101,13 +102,6 @@ struct DrawAnnotationExportOptions::Data {
         return file::DataLocation::parse("output", folder);
     }
 
-    file::PathArray export_source() const {
-        auto meta_source = READ_SETTING(meta_source_path, file::PathArray);
-        if(not meta_source.empty_or_invalid())
-            return meta_source;
-        return READ_SETTING(source, file::PathArray);
-    }
-
     Options make_options(const AnnotationMap& map) const {
         Options options;
         options.format = _format;
@@ -116,7 +110,6 @@ struct DrawAnnotationExportOptions::Data {
         options.point_radii = READ_SETTING(detect_point_radii, std::map<int, float>);
         const auto image_size = READ_SETTING(individual_image_size, Size2);
         options.fallback_point_radius = 0.5f * std::max(image_size.width, image_size.height);
-        options.source = export_source();
         options.output_directory = output_directory();
         auto range = READ_SETTING(video_conversion_range, Range<long_t>);
         if(range.start >= 0)
@@ -221,7 +214,10 @@ struct DrawAnnotationExportOptions::Data {
                             auto folder = action.parameters.size() > 1 ? action.parameters.at(1) : std::string{};
                             if(parm == "meta_source_path") {
                                 const auto source = READ_SETTING(meta_source_path, file::PathArray);
-                                folder = file::find_parent(source).value_or(file::Path{}).str();
+                                if(not settings::is_camera_source(source)) {
+                                    const auto resolved = file::DataLocation::parse("output", source);
+                                    folder = file::find_parent(resolved).value_or(file::Path{}).str();
+                                }
                             }
                             if(not file::Path{folder}.is_folder())
                                 folder = {};
@@ -243,8 +239,9 @@ struct DrawAnnotationExportOptions::Data {
                     }),
                     ActionFunc("export", [this](const Action&) {
                         auto options = make_options(annotations());
+                        auto values = GlobalSettings::read([](const Configuration& config) { return config; });
 
-                        WorkProgress::add_queue("Exporting annotations...", [options]() {
+                        WorkProgress::add_queue("Exporting annotations...", [options = std::move(options), values = std::move(values), video = _video]() mutable {
                             auto show_error = [](std::string message) {
                                 SETTING(gui_show_annotation_export_options) = true;
 
@@ -258,6 +255,12 @@ struct DrawAnnotationExportOptions::Data {
                             };
 
                             try {
+                                const auto original = settings::resolve_video_source(values, video.get());
+                                const auto requested = values.at("meta_source_path").value<file::PathArray>();
+                                if(not original && not requested.empty_or_invalid() && not settings::is_camera_source(requested))
+                                    throw std::runtime_error(original.error());
+                                options.source = original && not settings::is_camera_source(*original)
+                                    ? *original : values.at("source").value<file::PathArray>();
                                 auto summary = export_dataset(options);
                                 Print("Exported annotation dataset to ", summary.output_directory, ".");
                                 SETTING(gui_show_annotation_export_options) = false;

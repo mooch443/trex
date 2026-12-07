@@ -2525,7 +2525,7 @@ void Individual::clear_recognition() {
     average_processed_tracklet.clear();
 }
 
-void log(FILE* f, const char* cmd, ...) {
+void log(file::FilePtr& f, const char* cmd, ...) {
     UNUSED(f);
     UNUSED(cmd);
 #if !defined(NDEBUG) && false
@@ -2540,7 +2540,7 @@ void log(FILE* f, const char* cmd, ...) {
     va_end(args);
     
     output += "\n";
-    fwrite(output.c_str(), sizeof(char), output.length(), f);
+    f.write(output.data(), output.size());
 #endif
 }
 
@@ -2698,12 +2698,12 @@ void Individual::calculate_average_tracklet_id(const Tracker& tracker) {
     
     std::map<FrameRange, std::set<long_t>> splits;
 /*#ifndef NDEBUG
-    std::string file = identity().name()+".log";
-    FILE* f = fopen(file.c_str(), "wb");
+    const file::Path file(identity().name()+".log");
+    auto f = file.fopen("wb");
     if(!f)
        FormatError("Cannot open file ", file," for writing ('",identity(),"')");
 #else*/
-    FILE* f = nullptr;
+    file::FilePtr f;
 //#endif
     
     // anything thats below 2 seconds + at least 10% more with a different id, is considered lame and unimportant
@@ -2737,8 +2737,7 @@ void Individual::calculate_average_tracklet_id(const Tracker& tracker) {
         }
     }
     
-    if(f)
-        fclose(f);
+    f.reset();
     
     if(!splits.empty()) {
         auto str = Meta::toStr(splits);

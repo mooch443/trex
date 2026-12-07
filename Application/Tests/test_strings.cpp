@@ -2061,12 +2061,14 @@ TEST(ConversionTest, FoiInfoSupportsRuntimeLookupAndJsonSerialization) {
 TEST(ConversionTest, VideoInfoSerializesAllFields) {
     const std::vector<file::Path> source{"recording-1.mp4", "recording-2.mp4"};
     const VideoInfo info{
-        .base = file::PathArray::from_files(source),
+        .base = file::PathArray::from_file("shoal.pv"),
+        .mp4_source = file::PathArray::from_files(source),
         .resolution = Size2(640, 480),
         .framerate = 25,
         .finite = true,
         .length = 120_f,
-        .current_frame_index = 7_f
+        .current_frame_index = 7_f,
+        .relative_to_recorded_project = file::PathArray::from_expression("../media/recording-%d.mp4")
     };
 
     const auto serialized = glz::write_json(info);
@@ -2076,12 +2078,18 @@ TEST(ConversionTest, VideoInfoSerializesAllFields) {
 
     for(const auto& json : {info.to_json(), reflected}) {
         const auto& fields = json.get_object();
-        ASSERT_EQ(fields.size(), 6u);
+        ASSERT_EQ(fields.size(), 8u);
         ASSERT_TRUE(fields.at("base").is_array());
         const auto& base = fields.at("base").get_array();
-        ASSERT_EQ(base.size(), source.size());
-        EXPECT_EQ(base[0].get_string(), source[0].str());
-        EXPECT_EQ(base[1].get_string(), source[1].str());
+        ASSERT_EQ(base.size(), 1u);
+        EXPECT_EQ(base.front().get_string(), "shoal.pv");
+        ASSERT_TRUE(fields.at("mp4_source").is_array());
+        const auto& original = fields.at("mp4_source").get_array();
+        ASSERT_EQ(original.size(), source.size());
+        EXPECT_EQ(original[0].get_string(), source[0].str());
+        EXPECT_EQ(original[1].get_string(), source[1].str());
+        ASSERT_TRUE(fields.at("relative_to_recorded_project").is_string());
+        EXPECT_EQ(fields.at("relative_to_recorded_project").get_string(), "../media/recording-%d.mp4");
         const auto& resolution = fields.at("resolution").get_array();
         ASSERT_EQ(resolution.size(), 2u);
         EXPECT_DOUBLE_EQ(resolution[0].get_number(), 640);
@@ -2102,7 +2110,10 @@ TEST(ConversionTest, VideoInfoPreservesInvalidFrames) {
 
     for(const auto& json : {info.to_json(), reflected}) {
         const auto& fields = json.get_object();
-        ASSERT_EQ(fields.size(), 6u);
+        ASSERT_EQ(fields.size(), 8u);
+        EXPECT_TRUE(fields.at("relative_to_recorded_project").is_null());
+        ASSERT_TRUE(fields.at("mp4_source").is_array());
+        EXPECT_TRUE(fields.at("mp4_source").get_array().empty());
         EXPECT_TRUE(fields.at("length").is_null());
         EXPECT_TRUE(fields.at("current_frame_index").is_null());
         EXPECT_DOUBLE_EQ(fields.at("framerate").get_number(), 0);

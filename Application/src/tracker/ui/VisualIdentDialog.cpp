@@ -563,11 +563,10 @@ void VIController::auto_quit(GUITaskQueue_t* gui) {
             
             Print("Writing ",path.str()," meta file instead of .results");
             
-            auto f = fopen(path.str().c_str(), "wb");
+            auto f = path.fopen("wb");
             if(f) {
                 auto str = READ_SETTING(cmd_line, std::string)+"\n";
-                fwrite(str.data(), sizeof(uchar), str.length(), f);
-                fclose(f);
+                f.write(str.data(), str.size());
             } else
                 Print("Cannot write ",path.str()," meta file.");
         }

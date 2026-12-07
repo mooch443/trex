@@ -237,7 +237,9 @@ namespace Output {
         TrackingResults(std::shared_ptr<Tracker> tracker) : _tracker(std::move(tracker)) {}
         
         static Path expected_filename();
-        static Path expected_filename(const cmn::sprite::Map&);
+        static Path expected_filename(const cmn::Configuration&);
+        /// Prefer the requested results path, then look beside the recording.
+        static Path load_filename(Path filename, const Path& recording, bool quiet = true);
         
         void save(std::function<void(const std::string&, float, const std::string&)> = [](auto&, float, auto&){}, Path filename = Path(), const std::vector<std::string>& exclude_settings = {}) const;
         ResultsFormat::Header load(std::function<void(const std::string&, float, const std::string&)> = [](auto&, float, auto&){}, Path filename = Path());

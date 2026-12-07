@@ -4,6 +4,9 @@
 			"same_folder":"{equal:{source_folder}:{folder:{output_name}}}",
 			"same_parent":"{equal:{source_folder}:{folder:{folder:{output_name}}}}",
 			"indent":"{if:{same_parent}:'   ':''}",
+			"data_directory":"{if:{equal:{global.data_prefix}:''}:{output}:{output:{global.data_prefix}}}",
+			"data_in_project":"{equal:{folder:{data_directory}}:{folder:{output_name}}}",
+			"data_file":"{output_base}_{global.individual_prefix}[i].{global.output_format}",
 			"movie_in_sub":"{&&:{equal:{folder:{global.save_raw_movie_path}}:{folder:{output_name}}}:{global.save_raw_movie}}",
 			"movie_elsewhere":"{&&:{global.save_raw_movie}:{not:{movie_in_sub}}}",
 			
@@ -243,7 +246,7 @@
 			"origin":[0,0],
 			"font":{"size":0.5},
 			"color":[255,255,255],
-			"text":"<h4>Preview of the resulting folder structure</h4>\n{if:{||:{same_folder}:{same_parent}}:\"<sym>🗁</sym> {shorten:{source_folder}:70}{if:{not:{same_folder}}:\n   <sym>⮡ 🎞</sym> <nr>{source_name}</nr> <key>(source)</key>:''}\n{indent}\":\"<sym>🗁</sym> {shorten:{source_folder}:70}\n   <sym>⮡ 🎞</sym> <nr>{source_name}</nr> <key>(source)</key>\n\"}{if:{not:{same_folder}}:{if:{same_parent}:<sym>⮡ 🗁</sym>:<sym>🗁</sym>} {if:{same_parent}:{filename:{folder:{output_name}}} <key>(output_prefix)</key>:{folder:{output_name}}} <key>(output_dir)</key>\n:''}   {indent}<sym>⮡ 🗁</sym> {global.data_prefix} <key>(data_prefix)</key>\n     {indent}<sym>⮡ 🗎</sym> {output_base}_{global.individual_prefix}[i].npz\n     {indent}<sym>⮡ 🗎</sym> <sym>...</sym>\n   {indent}<sym>⮡ 🗎</sym> {output_base}.pv\n   {indent}<sym>⮡ 🗎</sym> {output_base}.settings\n   {indent}<sym>⮡ 🗎</sym> {output_base}.results{if:{movie_in_sub}:\n   {indent}<sym>⮡ 🗎</sym> {shorten:{{filename:{global.save_raw_movie_path}}}:55}:''}{if:{same_folder}:\n   {indent}<sym>⮡ 🎞</sym> <nr>{source_name}</nr> <key>(source)</key>\n:''}{if:{movie_elsewhere}:\n<sym>🗁</sym> {folder:{global.save_raw_movie_path}}\n   <sym>⮡ 🎞</sym> {filename:{global.save_raw_movie_path}}:''}"
+			"text":"<h4>Preview of the resulting folder structure</h4>\n{if:{||:{same_folder}:{same_parent}}:\"<sym>🗁</sym> {shorten:{source_folder}:70}{if:{not:{same_folder}}:\n   <sym>⮡ 🎞</sym> <nr>{source_name}</nr> <key>(source)</key>:''}\n{indent}\":\"<sym>🗁</sym> {shorten:{source_folder}:70}\n   <sym>⮡ 🎞</sym> <nr>{source_name}</nr> <key>(source)</key>\n\"}{if:{not:{same_folder}}:{if:{same_parent}:<sym>⮡ 🗁</sym>:<sym>🗁</sym>} {if:{same_parent}:{filename:{folder:{output_name}}} <key>(output_prefix)</key>:{folder:{output_name}}} <key>(output_dir)</key>\n:''}{if:{data_in_project}:   {indent}<sym>⮡ 🗁</sym> {filename:{data_directory}} <key>(data_prefix)</key>\n     {indent}<sym>⮡ 🗎</sym> {data_file}\n     {indent}<sym>⮡ 🗎</sym> <sym>...</sym>\n:''}   {indent}<sym>⮡ 🗎</sym> {output_base}.pv\n   {indent}<sym>⮡ 🗎</sym> {output_base}.settings\n   {indent}<sym>⮡ 🗎</sym> {output_base}.results{if:{movie_in_sub}:\n   {indent}<sym>⮡ 🗎</sym> {shorten:{{filename:{global.save_raw_movie_path}}}:55}:''}{if:{same_folder}:\n   {indent}<sym>⮡ 🎞</sym> <nr>{source_name}</nr> <key>(source)</key>\n:''}{if:{not:{data_in_project}}:\n<sym>🗁</sym> {data_directory} <key>(data_prefix)</key>\n   <sym>⮡ 🗎</sym> {data_file}:''}{if:{movie_elsewhere}:\n<sym>🗁</sym> {folder:{global.save_raw_movie_path}}\n   <sym>⮡ 🎞</sym> {filename:{global.save_raw_movie_path}}:''}"
 		},
 		"else":{"type":"rect", "size":[0,0]}
 	},

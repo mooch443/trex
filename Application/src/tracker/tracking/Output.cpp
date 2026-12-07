@@ -1419,6 +1419,7 @@ namespace Output {
             sprite::Map settings;
             settings.set_print_by_default(false);
             default_config::generate_delta_config(AccessLevelType::LOAD, nullptr, true, _header.exclude_settings).write_to(settings);
+            default_config::make_ready_for_export(settings);
             write<std::string>(pv::settings_to_json(settings));
         }
         write<std::string>(READ_SETTING(cmd_line, std::string));
@@ -1529,11 +1530,11 @@ namespace Output {
     
     Path TrackingResults::expected_filename() {
         return GlobalSettings::read([](const Configuration& config) {
-            return expected_filename(config.values);
+            return expected_filename(config);
         });
     }
 
-    Path TrackingResults::expected_filename(const sprite::Map& map) {
+    Path TrackingResults::expected_filename(const Configuration& map) {
         const auto name = settings::choose_output_name(map);
         if(name.path().empty())
             return {};
@@ -1673,30 +1674,36 @@ FrameProperties CompatibilityFrameProperties::convert(Frame_t frame) const {
     return FrameProperties(frame, time, timestamp);
 }
     
-    ResultsFormat::Header TrackingResults::load(std::function<void(const std::string&, float, const std::string&)> update_progress, Path filename) {
-        Timer loading_timer;
-        
+    Path TrackingResults::load_filename(Path filename, const Path& recording, bool quiet) {
         if (filename.empty())
             filename = expected_filename();
-        else if (!filename.exists())
+        else if (!quiet && !filename.exists())
             FormatError("Cannot find ",filename.str()," as requested. Trying standard paths.");
 
         if(!filename.exists()) {
-            file::Path file = _tracker->recording_path().empty()
+            file::Path file = recording.empty()
                 ? READ_SETTING(filename, file::Filename).path()
-                : _tracker->recording_path();
+                : recording;
             file = file.has_extension("pv")
                     ? file.replace_extension("results")
                     : file.add_extension("results");
             
             //file = file::DataLocation::parse("input", filename.filename());
             if(file.is_regular()) {
-                FormatWarning("Not loading from the output folder, but from the input folder because ", filename," could not be found, but ",file," could.");
+                if(not quiet)
+                    FormatWarning("Not loading from the output folder, but from the input folder because ", filename," could not be found, but ",file," could.");
                 filename = file;
-            } else
+            } else if(not quiet)
                 prefixed_print("results", "Searched at ",file,", but also couldnt be found.");
         }
+        return filename;
+    }
+
+    ResultsFormat::Header TrackingResults::load(std::function<void(const std::string&, float, const std::string&)> update_progress, Path filename) {
+        Timer loading_timer;
         
+        filename = load_filename(std::move(filename), _tracker->recording_path(), false);
+
         bytes_per_second = samples = percent_read = 0;
         
         if(!GlobalSettings::is_runtime_quiet())

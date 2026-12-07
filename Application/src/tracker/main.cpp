@@ -146,7 +146,7 @@ TRexTask determineTaskType() {
         /// Try to see what a .pv file path would look like with our current settings, then
         /// we can see if it exists and open it if it does.
         /// Otherwise we'd have to convert again.
-        const auto pv = settings::resolve_recording_path(config.values, source);
+        const auto pv = settings::resolve_recording_path(config, source);
         
         /// if we have the pv file, open it for tracking, otherwise we will need to convert the source video file first
         /// but force tracking if we have a single pv file. dont try to turn it into a conversion task when this
@@ -691,6 +691,7 @@ std::string start_converting(std::future<void>& f) {
 }
 
 int main(int argc, char**argv) {
+    CommandLine::use_utf8_process_arguments(argc, argv);
 #ifdef NDEBUG
     cv::utils::logging::setLogLevel(cv::utils::logging::LogLevel::LOG_LEVEL_ERROR);
 #endif
@@ -875,7 +876,7 @@ int main(int argc, char**argv) {
             //Print("Python = ", py::get_instance());
             py::configure_runtime(
                 GlobalSettings::instance(),
-                file::DataLocation::instance(),
+                file::DataLocation::instance_or_throw(),
                 Python::get_instance(),
                 &buffers::TileBuffers::get(),
                 [](auto& name, auto& mat) {

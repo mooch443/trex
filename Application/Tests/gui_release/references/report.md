@@ -58,6 +58,7 @@ cases and subcases to pass; report failures and incomplete coverage separately.
 | GUI-12 | Quit | NOT_RUN | |
 | GUI-13a | Automatic raw-video startup without `-load` | NOT_RUN | Record both launches, the PV hash, and the reopened frame. |
 | GUI-13b | Automatic raw-video startup with `-load` | NOT_RUN | Record both launches, the PV hash, and the restored saved frame. |
+| GUI-14 | PV and results paths after changing the prefix | NOT_RUN | Record displayed paths, restored frames, and the corrupt-file error. |
 
 ## Action trace
 

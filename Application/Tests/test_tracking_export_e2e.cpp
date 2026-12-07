@@ -110,7 +110,7 @@ void reset_global_settings() {
 
     Python::configure_runtime(
         GlobalSettings::instance(),
-        file::DataLocation::instance(),
+        file::DataLocation::instance_or_throw(),
         Python::get_instance(),
         &test_tile_buffers(),
         [](auto& name, auto& mat) {
@@ -471,13 +471,13 @@ TEST(HeadlessTrackingExport, PoseVideoExportsKeypointsWithDefaultOutputFields) {
     reset_global_settings();
     // Keep local/installed default.settings out of this default-settings regression.
     file::DataLocation::replace_path("default.settings",
-        [path = file::Path((workspace.root / "default.settings").string())](const sprite::Map&, file::Path) {
+        [path = file::Path((workspace.root / "default.settings").string())](const Configuration&, file::Path) {
             return path;
         });
     struct RestoreDefaultSettingsPath {
         ~RestoreDefaultSettingsPath() {
             file::DataLocation::replace_path("default.settings",
-                [](const sprite::Map& map, file::Path) {
+                [](const Configuration& map, file::Path) {
                     return file::DataLocation::parse("app", "default.settings", &map);
                 });
         }

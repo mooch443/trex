@@ -143,7 +143,7 @@ file::Path resolve_path(const file::Path& base, const std::string& value) {
 }
 
 std::string filename_of(const file::Path& path) {
-    return std::filesystem::path(path.str()).filename().string();
+    return file::Path(std::filesystem::path(path).filename()).str();
 }
 
 // Mapping CSV image keys may be dataset-relative, absolute, or hand-written on
@@ -165,7 +165,7 @@ void add_mapping_key(std::vector<std::string>& keys, std::string key) {
 }
 
 std::string stem_of(const file::Path& path) {
-    return std::filesystem::path(path.str()).stem().string();
+    return file::Path(std::filesystem::path(path).stem()).str();
 }
 
 // Roboflow exports often append the original image extension and hash after
@@ -266,8 +266,8 @@ std::optional<InferredImageSource> infer_source_from_image_name(const file::Path
 
 std::string relative_to(const file::Path& path, const file::Path& root) {
     try {
-        auto rel = std::filesystem::relative(std::filesystem::path(path.str()), std::filesystem::path(root.str()));
-        return rel.string();
+        const auto rel = std::filesystem::relative(std::filesystem::path(path), std::filesystem::path(root));
+        return file::Path(rel).str();
     } catch(...) {
         return {};
     }
@@ -289,8 +289,7 @@ void collect_images_recursive(const file::Path& folder, std::vector<file::Path>&
 }
 
 file::Path label_path_for_image(const file::Path& image_path) {
-    auto fs_path = std::filesystem::path(image_path.str());
-    auto label_path = fs_path;
+    auto label_path = std::filesystem::path(image_path);
     label_path.replace_extension(".txt");
 
     std::vector<std::filesystem::path> parts;
@@ -303,11 +302,11 @@ file::Path label_path_for_image(const file::Path& image_path) {
             std::filesystem::path rebuilt;
             for(const auto& part : parts)
                 rebuilt /= part;
-            return file::Path(rebuilt.string());
+            return file::Path(rebuilt);
         }
     }
 
-    return file::Path(label_path.string());
+    return file::Path(label_path);
 }
 
 std::vector<file::Path> read_image_list(const file::Path& list_file, const file::Path& dataset_root) {
@@ -1060,7 +1059,7 @@ std::optional<std::vector<Annotation::Point_t>> coco_keypoints(const glz::generi
 }
 
 FrameIndexParseResult parse_source_index_from_image_stem(std::string_view input) {
-    auto stem = std::filesystem::path(std::string(input)).stem().string();
+    auto stem = stem_of(file::Path(input));
     if(stem.empty())
         stem = std::string(input);
 

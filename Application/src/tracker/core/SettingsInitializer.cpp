@@ -7,9 +7,7 @@
 #include <file/DataLocation.h>
 #include <core/TrackingSettings.h>
 #include <pv.h>
-#include <video/VideoSource.h>
 #include <file/ask_for_permission.h>
-#include <core/VideoInfo.h>
 
 using namespace track;
 using namespace default_config;
@@ -287,7 +285,7 @@ void LoadContext::init() {
     /// 3. load default.settings from app folder:
     /// -----------------------------------------
     if(auto default_path = file::DataLocation::parse(
-           "default.settings", {}, output_map ? &output_map->config.values : nullptr);
+           "default.settings", {}, output_map ? &output_map->config : nullptr);
        default_path.exists())
     {
         try {
@@ -362,13 +360,26 @@ void LoadContext::init_filename() {
     {
         requested_filename = file::Filename::fromStr(cmd_line.settings_keys().at("filename")).path();
     }
+    
+    /// ---------------------------------------------------------------------
+    /// 7. set the `output_dir` / `output_prefix` properties from parameters:
+    /// ---------------------------------------------------------------------
+    if(source_map.has("output_dir")) {
+        set_config_if_different("output_dir", source_map);
+    }
+    if(source_map.has("output_prefix")) {
+        set_config_if_different("output_prefix", source_map);
+    }
+    if(source_map.has("settings_file")) {
+        set_config_if_different("settings_file", source_map);
+    }
 
     if(not source.empty_or_invalid()) {
         /// we did get a source as function parameter,
         /// which means this is to be prioritized. set
         /// it in the target map
         const bool camera = is_camera_source(source);
-        auto resolved = camera ? source : file::DataLocation::parse("input", source, &combined.values);
+        auto resolved = camera ? source : file::DataLocation::parse("input", source, &combined);
         const bool has_files = not camera && not resolved.empty();
 
         // Keep an unmatched expression in settings so the source editor can show it.
@@ -388,18 +399,6 @@ void LoadContext::init_filename() {
         source = std::move(resolved);
     }
     
-    /// ---------------------------------------------------------------------
-    /// 7. set the `output_dir` / `output_prefix` properties from parameters:
-    /// ---------------------------------------------------------------------
-    if(source_map.has("output_dir")) {
-        set_config_if_different("output_dir", source_map);
-    }
-    if(source_map.has("output_prefix")) {
-        set_config_if_different("output_prefix", source_map);
-    }
-    if(source_map.has("settings_file")) {
-        set_config_if_different("settings_file", source_map);
-    }
     
     if(type.has_value()) {
         combined.values["detect_type"] = type;
@@ -422,231 +421,236 @@ void LoadContext::load_settings_from_source() {
     /// 10. load settings from the .pv if tracking mode
     /// -----------------------------------------------
     exclude_from_default = exclude;
+    
+    const auto path = resolve_recording_path(combined);
+    if(not path.is_regular()) {
+        combined.opened_pv.reset();
+        return;
+    }
+    
+    auto settings_file = file::DataLocation::parse("settings", {},  &combined);
+    if(not settings_file.exists()
+       && std::ranges::all_of(source_map.keys(), [](auto key) {
+           return is_in(key, "output_dir", "output_prefix", "settings_file");
+       }))
     {
-        const auto path = resolve_recording_path(combined.values);
-        if(path.is_regular()) {
-            auto settings_file = file::DataLocation::parse("settings", {},  &combined.values);
-            if(not settings_file.exists()
-               && std::ranges::all_of(source_map.keys(), [](auto key) {
-                   return is_in(key, "output_dir", "output_prefix", "settings_file");
-               }))
-            {
 #ifndef NDEBUG
-                G g(path.str(), quiet);
-                RAIIQuietRestore r{quiet, &combined};
+        G g(path.str(), quiet);
+        RAIIQuietRestore r{quiet, &combined};
 #endif
-                try {
-                    sprite::Map tmp;
-                    auto f = pv::File::Read(path);
-                    if(f.header().version < pv::Version::V_10) {
-                        /// we need to have a `detect_type` in order to set the
-                        /// correct task-defaults in the next step.
-                        ///
-                        /// since there was no other `detect_type` before
-                        /// **V_10** and there also was no type parameter to
-                        /// query, we set bg subtraction:
-                        tmp["detect_type"] = detect::ObjectDetectionType_t{ detect::ObjectDetectionType::background_subtraction };
-                        tmp["meta_encoding"] = f.header().encoding;
-                    }
-                    
-                    if(f.header().metadata.has_value()) {
-                        const auto& meta = f.header().metadata.value();
-                        sprite::parse_values(sprite::MapSource{ path }, tmp, meta, & combined.values,
-                                             exclude + (changed_model_manually
-                                                            ? ExtendableVector{exclude_automatic_for_models}
-                                                            : ExtendableVector{})
-                                             + exclude_external,
-                                             default_config::deprecations());
-                    }
-                    
-                    exclude_from_default += tmp.keys();
-                    //Print("// pv file keys = ", tmp.keys());
-                    
-                    for(auto &key : tmp.keys())
-                        set_config_if_different(key, tmp, true);
-                    
-                    /// if we are running a tracking task, we need to use the stuff from the pv file
-                    /// if we are in fact running one. otherwise, just set it if we dont have a detect_type
-                    /// set anywhere yet.
-                    if(not type.has_value()
-                        || task == TRexTask_t::track)
-                    {
-                        if(not tmp.has("detect_type"))
-                            throw RuntimeError("Expected to have detect_type setup in ", tmp," already, loading ",path,".");
-                        combined.values["detect_type"] = type = tmp.at("detect_type").value<detect::ObjectDetectionType_t>();
-                        set_config_if_different("detect_type", combined.values);
-                    }
-                    
-                    if(combined.values.value_with_default("meta_real_width", Float2_t(0)) == 0) {
-                        combined.values["meta_real_width"] = infer_meta_real_width_from(f, &combined.values);
-                        set_config_if_different("meta_real_width", combined.values);
-                    }
-                    
-                } catch(const std::exception& ex) {
-                    FormatWarning("Failed to execute settings stored inside ", path,": ",ex.what());
-                }
-                
-            } else {
-#ifndef NDEBUG
-                G g(path.str(), quiet);
-                RAIIQuietRestore r{quiet, &combined};
-#endif
-                try {
-                    sprite::Map tmp;
-                    if(not file::request_access(path.str())) {
-                        throw RuntimeError("Cannot open ", path,". Reason: no permission");
-                    }
-                    
-                    auto f = pv::File::Read(path);
-                    if(f.header().version < pv::Version::V_10) {
-                        /// we need to have a `detect_type` in order to set the
-                        /// correct task-defaults in the next step.
-                        ///
-                        /// since there was no other `detect_type` before
-                        /// **V_10** and there also was no type parameter to
-                        /// query, we set bg subtraction:
-                        tmp["detect_type"] = detect::ObjectDetectionType_t{ detect::ObjectDetectionType::background_subtraction };
-                        tmp["meta_encoding"] = f.header().encoding;
-                    }
-                    
-                    if(f.header().metadata.has_value()) {
-                        const auto& meta = f.header().metadata.value();
-                        sprite::parse_values(sprite::MapSource{ path },
-                                             tmp, meta, &combined.values,
-                                             exclude + (changed_model_manually
-                                                            ? ExtendableVector{exclude_automatic_for_models}
-                                                            : ExtendableVector{})
-                                             + exclude_external,
-                                             default_config::deprecations());
-                    }
-                    
-                    // List of fields to check and their default handlers
-                    const std::vector<std::string> fields_to_check = {
-                        "meta_encoding",
-                        "meta_source_path",
-                        "meta_video_size",
-                        "meta_real_width",
-                        "frame_rate",
-                        "cm_per_pixel",
-                        "detect_type",
-                        "detect_format",
-                        "detect_classes",
-                        "detect_keypoint_format"
-                    };
-                    
-#ifndef NDEBUG
-                    if(not quiet)
-                        Print("// Not loading all settings from ", path, " because the settings file ", settings_file, " exists. Checking only ", fields_to_check);
-#endif
-
-                    // Functions to compute default values when not available in tmp
-                    const std::unordered_map<std::string, std::function<const sprite::PropertyType*(sprite::Map&)>> compute_defaults = {
-                        {"meta_video_size", [&](auto& map) {
-                            map["meta_video_size"] = Size2(f.size());
-                            return &map.at("meta_video_size").get();
-                        }},
-                        {"meta_real_width", [&](auto& map) {
-                            map["meta_real_width"] = infer_meta_real_width_from(f, &combined.values);
-                            return &map.at("meta_real_width").get();
-                        }},
-                        {"cm_per_pixel", [&](auto& map) -> const sprite::PropertyType* {
-                            if(tmp.has("cm_per_pixel")) {
-                                tmp.at("cm_per_pixel").get().copy_to(map);
-                                return &map.at("cm_per_pixel").get();
-                            } else {
-                                if(not quiet)
-                                    FormatWarning("Source ", path, " does not have `cm_per_pixel`.");
-                            }
-                            return nullptr;
-                        }},
-                        {"detect_type", [&](auto& map) -> const sprite::PropertyType* {
-                            if (tmp.has("detect_type")
-                                && (task == TRexTask_t::track || not type.has_value()))
-                            {
-                                tmp.at("detect_type").get().copy_to(map);
-                                return &map.at("detect_type").get();
-                            }
-                            return nullptr;
-                        }},
-                        {"detect_classes", [&](auto& map) -> const sprite::PropertyType* {
-                            if (tmp.has("detect_classes"))
-                            {
-                                auto tmp_detect_classes = tmp.at("detect_classes").value<blob::MaybeObjectClass_t>();
-                                auto map_detect_classes = map.value_with_default("detect_classes", blob::MaybeObjectClass_t{});
-                                if(tmp_detect_classes
-                                   && not tmp_detect_classes->empty()
-                                   && (not map_detect_classes || map_detect_classes->empty()))
-                                {
-                                    tmp.at("detect_classes").get().copy_to(map);
-                                    return &map.at("detect_classes").get();
-                                }
-                            }
-                            return nullptr;
-                        }}
-                    };
-
-                    for (const auto& key : fields_to_check) {
-                        // Skip if the key is present in source_map
-                        if (source_map.has(key)) {
-                            //Print("* Skip checking ", key, " since it is in the source_map with ", source_map.at(key).get());
-                            continue;
-                        }
-
-                        // Get the default value for comparison
-                        const auto default_value =
-                                    current_defaults.has(key)
-                                                ? &current_defaults.at(key).get()
-                                                : nullptr;
-
-                        // Determine if we need to update the value
-                        // we need to update it if the default value has been changed,
-                        // or we dont have one.
-                        const bool needs_update = not default_value
-                            || (default_value
-                                && (not combined.values.has(key)
-                                    || combined.values.at(key).get() == *default_value));
-                        
-                        // we also need to check if we have a compute function for it
-                        if (compute_defaults.contains(key)) {
-                            sprite::Map t;
-                            auto p = compute_defaults.at(key)(t);
-                            
-                            if(p) {
-                                // Compute and set the default value if a handler exists
-                                //Print("* Checking ", key, " with computed defaults: ", *p);
-                                set_config_if_different(key, t);
-                                
-                            } else {
-                                /// otherwise we dont set anything, since its obviously
-                                /// not wanted.
-                            }
-                            
-                        } else if (needs_update) {
-                            if (tmp.has(key)) {
-                                // Copy value from tmp if available
-                                //Print("* Checking ", key, ": ", tmp.at(key).get(), " combined=", combined.map.at(key));
-                                tmp.at(key).get().copy_to(combined.values);
-                                set_config_if_different(key, combined.values);
-                                exclude_from_default.push_back(key);
-                            } else {
-                                //Print("* Key not checked ", key);
-                            }
-                            // No action needed if neither tmp has the key nor a compute function is defined
-                        } else {
-                            //Print("* Skip checking ", key, " with default value ", default_value ? default_value->valueString() : "<null>", " and combined ", combined.map.has(key) ? combined.map.at(key).get().valueString() : "<null>");
-                        }
-                    }
-                    
-                } catch(const std::exception& ex) {
-                    if(not quiet)
-                        FormatWarning("Failed to execute settings stored inside ", path,": ",ex.what());
-                }
+        try {
+            sprite::Map tmp;
+            auto f = pv::File::Read(path);
+            if(f.header().version < pv::Version::V_10) {
+                /// we need to have a `detect_type` in order to set the
+                /// correct task-defaults in the next step.
+                ///
+                /// since there was no other `detect_type` before
+                /// **V_10** and there also was no type parameter to
+                /// query, we set bg subtraction:
+                tmp["detect_type"] = detect::ObjectDetectionType_t{ detect::ObjectDetectionType::background_subtraction };
+                tmp["meta_encoding"] = f.header().encoding;
             }
+            
+            /// store what we are opening
+            combined.opened_pv = f.filename();
+            
+            if(f.header().metadata.has_value()) {
+                const auto& meta = f.header().metadata.value();
+                sprite::parse_values(sprite::MapSource{ path }, tmp, meta, & combined.values,
+                                     exclude + (changed_model_manually
+                                                    ? ExtendableVector{exclude_automatic_for_models}
+                                                    : ExtendableVector{})
+                                     + exclude_external,
+                                     default_config::deprecations());
+            }
+            
+            exclude_from_default += tmp.keys();
+            //Print("// pv file keys = ", tmp.keys());
+            
+            for(auto &key : tmp.keys())
+                set_config_if_different(key, tmp, true);
+            
+            /// if we are running a tracking task, we need to use the stuff from the pv file
+            /// if we are in fact running one. otherwise, just set it if we dont have a detect_type
+            /// set anywhere yet.
+            if(not type.has_value()
+                || task == TRexTask_t::track)
+            {
+                if(not tmp.has("detect_type"))
+                    throw RuntimeError("Expected to have detect_type setup in ", tmp," already, loading ",path,".");
+                combined.values["detect_type"] = type = tmp.at("detect_type").value<detect::ObjectDetectionType_t>();
+                set_config_if_different("detect_type", combined.values);
+            }
+            
+            if(combined.values.value_with_default("meta_real_width", Float2_t(0)) == 0) {
+                combined.values["meta_real_width"] = infer_meta_real_width_from(f, &combined);
+                set_config_if_different("meta_real_width", combined.values);
+            }
+            
+        } catch(const std::exception& ex) {
+            FormatWarning("Failed to execute settings stored inside ", path,": ",ex.what());
         }
         
-    } //else {
-        //Print("// Not loading settings from a potentially existing .pv file in tracking mode.");
-   // }
+    } else {
+#ifndef NDEBUG
+        G g(path.str(), quiet);
+        RAIIQuietRestore r{quiet, &combined};
+#endif
+        try {
+            sprite::Map tmp;
+            if(not file::request_access(path.str())) {
+                throw RuntimeError("Cannot open ", path,". Reason: no permission");
+            }
+            
+            auto f = pv::File::Read(path);
+            if(f.header().version < pv::Version::V_10) {
+                /// we need to have a `detect_type` in order to set the
+                /// correct task-defaults in the next step.
+                ///
+                /// since there was no other `detect_type` before
+                /// **V_10** and there also was no type parameter to
+                /// query, we set bg subtraction:
+                tmp["detect_type"] = detect::ObjectDetectionType_t{ detect::ObjectDetectionType::background_subtraction };
+                tmp["meta_encoding"] = f.header().encoding;
+            }
+            
+            /// store what we are opening
+            combined.opened_pv = f.filename();
+            
+            if(f.header().metadata.has_value()) {
+                const auto& meta = f.header().metadata.value();
+                sprite::parse_values(sprite::MapSource{ path },
+                                     tmp, meta, &combined.values,
+                                     exclude + (changed_model_manually
+                                                    ? ExtendableVector{exclude_automatic_for_models}
+                                                    : ExtendableVector{})
+                                     + exclude_external,
+                                     default_config::deprecations());
+            }
+            
+            // List of fields to check and their default handlers
+            const std::vector<std::string> fields_to_check = {
+                "meta_encoding",
+                "meta_source_path",
+                "meta_video_size",
+                "meta_real_width",
+                "frame_rate",
+                "cm_per_pixel",
+                "detect_type",
+                "detect_format",
+                "detect_classes",
+                "detect_keypoint_format"
+            };
+            
+#ifndef NDEBUG
+            if(not quiet)
+                Print("// Not loading all settings from ", path, " because the settings file ", settings_file, " exists. Checking only ", fields_to_check);
+#endif
+
+            // Functions to compute default values when not available in tmp
+            const std::unordered_map<std::string, std::function<const sprite::PropertyType*(sprite::Map&)>> compute_defaults = {
+                {"meta_video_size", [&](auto& map) {
+                    map["meta_video_size"] = Size2(f.size());
+                    return &map.at("meta_video_size").get();
+                }},
+                {"meta_real_width", [&](auto& map) {
+                    map["meta_real_width"] = infer_meta_real_width_from(f, &combined);
+                    return &map.at("meta_real_width").get();
+                }},
+                {"cm_per_pixel", [&](auto& map) -> const sprite::PropertyType* {
+                    if(tmp.has("cm_per_pixel")) {
+                        tmp.at("cm_per_pixel").get().copy_to(map);
+                        return &map.at("cm_per_pixel").get();
+                    } else {
+                        if(not quiet)
+                            FormatWarning("Source ", path, " does not have `cm_per_pixel`.");
+                    }
+                    return nullptr;
+                }},
+                {"detect_type", [&](auto& map) -> const sprite::PropertyType* {
+                    if (tmp.has("detect_type")
+                        && (task == TRexTask_t::track || not type.has_value()))
+                    {
+                        tmp.at("detect_type").get().copy_to(map);
+                        return &map.at("detect_type").get();
+                    }
+                    return nullptr;
+                }},
+                {"detect_classes", [&](auto& map) -> const sprite::PropertyType* {
+                    if (tmp.has("detect_classes"))
+                    {
+                        auto tmp_detect_classes = tmp.at("detect_classes").value<blob::MaybeObjectClass_t>();
+                        auto map_detect_classes = map.value_with_default("detect_classes", blob::MaybeObjectClass_t{});
+                        if(tmp_detect_classes
+                           && not tmp_detect_classes->empty()
+                           && (not map_detect_classes || map_detect_classes->empty()))
+                        {
+                            tmp.at("detect_classes").get().copy_to(map);
+                            return &map.at("detect_classes").get();
+                        }
+                    }
+                    return nullptr;
+                }}
+            };
+
+            for (const auto& key : fields_to_check) {
+                // Skip if the key is present in source_map
+                if (source_map.has(key)) {
+                    //Print("* Skip checking ", key, " since it is in the source_map with ", source_map.at(key).get());
+                    continue;
+                }
+
+                // Get the default value for comparison
+                const auto default_value =
+                            current_defaults.has(key)
+                                        ? &current_defaults.at(key).get()
+                                        : nullptr;
+
+                // Determine if we need to update the value
+                // we need to update it if the default value has been changed,
+                // or we dont have one.
+                const bool needs_update = not default_value
+                    || (default_value
+                        && (not combined.values.has(key)
+                            || combined.values.at(key).get() == *default_value));
+                
+                // we also need to check if we have a compute function for it
+                if (compute_defaults.contains(key)) {
+                    sprite::Map t;
+                    auto p = compute_defaults.at(key)(t);
+                    
+                    if(p) {
+                        // Compute and set the default value if a handler exists
+                        //Print("* Checking ", key, " with computed defaults: ", *p);
+                        set_config_if_different(key, t);
+                        
+                    } else {
+                        /// otherwise we dont set anything, since its obviously
+                        /// not wanted.
+                    }
+                    
+                } else if (needs_update) {
+                    if (tmp.has(key)) {
+                        // Copy value from tmp if available
+                        //Print("* Checking ", key, ": ", tmp.at(key).get(), " combined=", combined.map.at(key));
+                        tmp.at(key).get().copy_to(combined.values);
+                        set_config_if_different(key, combined.values);
+                        exclude_from_default.push_back(key);
+                    } else {
+                        //Print("* Key not checked ", key);
+                    }
+                    // No action needed if neither tmp has the key nor a compute function is defined
+                } else {
+                    //Print("* Skip checking ", key, " with default value ", default_value ? default_value->valueString() : "<null>", " and combined ", combined.map.has(key) ? combined.map.at(key).get().valueString() : "<null>");
+                }
+            }
+            
+        } catch(const std::exception& ex) {
+            if(not quiet)
+                FormatWarning("Failed to execute settings stored inside ", path,": ",ex.what());
+        }
+    }
 }
 
 void LoadContext::load_task_defaults() {
@@ -702,7 +706,7 @@ void LoadContext::load_settings_file() {
     /// --------------------------------------------
     /// 12. load the video settings (if they exist):
     /// --------------------------------------------
-    auto settings_file = file::DataLocation::parse("settings", {},  &combined.values);
+    auto settings_file = file::DataLocation::parse("settings", {},  &combined);
     if(settings_file.exists())
     {
 #ifndef NDEBUG
@@ -854,96 +858,40 @@ void LoadContext::load_gui_settings() {
     
 }
 
-std::optional<VideoInfo> retrieve_video_info(const file::PathArray& source, sprite::Map& values) {
-    try {
-        if(is_camera_source(source)) {
-            return VideoInfo{
-                .base = source,
-                .resolution = Size2(1920_F, 1080_F), /// TODO: just assuming this for now :(
-                .framerate = 24u,
-                .finite = false,
-                .length = Frame_t{}
-            };
-            
-        } else if(source.has_single_match("pv")) {
-            /// we are looking at a .pv file as input
-            //if(not quiet)
-            //    Print("Should have already loaded this?");
-            
-            /// if this errors out, we should skip... so we let it through
-            pv::File video(source.get_paths().front());
-            if(video.size().empty())
-                throw InvalidArgumentException("Invalid video size read from ", video.filename());
-            if(const auto& original = video.header().source;
-               original && not original->empty()
-               && values.at("meta_source_path").value<file::PathArray>().empty_or_invalid())
-            {
-                try {
-                    values["meta_source_path"] = file::PathArray::from_input(*original);
-                } catch(const std::exception& ex) {
-                    FormatWarning("Cannot read the original video source from ", video.filename(), ": ", ex.what());
-                }
-            }
-            //config.values["meta_video_size"] = Size2(video.size());
-            return VideoInfo{
-                .base = source,
-                .resolution = Size2(video.size()),
-                .framerate = video.framerate(),
-                .finite = true,
-                .length = video.length()
-            };
-            ///
-            
-        } else {
-            auto video_info = VideoSource::TestVideoSource(source);
-            if(not video_info)
-                return std::nullopt;
-            
-            Frame_t length = 0_f;
-            short frame_rate{0};
-            Size2 resolution;
-            for(auto &video : *video_info) {
-                length += video.N_frames;
-                if(frame_rate == 0) {
-                    frame_rate = video.frame_rate;
-                    resolution = video.resolution;
-                }
-            }
-            
-            //combined.values["meta_video_size"] = Size2(size);
-            return VideoInfo{
-                .base = source,
-                .resolution = resolution,
-                .framerate = frame_rate,
-                .finite = true,
-                .length = length
-            };
-        }
-        
-    } catch(...) {
-        return std::nullopt;
-    }
-}
-
 void LoadContext::estimate_meta_variables() {
     std::optional<VideoInfo> info;
     {
         auto source = combined.at("source").value<file::PathArray>();
         const bool camera = is_camera_source(source);
         if(not camera)
-            source = file::DataLocation::parse("input", source, &combined.values);
+            source = file::DataLocation::parse("input", source, &combined);
         if(video_source_error(source))
             return;
         if((camera || (not source.empty() && not source.has_single_match("pv"))) && task != TRexTask_t::convert) {
-            const auto recording = resolve_recording_path(combined.values, source);
+            const auto recording = resolve_recording_path(combined, source);
             if(recording.is_regular())
                 source = file::PathArray::from_file(recording);
         }
-        if((info = retrieve_video_info(source, combined.values))) {
+        if((info = retrieve_video_info(source))) {
 #ifndef NDEBUG
             if(not quiet)
                 Print("Retrieved video info for ", *info);
 #endif
+            if(info
+               && not info->base.needs_resolving()
+               && info->base.has_single_match("pv")
+               && not info->mp4_source.empty_or_invalid())
+            {
+                if(const auto& original = info->mp4_source;
+                   combined.values.at("meta_source_path").value<file::PathArray>().empty_or_invalid())
+                {
+                    try {
+                        combined.values["meta_source_path"] = file::PathArray(original);
+                    } catch(const std::exception& ex) {
+                        FormatWarning("Cannot read the original video source from ", original, ": ", ex.what());
+                    }
+                }
+            }
         } else if(not quiet) {
             if(not source.empty_or_invalid())
                 FormatWarning("Cannot retrieve video info for source ", source);
@@ -951,56 +899,27 @@ void LoadContext::estimate_meta_variables() {
     }
     
     if(auto original = combined.values.value_with_default("meta_source_path", file::PathArray{});
-       not original.empty_or_invalid() && not is_camera_source(original) && not source.resolves_to_empty())
+          not original.empty_or_invalid() 
+       && not is_camera_source(original) 
+       && not source.resolves_to_empty())
     {
-        const auto expression = original.expression();
-        std::vector tests{original};
-        if(expression || original.has_single_match()) {
-            const file::Path path = expression ? file::Path(*expression) : original[0];
-            const auto output = file::DataLocation::parse("output", path.is_absolute() ? file::Path(path.filename()) : path, &combined.values);
-            tests.push_back(expression ? file::PathArray::from_input(output.str()) : file::PathArray::from_files({output}));
-        }
-        
-        bool success = [&] {
-            for(const auto& test : tests) {
-                const auto input = file::DataLocation::parse("input", test, &combined.values);
-                if(input.any_files_are("pv"))
-                    continue;
-                auto video_test = VideoSource::TestVideoSource(input);
-                if(not video_test) {
-                    if(not test.empty_or_invalid())
-                        FormatWarning("meta_source_path(", test,") cannot be opened (failed test): ", no_quotes(video_test.error()));
-                    continue;
-                }
-                
-                try {
-                    VideoSource video(input);
-                    combined.values["meta_source_path"] = input;
-
-                    if(is_in(task, TRexTask_t::convert, TRexTask_t::none)
-                       && not info && (source.needs_resolving() || not source.any_files_are("pv"))) /// only replace invalid raw input
-                    {
-                        source = input;
-                        combined.values["source"] = source;
-                        set_config_if_different("source", combined.values);
-                    }
-
-                    return true;
-
-                } catch (...) {
-                    FormatWarning("meta_source_path(", test,") cannot be opened.");
-                }
+        if(auto resolved = resolve_video_source(combined, info);
+           resolved)
+        {
+            combined.values["meta_source_path"] = *resolved;
+            if(is_in(task, TRexTask_t::convert, TRexTask_t::none)
+               && not info && (source.needs_resolving() || not source.any_files_are("pv"))) /// only replace invalid raw input
+            {
+                source = *resolved;
+                combined.values["source"] = source;
+                set_config_if_different("source", combined.values);
             }
-            return false;
-        }();
-        
-        if(success) {
 #ifndef NDEBUG
             if(not quiet)
                 Print("// Successfully found meta_source_path at ", no_quotes(utils::ShortenText(combined.values["meta_source_path"].value<file::PathArray>().toStr(), 250)));
 #endif
-        } else if(not quiet && not original.empty_or_invalid()) {
-            FormatWarning("Was unable to find meta_source_path video, tried ", tests);
+        } else if(not quiet) {
+            FormatWarning(no_quotes(resolved.error()));
         }
     }
     
@@ -1037,7 +956,7 @@ void LoadContext::estimate_meta_variables() {
         cm_per_pixel.valid()
         && cm_per_pixel.value<Settings::cm_per_pixel_t>() == 0)
     {
-        combined.values["cm_per_pixel"] = infer_cm_per_pixel(&combined.values);
+        combined.values["cm_per_pixel"] = infer_cm_per_pixel(&combined);
     }
     
     const Float2_t tmp_cm_per_pixel = combined.at("cm_per_pixel").value<Settings::cm_per_pixel_t>();
@@ -1070,6 +989,18 @@ void LoadContext::finalize() {
     /// Restore quiet properties of the target map after we're done.
     /// But while we copy, set them to true... only if we're not directly writing to GlobalSettings.
     RAIIQuietRestore r{q, output_map ? &output_map->config : nullptr};
+    
+    if(not combined.opened_pv) {
+        combined.opened_pv = resolve_recording_path(combined);
+    }
+    
+    if(output_map) {
+        output_map->config.opened_pv = combined.opened_pv;
+    } else {
+        GlobalSettings::write([&](Configuration& config) {
+            config.opened_pv = combined.opened_pv;
+        });
+    }
 
     for(auto &key : keys) {
         try {
@@ -1371,7 +1302,8 @@ void load(LoadContext ctx) {
 
 void write_config(const pv::File* video, bool overwrite, const std::string& suffix) {
     auto filename = file::DataLocation::parse(suffix == "backup" ? "backup_settings" : "output_settings");
-    auto text = default_config::generate_delta_config(AccessLevelType::INIT, video).to_settings();
+    auto config = default_config::generate_delta_config(AccessLevelType::INIT, video);
+    auto text = to_settings(config);
     
     if(filename.exists() && !overwrite) {
         //if(not READ_SETTING_WITH_DEFAULT(quiet, false))
@@ -1383,10 +1315,9 @@ void write_config(const pv::File* video, bool overwrite, const std::string& suff
         
         FormatWarning("Saving current configuration to ",filename.absolute(), "...");
         
-        FILE *f = fopen(filename.str().c_str(), "wb");
+        auto f = filename.fopen("wb");
         if(f) {
-            fwrite(text.data(), 1, text.length(), f);
-            fclose(f);
+            f.write(text.data(), text.size());
         } else {
             FormatExcept("Cannot write file ",filename,".");
         }

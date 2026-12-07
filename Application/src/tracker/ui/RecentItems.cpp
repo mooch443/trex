@@ -80,10 +80,8 @@ std::string RecentItemJSON::toStr() const {
 }
 
 void RecentItemJSON::load() const {
-    auto options = _options;
-    auto source = options.value_with_default("source", file::PathArray{});
-    if(source.empty_or_invalid())
-        source = options.value_with_default("meta_source_path", file::PathArray{});
+    Configuration options{.values = _options};
+    auto source = options.values.value_with_default("source", file::PathArray{});
 
     const file::Path recording(name);
     auto directory = file::Path(output_dir);
@@ -98,14 +96,22 @@ void RecentItemJSON::load() const {
         if(prefix.empty())
             directory = parent;
     }
-    options["output_dir"] = directory;
-    options["output_prefix"] = file::RelativePath(output_prefix);
+    options.values["output_dir"] = directory;
+    options.values["output_prefix"] = file::RelativePath(output_prefix);
+
+    // Recover a missing selection for conversion, keeping unmatched input editable.
+    if(source.empty_or_invalid()) {
+        const auto original = options.values.value_with_default("meta_source_path", file::PathArray{});
+        const auto pv = file::DataLocation::parse("output", recording.add_extension("pv"), &options);
+        const auto info = pv.is_regular() ? settings::retrieve_video_info(file::PathArray::from_file(pv)) : std::nullopt;
+        source = settings::resolve_video_source(options, info).value_or(original);
+    }
 
     auto output_map = GlobalSettings::mutable_snapshot();
     settings::load(settings::LoadContext{
         .source = std::move(source),
-        .filename = filename.empty() ? options.value_with_default("filename", file::Filename{}).path() : file::Path(filename),
-        .source_map = std::move(options),
+        .filename = filename.empty() ? options.values.value_with_default("filename", file::Filename{}).path() : file::Path(filename),
+        .source_map = std::move(options.values),
         .output_map = output_map
     });
     output_map->apply();
@@ -116,21 +122,22 @@ void RecentItems::open(const file::PathArray& name, const sprite::Map& options) 
     //if (recent.has(name)) {
     //    return;
     //}
-    sprite::Map lookup = options;
+    Configuration lookup{.values = options};
     GlobalSettings::read([&](const Configuration& config) {
         for(const auto key : {"filename", "output_dir", "output_prefix", "settings_file", "meta_source_path"}) {
             if(not lookup.has(key))
-                config.at(key).get().copy_to(lookup);
+                config.at(key).get().copy_to(lookup.values);
         }
     });
     const auto source = settings::is_camera_source(name)
         ? name : file::DataLocation::parse("input", name, &lookup);
-    lookup["source"] = source;
+    lookup.values["source"] = source;
     const auto recording = settings::choose_output_name(lookup);
     if(recording.path().empty())
         return;
     const auto basename = file::DataLocation::parse("output", recording.path(), &lookup).remove_extension();
-    recent.add(basename.str(), lookup);
+    default_config::make_ready_for_export(lookup.values);
+    recent.add(basename.str(), lookup.values);
     recent.write();
 }
 
@@ -212,9 +219,9 @@ RecentItems RecentItems::read() {
                         continue;
                     
                     try {
-                        auto value = Meta::fromStr<std::string>(glz::write_json(v).value());
+                        auto value = glz::write_json(v).value();
                         if(key == "filename")
-                            value = file::Path(value).filename();
+                            value = Meta::toStr(file::Path::fromStr(value).filename());
                         GlobalSettings::read([&](const Configuration& config){
                             if(deprecations.correct_deprecation(k, value, &config.values, entry._options)) {
                                 /// we corrected a deprecation

@@ -2614,12 +2614,12 @@ void Tracker::update_consecutive(const CachedSettings& s, const set_of_individua
     
     
     template<typename... Args>
-    void log(FILE* f, const Args&... args) {
+    void log(file::FilePtr& f, const Args&... args) {
         std::string output = format<FormatterType::NONE>(args...);
         output += "\n";
         
         if(f)
-            fwrite(output.c_str(), sizeof(char), output.length(), f);
+            f.write(output.data(), output.size());
     }
     
     void Tracker::clear_tracklets_identities() {
@@ -2869,7 +2869,7 @@ void process_qr(Frame_t after_frame,
 
 struct AssignmentContext {
 #ifdef TREX_DEBUG_IDENTITIES
-    std::FILE* debugLog;
+    file::FilePtr& debugLog;
 #endif
     std::map<Idx_t, std::set<Range<Frame_t>>>& unassignedRanges;
     Settings::manual_splits_t& manualSplits;
@@ -2991,6 +2991,9 @@ void Tracker::set_vi_data(const decltype(_vi_predictions)& predictions) {
         } g;
         
         LockGuard guard(ro_t{}, "check_tracklets_identities_r");
+#ifdef TREX_DEBUG_IDENTITIES
+        file::FilePtr f;
+#endif
         
         {
             LockGuard w_guard(w_t{}, "check_tracklets_identities_w");
@@ -3010,7 +3013,7 @@ void Tracker::set_vi_data(const decltype(_vi_predictions)& predictions) {
                 FOI::remove_frames(after_frame.valid() ? Frame_t(0) : after_frame, fid);
             
 #ifdef TREX_DEBUG_IDENTITIES
-            auto f = fopen(file::DataLocation::parse("output", "identities.log").c_str(), "wb");
+            f = file::DataLocation::parse("output", "identities.log").fopen("wb");
 #endif
             float N = float(IndividualManager::num_individuals());
             IndividualManager::transform_parallel(recognition_pool, [&](auto, auto fish) {
@@ -3050,7 +3053,7 @@ void Tracker::set_vi_data(const decltype(_vi_predictions)& predictions) {
 
         auto collect_virtual_fish = [n_lower_bound, &virtual_fish, &assigned_ranges
 #ifdef TREX_DEBUG_IDENTITIES
-            ,f
+            ,&f
 #endif
         ]
             (Idx_t fdx, Individual* fish, const FrameRange& range, size_t N, const std::map<Idx_t, float>& average)
@@ -3396,8 +3399,6 @@ void Tracker::set_vi_data(const decltype(_vi_predictions)& predictions) {
         
 #ifdef TREX_DEBUG_IDENTITIES
         log(f, "Done.");
-        if(f)
-            fclose(f);
 #endif
     }
 

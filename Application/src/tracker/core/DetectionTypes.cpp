@@ -323,7 +323,7 @@ std::vector<file::Path> detect_model_candidates(file::Path path) {
 }
 
 // A bare model name can also be a downloadable model identifier.
-static file::Path available_model(const file::Path& path, const sprite::Map* map) {
+static file::Path available_model(const file::Path& path, const Configuration* map) {
     if(path.empty() || path.is_absolute())
         return file::DataLocation::parse("input", path, map);
     if(path.is_regular())
@@ -335,10 +335,10 @@ static file::Path available_model(const file::Path& path, const sprite::Map* map
     return output.is_regular() ? output : path;
 }
 
-file::Path current_detect_model_path(const sprite::Map* source) {
+file::Path current_detect_model_path(const Configuration* source) {
     if(not source)
-        return GlobalSettings::read([](const Configuration& config) { return current_detect_model_path(&config.values); });
-    auto path = source->value_with_default("detect_model", file::Path{});
+        return GlobalSettings::read([](const Configuration& config) { return current_detect_model_path(&config); });
+    auto path = source->values.value_with_default("detect_model", file::Path{});
     
     if(is_default_model(path) && not path.has_extension())
         path = path.add_extension("pt");
@@ -346,10 +346,10 @@ file::Path current_detect_model_path(const sprite::Map* source) {
     return available_model(path, source);
 }
 
-file::Path current_region_model_path(const sprite::Map* source) {
+file::Path current_region_model_path(const Configuration* source) {
     if(not source)
-        return GlobalSettings::read([](const Configuration& config) { return current_region_model_path(&config.values); });
-    auto path = source->value_with_default("region_model", file::Path{});
+        return GlobalSettings::read([](const Configuration& config) { return current_region_model_path(&config); });
+    auto path = source->values.value_with_default("region_model", file::Path{});
     return available_model(path, source);
 }
 

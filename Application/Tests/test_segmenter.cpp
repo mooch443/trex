@@ -55,6 +55,9 @@ void configure_segmenter_case(const TempWorkspace& ws,
 }
 
 void run_configured_segmenter_to_completion(bool start_over) {
+    GlobalSettings::write([](Configuration& config) {
+        config.opened_pv = settings::resolve_recording_path(config);
+    });
     auto completion = make_completion_state();
     auto future = completion->result.get_future();
 
@@ -424,12 +427,17 @@ TEST(SegmenterExistingOutputTest, InvalidPvRequiresExplicitStartOver) {
     }
     EXPECT_EQ(output_pv.read_file(), before_failed_resume);
 
-    const auto original_movie = PathArray::from_input("original.mp4");
+    const Path quoted_name("'original movie.mp4'");
+    const auto original_path = output_pv.remove_filename() / quoted_name;
+    const auto original_movie = PathArray::from_input(original_path.toStr());
+    const auto stored_movie = PathArray::from_input(quoted_name.toStr());
+    ASSERT_EQ(stored_movie.expression().value_or(""), quoted_name.str());
     SETTING(meta_source_path) = original_movie;
     run_configured_segmenter_to_completion(true);
     auto output = pv::File::Read(output_pv);
     EXPECT_EQ(output.length(), 4_f);
-    expect_pv_source(output, original_movie);
+    expect_pv_source(output, stored_movie);
+    EXPECT_EQ(READ_SETTING(meta_source_path, PathArray), original_movie);
 }
 
 // Policy: Opening an existing PV restores its detection type. Its automatic
@@ -446,10 +454,14 @@ TEST(SegmenterExistingOutputTest, LoadContextLoadsExistingPvAndClearsDerivedFile
     configure_segmenter_case(ws, source_paths, std::nullopt, meta_encoding_t::gray);
     run_configured_segmenter_to_completion(false);
     ASSERT_TRUE(output_pv.is_regular());
+    EXPECT_EQ(READ_SETTING(meta_source_path, PathArray), PathArray::from_files(source_paths));
 
     {
         auto video = pv::File::Read(output_pv);
-        expect_pv_source(video, PathArray::from_files(source_paths));
+        std::vector<file::Path> relative_paths;
+        for(const auto& path : source_paths)
+            relative_paths.emplace_back(file::Path("../source") / path.filename());
+        expect_pv_source(video, PathArray::from_files(relative_paths));
     }
 
     GlobalSettings::write([](Configuration& config) {

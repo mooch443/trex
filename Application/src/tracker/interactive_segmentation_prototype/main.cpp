@@ -41,6 +41,7 @@ static void (*windowsEarlyEnvSetup)(void) = []() {
 using namespace cmn;
 
 int main(int argc, char** argv) {
+    CommandLine::use_utf8_process_arguments(argc, argv);
     GlobalSettings::create();
     file::DataLocation::create();
     buffers::TileBuffers::create();
@@ -75,7 +76,7 @@ int main(int argc, char** argv) {
     try {
         py::configure_runtime(
             GlobalSettings::instance(),
-            file::DataLocation::instance(),
+            file::DataLocation::instance_or_throw(),
             Python::get_instance(),
             &buffers::TileBuffers::get(),
             [](auto& name, auto& mat) {

@@ -839,7 +839,7 @@ PairingGraph::Stack* PairingGraph::work_single(queue_t& stack, Stack &current, c
                 }
                 
                 Print("Too many combinations...");
-                FILE *f = fopen("failures.txt", "a+b");
+                auto f = file::Path("failures.txt").fopen("a+b");
                 if(f) {
                     size_t counter = 0;
                     for(auto && [blob, edges] : _edges) {
@@ -849,8 +849,8 @@ PairingGraph::Stack* PairingGraph::work_single(queue_t& stack, Stack &current, c
                     std::string str = "video "+READ_SETTING(filename, file::Filename).str()+" "+std::to_string(frame())
                     +" "+Meta::toStr(_individuals.size())+"fish "+Meta::toStr(_blobs.size())+"blobs  "+Meta::toStr(counter)+"edges"
                     +"\n";
-                    fwrite(str.data(), 1, str.length(), f);
-                    fclose(f);
+                    f.write(str.data(), str.size());
+                    f.reset();
                     
                     auto props = Tracker::properties(frame());
                     auto prev_props = Tracker::properties(frame()-1);

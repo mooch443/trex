@@ -23,6 +23,18 @@ using ObjectDetectionFormat_t = ObjectDetectionFormat::Class;
 namespace default_config {
     using namespace cmn;
 
+/// the maximum number of relative path ../ levels inside
+/// e.g. `meta_source_path`.
+constexpr static uint8_t max_relative_levels = 3;
+
+/// @brief  patharray typed keys that must be saved relative to the project directory
+/// @note   Currently only "meta_source_path" is considered project-relative.
+static constexpr auto project_relative_keys = std::array{
+    "meta_source_path"
+};
+
+void make_ready_for_export(sprite::Map& values, const ExtendableVector& exclude = {});
+
     using graphs_type = std::vector<std::pair<std::string, std::vector<std::string>>>;
     using default_options_type = std::unordered_map<std::string, std::vector<std::string>>;
     
@@ -37,10 +49,11 @@ namespace default_config {
     struct Config {
         std::map<std::string, const sprite::PropertyType*> map;
         ExtendableVector excluded;
-        std::string to_settings() const;
-        void write_to(sprite::Map& other);
+        void write_to(sprite::Map& other) const;
         const sprite::PropertyType*& operator[](const std::string& key);
     };
+
+    std::string to_settings(const Config&);
     Config generate_delta_config(AccessLevel level, const pv::File* = nullptr, bool include_build_number = false, std::vector<std::string> additional_exclusions = {});
     void register_default_locations();
 

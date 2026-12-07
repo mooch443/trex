@@ -40,13 +40,6 @@ void SettingsScene::reset_last_opened_tab() {
 }
 
 namespace {
-thread_local bool restoring_settings = false;
-
-struct SettingsRestoreGuard {
-    bool previous = std::exchange(restoring_settings, true);
-    ~SettingsRestoreGuard() { restoring_settings = previous; }
-};
-
 void set_global_setting_from_path_string(const std::string& parm, const std::string& path) {
     auto ref = GlobalSettings::get(parm);
     auto& setting = ref.get();
@@ -70,7 +63,7 @@ struct SettingsScene::Data {
     
     std::mutex _video_source_mutex;
     struct SourceSelection {
-        file::PathArray requested, input;
+        file::PathArray requested, input, conversion_input{};
     };
     using CheckedSource = std::expected<SourceSelection, std::string>;
     std::future<CheckedSource> check_new_video_source;
@@ -86,6 +79,7 @@ struct SettingsScene::Data {
     
     Timer source_paths_timer;
     std::optional<file::Path> last_output_name;
+    bool aliases_selected_pv = false;
     std::optional<file::Path> existing_pv_path;
     std::optional<file::PathArray> conversion_input;
 
@@ -134,14 +128,14 @@ struct SettingsScene::Data {
     std::unordered_map<std::string, Layout::Ptr> _video_adapters;
     
     ~Data() {
+        _video_source_changed = true;
         update_running_tasks(true);
+        if(check_new_video_source.valid())
+            check_new_video_source.wait();
         
         if(callback)
             GlobalSettings::unregister_callbacks(std::move(callback));
         dynGUI.clear();
-        
-        if(check_new_video_source.valid())
-            check_new_video_source.wait();
     }
     
     CheckedSource check_video_source(file::PathArray source);
@@ -149,6 +143,7 @@ struct SettingsScene::Data {
     void invalidate_source_paths() {
         last_output_name.reset();
         existing_pv_path.reset();
+        _done_exist_checks.clear();
         conversion_input.reset();
         source_paths_timer.reset();
     }
@@ -161,7 +156,9 @@ struct SettingsScene::Data {
     }
 
     bool selected_source_is_pv() const {
-        return current_path && not settings::is_camera_source(*current_path) && current_path->has_single_match("pv");
+        return current_path 
+            && not settings::is_camera_source(*current_path) // technically could not be true if "pv", but ok
+            && current_path->has_single_match("pv");
     }
 
     bool source_ready() const {
@@ -182,6 +179,29 @@ struct SettingsScene::Data {
         return *existing_pv_path;
     }
     
+    file::Path conversion_destination() {
+        if(not last_output_name) {
+            last_output_name = GlobalSettings::read([](const Configuration& config) {
+                const auto name = settings::choose_output_name(config);
+                if(name.path().empty())
+                    return file::Path{};
+                return file::DataLocation::parse("output", name.path(), &config);
+            });
+
+            /// check if the selected PV source is an alias of the last output name
+            /// e.g. through filesystem aliases or symlinks
+            const auto* pv = selected_source_is_pv() ? &(*current_path)[0] : nullptr;
+            aliases_selected_pv = pv  && pv->aliases(*last_output_name);
+        }
+        return *last_output_name;
+    }
+
+    bool conversion_destination_mismatch() {
+        return selected_source_is_pv() 
+                && current_path->get_paths().front() != conversion_destination()
+                && not aliases_selected_pv;
+    }
+
     void update_running_tasks(bool wait = false) {
 #ifndef NDEBUG
         FormatWarning("Waiting for Python tasks...");
@@ -236,49 +256,25 @@ struct SettingsScene::Data {
             && detect::yolo::valid_model(detect::yolo::current_detect_model_path());
     }
 
-    file::PathArray current_conversion_source(const sprite::Map* values = nullptr) const {
+    file::PathArray current_conversion_source(const Configuration* values = nullptr) const {
         try {
             if(not values) {
-                return GlobalSettings::read([&](const Configuration& config) {
-                    return current_conversion_source(&config.values);
-                });
+                const auto snapshot = GlobalSettings::read([](const Configuration& config) { return config; });
+                return current_conversion_source(&snapshot);
             }
-            const auto usable = [&](const file::PathArray& requested) -> file::PathArray {
-                if(settings::is_camera_source(requested))
-                    return requested;
-                auto input = file::DataLocation::parse("input", requested, values);
-                const auto& paths = input.get_paths();
-                if(not paths.empty() && std::ranges::all_of(paths, [](const auto& path) {
-                    return not path.has_extension("pv") && path.is_regular();
-                }))
-                    return input;
-                return {};
-            };
             const auto requested = values->at("source").value<file::PathArray>();
             if(settings::is_camera_source(requested))
                 return requested;
-            const auto selected = requested.resolve_if();
+            const auto selected = file::DataLocation::parse("input", requested, values);
             if(selected.empty() || settings::video_source_error(selected))
                 return {};
-            auto input = usable(selected);
-            if(not input.empty_or_invalid())
-                return input;
+            if(not selected.any_files_are("pv") && std::ranges::all_of(selected, [](const auto& path) { return path.is_regular(); }))
+                return selected;
 
-            const auto original = values->value_with_default("meta_source_path", file::PathArray{});
-            if(selected.has_single_match("pv") && settings::is_camera_source(original))
-                return {};
-            input = usable(original);
-            if(not input.empty_or_invalid())
-                return input;
-            const auto expression = original.expression();
-            if(not expression && not original.has_single_match())
-                return {};
-            const file::Path path = expression ? file::Path(*expression) : original[0];
-            if(path.empty() || path.is_absolute())
-                return {};
-            const auto fallback = file::DataLocation::parse("output", path, values);
-            return usable(expression ? file::PathArray::from_input(fallback.str())
-                                     : file::PathArray::from_files({fallback}));
+            auto original = settings::resolve_video_source(*values);
+            if(original && (not settings::is_camera_source(*original) || not selected.has_single_match("pv")))
+                return *original;
+            return {};
         } catch(const std::exception&) {
             return {};
         }
@@ -386,12 +382,13 @@ struct SettingsScene::Data {
         auto fn = [this](std::string_view name) {
             if(is_in(name, "detect_type", "detect_model", "region_model", "output_dir", "output_prefix"))
                 ++_model_generation;
-
-            if(restoring_settings && is_in(name, "detect_type", "filename", "source")) {
-                if(name == "detect_type")
-                    _detection_models_changed = true;
-                return;
+            
+            if(is_in(name, "detect_model", "region_model", "output_dir", "output_prefix")) {
+                _detection_models_changed = true;
             }
+            
+            if(is_in(name, "output_dir", "output_prefix", "filename"))
+                _video_source_changed = true;
 
             if(is_in(name, "averaging_method", "average_samples")) {
                 SETTING(reset_average) = true;
@@ -430,8 +427,6 @@ struct SettingsScene::Data {
                     }
                 }
                 
-            } else if(is_in(name, "detect_model", "region_model", "output_dir", "output_prefix")) {
-                _detection_models_changed = true;
             }
         };
         
@@ -496,7 +491,8 @@ struct SettingsScene::Data {
         return copy;
     }
     
-    bool load_video_settings(const file::PathArray& source, bool keep_selected_source = true, ExtendableVector exclude = {});
+    bool load_video_settings(const file::PathArray& source, bool keep_selected_source = true, ExtendableVector exclude = {},
+                             bool discard_if_changed = false);
     
     void update_video_source() {
         std::unique_lock guard{_video_source_mutex, std::try_to_lock};
@@ -530,7 +526,7 @@ struct SettingsScene::Data {
                 SceneManager::set_switching_error(checked.error());
                 return;
             }
-            auto& [source, input] = *checked;
+            auto& [source, input, checked_conversion_input] = *checked;
             if(source != READ_SETTING(source, file::PathArray))
                 return;
 
@@ -539,14 +535,9 @@ struct SettingsScene::Data {
             if(source.empty_or_invalid())
                 return;
             
-            if(source != _loaded_source) {
-                if(not load_video_settings(source))
-                    return;
-            }
-
             current_path = std::move(input);
+            conversion_input = std::move(checked_conversion_input);
             if(selected_source_is_pv()) {
-                conversion_input = current_conversion_source();
                 original_video = *conversion_input;
                 _preview.set_source(original_video);
             } else {
@@ -565,8 +556,8 @@ struct SettingsScene::Data {
     void draw(DrawStructure& graph) {
         using namespace dyn;
         update_video_source();
-        if(source_paths_timer.elapsed() > 1)
-            invalidate_source_paths();
+        //if(source_paths_timer.elapsed() > 1)
+        //    invalidate_source_paths();
         // Model inspection may initialize Python and must run outside settings callbacks.
         if(_detection_models_changed.exchange(false))
             detection_models_updated();
@@ -638,16 +629,21 @@ struct SettingsScene::Data {
                             return;
                         }
 
-                        auto output_map = GlobalSettings::mutable_snapshot();
-                        auto input = current_conversion_source(&output_map->config.values);
-                        if(input.empty_or_invalid()) {
+                        last_output_name.reset();
+                        if(conversion_destination_mismatch()) {
+                            FormatWarning("Cannot reconvert ", current_path->get_paths().front(), " to ", conversion_destination(), ".");
+                            return;
+                        }
+
+                        if(not conversion_input || conversion_input->empty_or_invalid()) {
                             FormatWarning("Cannot convert because the original input video could not be found.");
                             return;
                         }
 
+                        auto output_map = GlobalSettings::mutable_snapshot();
                         DebugHeader("Converting ", utils::ShortenText(current_path->toStr(), 100));
                         
-                        auto f = WorkProgress::add_queue("", [this, source = _loaded_source, input = std::move(input), output_map = std::move(output_map)]() mutable {
+                        auto f = WorkProgress::add_queue("", [this, source = _loaded_source, input = *conversion_input, output_map = std::move(output_map)]() mutable {
                             if(_video_source_changed || source != READ_SETTING(source, file::PathArray))
                                 return;
                             auto copy = get_changed_props(*output_map);
@@ -657,17 +653,17 @@ struct SettingsScene::Data {
                             /// if we determine that we are actually reconverting a pv file
                             /// we need to load the source settings from the pv file, since we
                             /// cant use the pv file and convert it to itself:
-                            if(input != source && input != file::DataLocation::parse("input", source, &output_map->config.values)) {
+                            if(input != source && input != file::DataLocation::parse("input", source, &output_map->config)) {
                                 auto parent = file::find_parent(source);
 
                                 if(parent && copy.at("output_dir").value<file::Path>().empty()) {
-                                    auto path = file::DataLocation::parse("input", *parent, &output_map->config.values);
+                                    auto path = file::DataLocation::parse("input", *parent, &output_map->config);
                                     if(path.is_folder())
                                         copy["output_dir"] = path;
                                 }
 
                                 if(filename.path().empty()) {
-                                    const auto name = settings::choose_output_name(output_map->config.values);
+                                    const auto name = settings::choose_output_name(output_map->config);
                                     filename = file::Filename(name.path().remove_extension());
                                 }
                             }
@@ -688,7 +684,7 @@ struct SettingsScene::Data {
                                 if(auto detect_type = config.at("detect_type").value<detect::ObjectDetectionType_t>();
                                    detect_type && *detect_type == detect::ObjectDetectionType::yolo)
                                 {
-                                    auto path = detect::yolo::current_detect_model_path(&config.values);
+                                    auto path = detect::yolo::current_detect_model_path(&config);
                                     if(not detect::yolo::valid_model(path)) {
                                         graph.dialog([this](Dialog::Result) {
                                             if (layout_name != "settings_layout.json") {
@@ -708,12 +704,7 @@ struct SettingsScene::Data {
 
                                 auto open_file = [](const std::shared_ptr<GlobalSettings::MutableSnapshot>& output_map, bool start_over) {
                                     auto rollback = GlobalSettings::read([](const Configuration& config) {
-                                        return std::shared_ptr<GlobalSettings::Snapshot>(
-                                            new GlobalSettings::Snapshot(config),
-                                            [](GlobalSettings::Snapshot* snapshot) {
-                                                const SettingsRestoreGuard guard;
-                                                delete snapshot;
-                                            });
+                                        return GlobalSettings::snapshot(config);
                                     });
                                     SceneManager::getInstance().set_active("convert-scene", [output_map, start_over]() {
                                         output_map->apply();
@@ -723,8 +714,8 @@ struct SettingsScene::Data {
                                         rollback->commit();
                                     });
                                 };
-                                const auto name = settings::choose_output_name(config.values);
-                                const auto filename = file::DataLocation::parse("output", name.path(), &config.values);
+                                const auto name = settings::choose_output_name(config);
+                                const auto filename = file::DataLocation::parse("output", name.path(), &config);
                                 
                                 if(filename.exists()) {
                                     graph.dialog([open_file, pending_map = output_map](Dialog::Result result) mutable {
@@ -810,7 +801,9 @@ struct SettingsScene::Data {
                                 });
                             };
                             
-                            auto fname = Output::TrackingResults::expected_filename(output_map->config.values);
+                            const auto& values = output_map->config;
+                            auto fname = Output::TrackingResults::load_filename(
+                                Output::TrackingResults::expected_filename(values), settings::resolve_recording_path(values));
                             if(fname.exists()) {
                                 SceneManager::enqueue([open_file, fname, output_map](auto,DrawStructure& graph) {
                                     graph.dialog([open_file, output_map](Dialog::Result result) mutable {
@@ -962,9 +955,7 @@ struct SettingsScene::Data {
                         return current_path.value_or(file::PathArray{});
                     }),
                     VarFunc("current_conversion_source", [this](const VarProps&) -> file::PathArray {
-                        if(not conversion_input)
-                            conversion_input = current_conversion_source();
-                        return *conversion_input;
+                        return source_ready() ? conversion_input.value_or(file::PathArray{}) : file::PathArray{};
                     }),
                     VarFunc("selected_source_exists", [this](const VarProps&) -> bool {
                         return selected_source_is_pv();
@@ -1049,28 +1040,22 @@ struct SettingsScene::Data {
                         return false;
                     }),
                     VarFunc("resulting_path", [this](const VarProps&) -> file::Path {
-                        if(not last_output_name) {
-                            last_output_name = GlobalSettings::read([](const Configuration& config) {
-                                const auto name = settings::choose_output_name(config.values);
-                                if(name.path().empty())
-                                    return file::Path{};
-                                return file::DataLocation::parse("output", name.path(), &config.values).remove_extension();
-                            });
-                        }
-                        return last_output_name.value();
+                        return conversion_destination().remove_extension();
                     }),
                     VarFunc("checks_running", [this](const VarProps&) -> bool {
                         return checks_running();
+                    }),
+                    VarFunc("conversion_destination_mismatch", [this](const VarProps&) {
+                        return conversion_destination_mismatch();
+                    }),
+                    VarFunc("settings_path", [](const VarProps&) {
+                        return file::DataLocation::parse("settings");
                     }),
                     VarFunc("valid_detection_model", [this](const VarProps&) -> bool {
                         return detection_model_ready();
                     }),
                     VarFunc("valid_conversion_source", [this](const VarProps&) -> bool {
-                        if(not source_ready())
-                            return false;
-                        if(not conversion_input)
-                            conversion_input = current_conversion_source();
-                        return not conversion_input->empty_or_invalid();
+                        return source_ready() && conversion_input && not conversion_input->empty_or_invalid();
                     }),
                     VarFunc("valid_pv_file", [this](const VarProps&) -> bool {
                         return not existing_pv_file().empty();
@@ -1177,12 +1162,23 @@ SettingsScene::~SettingsScene() {
 
 SettingsScene::Data::CheckedSource SettingsScene::Data::check_video_source(file::PathArray source) {
     update_running_tasks(true);
-    if(source.empty_or_invalid() || settings::is_camera_source(source))
-        return SourceSelection{source, std::move(source)};
+    if(source.empty_or_invalid())
+        return {};
 
-    auto lookup = GlobalSettings::read([](const Configuration& config) { return config.values; });
+    const auto finish = [&](file::PathArray input) -> CheckedSource {
+        std::unique_lock guard{_video_source_mutex};
+        if(_video_source_changed || (source != _loaded_source && not load_video_settings(source, true, {}, true)))
+            return {};
+        guard.unlock();
+        auto conversion = current_conversion_source();
+        return SourceSelection{std::move(source), std::move(input), std::move(conversion)};
+    };
+    if(settings::is_camera_source(source))
+        return finish(source);
+
+    auto lookup = GlobalSettings::read([](const Configuration& config) { return config; });
     auto input = file::DataLocation::parse("input", source, &lookup);
-    lookup["source"] = input;
+    lookup.values["source"] = input;
     if(auto error = settings::video_source_error(input))
         return std::unexpected(*error);
 
@@ -1195,7 +1191,7 @@ SettingsScene::Data::CheckedSource SettingsScene::Data::check_video_source(file:
         {
             const auto name = settings::choose_output_name(lookup);
             if(file::DataLocation::parse("output", name.path(), &lookup).is_regular())
-                return SourceSelection{std::move(source), std::move(input)};
+                return finish(std::move(input));
         }
         
         if(input.empty())
@@ -1205,16 +1201,15 @@ SettingsScene::Data::CheckedSource SettingsScene::Data::check_video_source(file:
         Print("VideoSource for ", no_quotes(utils::ShortenText(source.toStr(), 1000)), " of size ", v.size(), ".");
     }
     
-    return SourceSelection{std::move(source), std::move(input)};
+    return finish(std::move(input));
 }
 
-bool SettingsScene::Data::load_video_settings(const file::PathArray& source, bool keep_selected_source, ExtendableVector exclude) {
+bool SettingsScene::Data::load_video_settings(const file::PathArray& source, bool keep_selected_source, ExtendableVector exclude,
+                                              bool discard_if_changed)
+{
     bool loaded = true;
     track::detect::TemporaryClassNames loading;
 
-    if(callback)
-        GlobalSettings::unregister_callbacks(std::move(callback));
-    
     try {
         const auto snapshot = GlobalSettings::mutable_snapshot();
         const auto& config = snapshot->config;
@@ -1226,7 +1221,7 @@ bool SettingsScene::Data::load_video_settings(const file::PathArray& source, boo
         copy_file_locations(promote, config.values);
         
         const bool camera = settings::is_camera_source(source);
-        const auto selected = camera ? source : file::DataLocation::parse("input", source, &config.values);
+        const auto selected = camera ? source : file::DataLocation::parse("input", source, &config);
         const bool has_selection = not source.empty_or_invalid();
         file::Path source_path;
         if(not camera && selected.has_single_match("pv")) {
@@ -1282,9 +1277,19 @@ bool SettingsScene::Data::load_video_settings(const file::PathArray& source, boo
 
         if(loaded && has_selection) {
             GlobalSettings::write([&](Configuration& config) {
+                if(discard_if_changed
+                   && (_video_source_changed || config.at("settings_file") != snapshot->config.at("settings_file")))
+                {
+                    _video_source_changed = true;
+                    loaded = false;
+                    return;
+                }
                 if(not keep_selected_source || config.at("source").value<file::PathArray>() == source) {
+                    if(callback)
+                        GlobalSettings::unregister_callbacks(std::move(callback));
                     snapshot->config.values["source"] = source;
                     snapshot->apply(exclude);
+                    register_callbacks();
                 }
             });
         }
@@ -1294,7 +1299,8 @@ bool SettingsScene::Data::load_video_settings(const file::PathArray& source, boo
         loaded = false;
     }
 
-    register_callbacks();
+    if(not callback)
+        register_callbacks();
     if(source != READ_SETTING(source, file::PathArray)) {
         _video_source_changed = true;
         return false;
@@ -1321,9 +1327,13 @@ void SettingsScene::deactivate() {
     // Logic to clear or save state if needed
     //RecentItems::set_select_callback(nullptr);
     //_data->dynGUI.clear();
+    if(_data)
+        _data->_video_source_changed = true;
     WorkProgress::stop();
 
     if(_data) {
+        if(_data->check_new_video_source.valid())
+            _data->check_new_video_source.wait();
         //Print("_data is set, need to unregister callbacks...");
         if(_data->callback)
             GlobalSettings::unregister_callbacks(std::move(_data->callback));

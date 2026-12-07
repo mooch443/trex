@@ -1,6 +1,7 @@
 #include "DrawDetectAnnotationImportOptions.h"
 
 #include <tracking/DetectAnnotationImporter.h>
+#include <file/DataLocation.h>
 #include <file/PathArray.h>
 #include <gui/DrawStructure.h>
 #include <gui/DynamicGUI.h>
@@ -111,8 +112,9 @@ struct DrawDetectAnnotationImportOptions::Data {
         if(meta_source.is_valid_expression()) {
             options.current_source_basename = file::Path(*meta_source.expression()).filename();
         } else if(not meta_source.empty_or_invalid()) {
-            options.current_source_basename = meta_source.has_single_match()
-                ? meta_source[0].filename() : file::Path(file::find_basename(meta_source)).filename();
+            const auto resolved = file::DataLocation::parse("output", meta_source);
+            options.current_source_basename = resolved.has_single_match()
+                ? resolved[0].filename() : file::Path(file::find_basename(resolved)).filename();
         } else {
             options.current_source_basename = file::Path(file::find_basename(READ_SETTING(source, file::PathArray))).filename();
         }

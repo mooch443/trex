@@ -35,10 +35,10 @@ void initiate_merging(const std::vector<file::Path>& merge_videos, int argc, cha
     std::map<pv::File*, Float2_t> cms_per_pixel;
     Size2 resolution;
 
-    file::DataLocation::register_path("merge", [](const sprite::Map& map, file::Path filename) -> file::Path {
+    file::DataLocation::register_path("merge", [](const Configuration& map, file::Path filename) -> file::Path {
         if(!filename.empty() && filename.is_absolute()) {
 #ifndef NDEBUG
-            //if(GlobalSettings::is_runtime_quiet(&map))
+            //if(GlobalSettings::is_runtime_quiet(&map.values))
             //    Print("Returning absolute path ", filename.str(), ". We cannot be sure this is writable.");
 #endif
             return filename;

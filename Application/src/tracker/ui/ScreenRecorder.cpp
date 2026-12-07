@@ -141,10 +141,9 @@ struct ScreenRecorder::Data {
                 
                 file::to_png(image, binary);
                 
-                FILE *f = fopen(filename.str().c_str(), "wb");
+                auto f = filename.fopen("wb");
                 if(f) {
-                    fwrite(binary.data(), sizeof(char), binary.size(), f);
-                    fclose(f);
+                    f.write(binary.data(), binary.size());
                 } else {
                     FormatExcept("Cannot write to ",filename.str(),". Stopping recording.");
                     SETTING(gui_is_recording) = false;
@@ -224,10 +223,7 @@ struct ScreenRecorder::Data {
     }
     
     file::Path frame_output_dir() {
-        auto filename = READ_SETTING(filename, file::Filename).path();
-        if(filename.has_extension("pv"))
-            filename = filename.remove_extension();
-        return file::DataLocation::parse("output", file::Path("clips") / filename);
+        return file::DataLocation::parse("screen_recordings", {});
     }
     
     void start_recording(IMGUIBase* base, Frame_t frame) {

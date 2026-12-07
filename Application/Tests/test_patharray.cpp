@@ -6,6 +6,7 @@
 #include <file/PathArray.h>
 #include <gmock/gmock.h>
 #include <misc/Path.h>
+#include <misc/detail/WindowsPath.h>
 #include <misc/SpriteMap.h>
 #include "test_filesystem.h"
 
@@ -1139,10 +1140,10 @@ struct MockFilesystem : public file::FilesystemInterface {
     }
 };
 
-// Test constructor with empty string
 TEST(PathArrayTest, EmptyConstructor) {
     const file::PathArray paths;
-    EXPECT_TRUE(paths.empty_or_invalid()) << "A default-constructed array has no source to resolve.";
+    EXPECT_FALSE(paths.expression().has_value());
+    EXPECT_TRUE(paths.empty());
 }
 
 TEST(PathArrayTest, SinglePvFileMatchesItsExtension) {
@@ -1283,6 +1284,236 @@ TEST(PathArrayTest, ResolvedPathKeepsQuotesAfterJsonRoundTrip) {
 
     EXPECT_EQ(restored.get_paths(), selected);
 }
+
+#ifdef USE_STD_FILESYSTEM
+TEST(PathArrayTest, RelativePatternsLookUpTraversalLexically) {
+    using Paths = file::_PathArray<SurveyFilesystem>;
+    const auto wildcard = Paths::from_input("clips/day01/missing/../fish*.pv");
+    const auto numbered = Paths::from_input("clips/day01/missing/../fish%03d.pv");
+    const std::vector<file::Path> expected{
+        "clips/day01/missing/../fish000.pv",
+        "clips/day01/missing/../fish001.pv"
+    };
+
+    EXPECT_EQ(wildcard.resolved_at("/launch").get_paths(), expected);
+    EXPECT_EQ(numbered.resolved_at("/launch").get_paths(), expected);
+}
+
+namespace {
+#if defined(_WIN32)
+const file::Path relative_test_directory("C:/patharray-test/work");
+#else
+const file::Path relative_test_directory("/patharray-test/work");
+#endif
+}
+
+TEST(PathArrayTest, LexicallyRelativeKeepsSinglePathAsAnExpression) {
+    const auto base = relative_test_directory / "survey";
+    const file::Path expected("media/first.mov");
+    const auto source = file::PathArray::from_input((base / expected).toStr());
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    EXPECT_EQ(relative->expression().value_or(""), expected.str());
+}
+
+TEST(PathArrayTest, LexicallyRelativePreservesQuotesInFilename) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_input((base / "'take 1'").toStr());
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    EXPECT_EQ(relative->expression().value_or(""), "'take 1'");
+    EXPECT_EQ(file::PathArray::from_input(relative->toStr()), *relative);
+}
+
+TEST(PathArrayTest, LexicallyRelativeKeepsBracketedFilenameAsAnExpression) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_input((base / "[take]").toStr());
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    EXPECT_EQ(relative->expression().value_or(""), "[take]");
+    EXPECT_EQ(file::PathArray::from_input(relative->toStr()), *relative);
+    const auto json = glz::write_json(relative->to_json());
+    ASSERT_TRUE(json.has_value());
+    EXPECT_EQ(Meta::fromStr<file::PathArray>(*json), *relative);
+}
+
+TEST(PathArrayTest, LexicallyRelativePreservesWildcardExpression) {
+    const auto base = relative_test_directory / "survey";
+    const file::Path expected("media/*.mov");
+    const auto source = file::PathArray::from_input((base / expected).toStr());
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    EXPECT_EQ(relative->expression().value_or(""), expected.str());
+}
+
+TEST(PathArrayTest, LexicallyRelativePreservesNumberedExpression) {
+    const auto base = relative_test_directory / "survey";
+    const file::Path expected("frames/fish%03d.png");
+    const auto source = file::PathArray::from_input((base / expected).toStr());
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    EXPECT_EQ(relative->expression().value_or(""), expected.str());
+}
+
+TEST(PathArrayTest, LexicallyRelativePreservesLiteralListOrderAndDuplicates) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_files({
+        base / "media/second.mov",
+        base / "frames/fish%03d.png",
+        base / "media/first.mov",
+        base / "media/second.mov"
+    });
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    ASSERT_FALSE(relative->needs_resolving());
+    const std::vector<file::Path> expected{
+        "media/second.mov",
+        "frames/fish%03d.png",
+        "media/first.mov",
+        "media/second.mov"
+    };
+    EXPECT_EQ(relative->get_paths(), expected);
+}
+
+TEST(PathArrayTest, LexicallyRelativeCanReferToASiblingDirectory) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_file(relative_test_directory / "shared/raw.mov");
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    ASSERT_FALSE(relative->needs_resolving());
+    const std::vector<file::Path> expected{"../shared/raw.mov"};
+    EXPECT_EQ(relative->get_paths(), expected);
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsAResultThatResolvesToAnotherFile) {
+    const auto base = relative_test_directory / "scratch/../project";
+    const auto source = file::PathArray::from_file(relative_test_directory / "scratch/raw.mov");
+
+    EXPECT_FALSE(file::lexically_relative(source, base).has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeReturnsDotForTheBaseDirectory) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_file(base);
+
+    const auto relative = file::lexically_relative(source, base);
+
+    ASSERT_TRUE(relative.has_value());
+    ASSERT_FALSE(relative->needs_resolving());
+    const std::vector<file::Path> expected{"."};
+    EXPECT_EQ(relative->get_paths(), expected);
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsEmptyExpression) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_expression("");
+
+    const auto relative = file::lexically_relative(source, base);
+
+    EXPECT_FALSE(relative.has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsEmptyList) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_files({});
+
+    const auto relative = file::lexically_relative(source, base);
+
+    EXPECT_FALSE(relative.has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsAnEmptyFileInAList) {
+    const auto base = relative_test_directory / "survey";
+    const file::PathArray source(std::vector<file::Path>{base / "media/first.mov", {}});
+
+    EXPECT_FALSE(file::lexically_relative(source, base, 1).has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsRelativeExpressionWithAbsoluteBase) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_input("media/first.mov");
+
+    const auto relative = file::lexically_relative(source, base);
+
+    EXPECT_FALSE(relative.has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsListWithRelativeEntry) {
+    const auto base = relative_test_directory / "survey";
+    const auto source = file::PathArray::from_files({
+        base / "media/first.mov",
+        "media/second.mov"
+    });
+
+    const auto relative = file::lexically_relative(source, base);
+
+    EXPECT_FALSE(relative.has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsRelativeBaseWithAbsoluteInput) {
+    const file::Path base("survey");
+    const auto source = file::PathArray::from_file(relative_test_directory / "survey/media/first.mov");
+
+    const auto relative = file::lexically_relative(source, base);
+
+    EXPECT_FALSE(relative.has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsDifferentDrives) {
+    const file::Path base("C:/patharray-test/work/survey");
+    const file::Path source("D:/patharray-test/work/survey/media/first.mov");
+
+    EXPECT_TRUE(file::detail::windows_lexically_relative(source, base).empty());
+}
+
+TEST(PathArrayTest, LexicallyRelativePreservesWindowsDriveRoot) {
+    const file::Path base("C:/");
+    const file::Path source("C:/media/first.mov");
+
+    EXPECT_EQ(file::detail::windows_lexically_relative(source, base), fs::path("media/first.mov"));
+    EXPECT_EQ(file::detail::windows_lexically_relative(file::Path("c:/media/first.mov"), base),
+              fs::path("media/first.mov"));
+    EXPECT_NE(base, file::Path("C:"));
+}
+
+TEST(PathArrayTest, LexicallyRelativePreservesWildcardOnTheSameWindowsShare) {
+    const file::Path base(R"(\\lab\project\run)");
+    const file::Path source("//lab/project/run/media/*.mov");
+
+    EXPECT_EQ(file::detail::windows_lexically_relative(source, base), fs::path("media/*.mov"));
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsDifferentSharesOnTheSameWindowsServer) {
+    const file::Path base("//lab/project/run");
+    const file::Path source("//lab/archive/run/media/first.mov");
+
+    EXPECT_TRUE(file::detail::windows_lexically_relative(source, base).empty());
+    if constexpr(file::Path::os_sep() == '\\') {
+        EXPECT_FALSE(file::lexically_relative(file::PathArray::from_file(source), base).has_value());
+    }
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsSharesOnDifferentWindowsServers) {
+    const file::Path base("//lab/project/run");
+    const file::Path source("//other/project/run/media/first.mov");
+
+    EXPECT_TRUE(file::detail::windows_lexically_relative(source, base).empty());
+}
+#endif
 
 // Test parsing and resolving a single path.
 TEST(PathArrayTest, SinglePathConstructor) {

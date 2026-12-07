@@ -157,13 +157,13 @@ public:
 #ifdef TREX_TEST_PYTHON_PROBE_DIR
             SETTING(wd) = Path(TREX_TEST_PYTHON_PROBE_DIR);
 #endif
-            file::DataLocation::replace_path("app", [app = Path(root.string())](const sprite::Map&, Path path) {
+            file::DataLocation::replace_path("app", [app = Path(root.string())](const Configuration&, Path path) {
                 return path.is_absolute() ? path : app / path;
             });
 
             Python::configure_runtime(
                 GlobalSettings::instance(),
-                file::DataLocation::instance(),
+                file::DataLocation::instance_or_throw(),
                 Python::get_instance(),
                 &testTileBuffers(),
                 [](auto& name, auto& mat) { tf::imshow(name, mat); },
@@ -240,6 +240,26 @@ sibling_file = path_probe_sibling.__file__
     EXPECT_TRUE(fs::equivalent(directory_during_import, launch));
     EXPECT_EQ(fs::weakly_canonical(module_file), fs::canonical(app / "path_probe.py"));
     EXPECT_EQ(fs::weakly_canonical(sibling_file), fs::canonical(app / "path_probe_sibling.py"));
+}
+
+TEST(PythonModulePaths, EmbeddedPythonCannotChangeTheLaunchDirectory) {
+    ASSERT_TRUE(python_environment->available) << python_environment->unavailable_reason;
+    const auto launch = python_environment->root / "launch";
+    auto checked = Python::schedule([] {
+        Python::execute(R"PY(import os
+
+launch = os.getcwd()
+try:
+    os.chdir(os.pardir)
+except PermissionError:
+    assert os.getcwd() == launch
+else:
+    os.chdir(launch)
+    raise AssertionError("Embedded Python changed the process working directory.")
+)PY");
+    });
+    EXPECT_NO_THROW(checked.get());
+    EXPECT_TRUE(fs::equivalent(fs::current_path(), launch));
 }
 
 TEST(PythonModulePaths, ClosedLoopLoadsTheConfiguredScriptFromTheLaunchDirectory) {

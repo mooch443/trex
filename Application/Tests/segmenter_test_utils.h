@@ -60,13 +60,14 @@ inline TempWorkspace make_workspace() {
 inline void reset_global_settings() {
     cmn::GlobalSettings::write([](cmn::Configuration& config) {
         ::default_config::get(config);
+        config.opened_pv.reset();
     });
 
     auto& tile_buffers = buffers::TileBuffers::create();
     tile_buffers.clear();
     Python::configure_runtime(
         cmn::GlobalSettings::instance(),
-        cmn::file::DataLocation::instance(),
+        cmn::file::DataLocation::instance_or_throw(),
         Python::get_instance(),
         &tile_buffers,
         [](auto& name, auto& mat) {

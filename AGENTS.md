@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
     SETTING(app_name) = std::string("Minimal GUI");
     SETTING(terminate) = false;
 
-    file::DataLocation::register_path("app", [](const sprite::Map&, file::Path input) {
+    file::DataLocation::register_path("app", [](const Configuration&, file::Path input) {
         if (input.is_absolute()) {
             return input;
         }
@@ -297,11 +297,11 @@ conda build -c conda-forge .
 
 ## Agent execution constraints
 - Follow `docs/path-resolution.md` for recording paths. Choose the PV filename
-  before resolving its location. Use `settings::choose_output_name(map)` when a
+  before resolving its location. Use `settings::choose_output_name(config)` when a
   settings snapshot is available. It honors an explicit output name and falls
   back to the `file::PathArray` overload to name the selected inputs. Both
   return one `file::Filename`. Only `input` and `output` locate recording files.
-  Pass the chosen name or input path and the effective settings map to
+  Pass the chosen name or input path and the effective `Configuration` to
   `DataLocation::parse`. Reuse these operations. Do not add per-case naming
   helpers or new recording DataLocation purposes.
 - Never revert, discard, or undo existing changes unless the user explicitly

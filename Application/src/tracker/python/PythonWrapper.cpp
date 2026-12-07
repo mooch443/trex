@@ -385,7 +385,7 @@ std::vector<file::Path> python_library_names() {
 std::vector<file::Path> python_library_candidates() {
     std::vector<file::Path> candidates;
     auto wd = READ_SETTING(wd, file::Path);
-    const auto app = file::DataLocation::instance_if_set() && file::DataLocation::is_registered("app")
+    const auto app = file::DataLocation::is_registered("app")
         ? file::DataLocation::parse("app") : file::Path{};
     for (const auto& library_name : python_library_names()) {
         if (!wd.empty()) {
@@ -1416,7 +1416,7 @@ bool can_initialize_python() {
 #endif
         candidates.push_back(wd / name);
     }
-    if(file::DataLocation::instance_if_set() && file::DataLocation::is_registered("app"))
+    if(file::DataLocation::is_registered("app"))
         candidates.push_back(file::DataLocation::parse("app", name));
 #ifdef __APPLE__
     if(const auto* prefix = std::getenv("CONDA_PREFIX"))
@@ -1505,7 +1505,7 @@ void fix_paths(bool force_init, cmn::source_location loc) {
             std::call_once(flag2, [](){
                 configure_runtime(
                     GlobalSettings::instance(),
-                    file::DataLocation::instance(),
+                    file::DataLocation::instance_or_throw(),
                     Python::get_instance(),
                     buffers::TileBuffers::instance_if_set(),
                     [](auto& name, auto& mat) {

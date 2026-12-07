@@ -1190,6 +1190,21 @@ void PythonIntegration::init() {
         Print("Inherited path: ", std::string(path));
 #endif
         
+        // CPython clears native audit hooks when the interpreter is finalized.
+        const auto preserve_working_directory = [](const char* event, PyObject*, void*) {
+            if(std::string_view(event) != "os.chdir")
+                return 0;
+
+            PyErr_SetString(PyExc_PermissionError,
+                "TRex keeps its working directory at the launch directory. Use an absolute path or set cwd for a subprocess.");
+            return -1;
+        };
+        if(not Py_IsInitialized()
+           && PySys_AddAuditHook(preserve_working_directory, nullptr) != 0)
+        {
+            throw SoftException("Cannot install the embedded Python working-directory guard.");
+        }
+
 #if !defined(WIN32)
         // Store the old SIGINT handler for non-Windows systems
         sighandler_t old_sigint_handler = signal(SIGINT, SIG_DFL);

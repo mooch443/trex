@@ -36,7 +36,7 @@ static file::Path raw_movie_path(const file::Path& output_file_path) {
         const auto requested = config.at("save_raw_movie_path").value<file::Path>();
         if(requested.empty())
             return file::Path{};
-        return file::DataLocation::parse("output", requested, &config.values);
+        return file::DataLocation::parse("output", requested, &config);
     });
     if(not path.empty())
         path = path.absolute();
@@ -482,6 +482,8 @@ void Segmenter::set_metadata() {
     auto meta_source_path = READ_SETTING(meta_source_path, file::PathArray);
     if(meta_source_path.empty_or_invalid()) {
         meta_source_path = READ_SETTING(source, file::PathArray);
+        if(not settings::is_camera_source(meta_source_path))
+            meta_source_path = file::DataLocation::parse("input", meta_source_path);
         SETTING(meta_source_path) = meta_source_path;
     }
 
@@ -490,6 +492,8 @@ void Segmenter::set_metadata() {
     for(auto &[key, value] : config.map) {
         value->copy_to(diff);
     }
+    default_config::make_ready_for_export(diff);
+    meta_source_path = diff.at("meta_source_path").value<file::PathArray>();
     _output_file->set_metadata(std::move(diff));
     
     pv::Header::ConversionRange_t conversion_range;
@@ -500,7 +504,11 @@ void Segmenter::set_metadata() {
         conversion_range.end = video_conversion_range.end;
     
     const auto expression = meta_source_path.expression();
-    _output_file->set_source(expression ? std::string(*expression) : meta_source_path.toStr());
+    if(expression && (expression->starts_with("PathArray<")
+                      || (not expression->empty() && is_in(expression->front(), '[', '\'', '"'))))
+        _output_file->set_source(meta_source_path.toStr());
+    else
+        _output_file->set_source(expression ? std::string(*expression) : meta_source_path.toStr());
     _output_file->set_conversion_range(conversion_range);
 }
 
@@ -756,11 +764,11 @@ void Segmenter::trigger_average_generator(bool do_generate_average, cv::Mat& bg)
 
 void Segmenter::open_video() {
     const auto source = GlobalSettings::read([this](const Configuration& config) {
-        const auto source = file::DataLocation::parse("input", config.at("source").value<file::PathArray>(), &config.values);
+        const auto source = file::DataLocation::parse("input", config.at("source").value<file::PathArray>(), &config);
         if(auto error = settings::video_source_error(source))
             throw InvalidArgumentException(*error);
-        const auto name = settings::choose_output_name(config.values);
-        _output_file_path = file::DataLocation::parse("output", name.path(), &config.values).remove_extension();
+        const auto name = settings::choose_output_name(config);
+        _output_file_path = file::DataLocation::parse("output", name.path(), &config).remove_extension();
         return source;
     });
     VideoSource video_base(source);
@@ -844,8 +852,8 @@ void Segmenter::open_video() {
 void Segmenter::open_camera() {
     const auto source = GlobalSettings::read([this](const Configuration& config) {
         const auto source = config.at("source").value<file::PathArray>();
-        const auto name = settings::choose_output_name(config.values);
-        _output_file_path = file::DataLocation::parse("output", name.path(), &config.values).remove_extension();
+        const auto name = settings::choose_output_name(config);
+        _output_file_path = file::DataLocation::parse("output", name.path(), &config).remove_extension();
         return source;
     });
     const bool use_basler = source.expression() == "basler";

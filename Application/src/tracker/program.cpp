@@ -16,11 +16,12 @@
 int main(int argc, char** argv) {
     using namespace cmn;
     using namespace cmn::gui;
+    CommandLine::use_utf8_process_arguments(argc, argv);
     file::DataLocation::create();
     GlobalSettings::create();
     SETTING(terminate) = false;
     CommandLine::init(argc, argv);
-    file::DataLocation::register_path("app", [](const sprite::Map&, file::Path path) {
+    file::DataLocation::register_path("app", [](const Configuration&, file::Path path) {
         return path.is_absolute() ? path : CommandLine::instance().wd() / path;
     });
     

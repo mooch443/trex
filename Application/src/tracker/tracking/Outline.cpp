@@ -2,6 +2,7 @@
 #include "Posture.h"
 #include "DebugDrawing.h"
 #include <misc/GlobalSettings.h>
+#include <misc/Path.h>
 #include "Tracker.h"
 #include <misc/curve_discussion.h>
 #include <misc/Timer.h>
@@ -1126,10 +1127,9 @@ size_t Midline::saved_midlines() {
         resolved.insert(resolve_stacktrace(tuple));
     }
     auto str = Meta::toStr(resolved);
-    auto f = fopen("posture.log", "wb");
+    auto f = cmn::file::Path("posture.log").fopen("wb");
     if(f) {
-        fwrite(str.data(), sizeof(char), str.length(), f);
-        fclose(f);
+        f.write(str.data(), str.size());
     } else
         FormatError("Cannot write 'posture.log'");
     

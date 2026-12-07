@@ -43,7 +43,7 @@ void resetGlobalSettings() {
 
     Python::configure_runtime(
         GlobalSettings::instance(),
-        file::DataLocation::instance(),
+        file::DataLocation::instance_or_throw(),
         Python::get_instance(),
         &testTileBuffers(),
         [](auto& name, auto& mat) {

@@ -3,7 +3,6 @@
 #include <misc/create_struct.h>
 #include <core/default_config.h>
 #include <core/SettingsPaths.h>
-#include <file/DataLocation.h>
 #include <core/TimingStatsCollector.h>
 #include <ui/Scene.h>
 
@@ -37,14 +36,8 @@ AnimatedBackground::AnimatedBackground(Image::Ptr&& image, const pv::File* video
         _video_offset = 0;
     }
     
-    for(auto &[source, offset] : result.tests) {
-        if(auto result = VideoSource::TestVideoSource(source);
-           not result)
-        {
-            FormatError("Cannot open ", source, ": ", no_quotes(result.error()));
-            continue;
-        }
-        
+    if(not result.tests.empty()) {
+        const auto& [source, offset] = result.tests.front();
         std::unique_lock guard(_source_mutex);
         try {
             _source = std::make_unique<VideoSource>(source);
@@ -58,9 +51,6 @@ AnimatedBackground::AnimatedBackground(Image::Ptr&& image, const pv::File* video
             
             /// if we cant find the right offset, just assume 0
             _video_offset = offset.value_or(0);
-            
-            // found it, so we escape
-            break;
         }
         catch (const std::exception& e) {
             FormatError("Cannot load animated gui background: ", e.what());
@@ -99,121 +89,31 @@ BackgroundVideoConfig AnimatedBackground::configure_video_source(const pv::File 
     BackgroundVideoConfig result;
     
     const auto video_conversion_range = READ_SETTING_WITH_DEFAULT(video_conversion_range, Range<long_t>(-1, -1));
-    const auto meta_source_path = READ_SETTING_WITH_DEFAULT(meta_source_path, file::PathArray{});
     std::optional<int> offset;
-    
     if(video_conversion_range.start > -1)
         offset = video_conversion_range.start;
 
-    file::PathArray meta_source_path_from_video;
-    std::optional<int> video_offset_from_video;
-    std::optional<file::Path> video_output_dir;
-    file::RelativePath video_prefix_path;
-    
-    if (video) {
-        auto metadata = video->header().metadata;
-        Configuration combined;
-        
-        if(metadata.has_value()) {
-            try {
-                default_config::get(combined);
-                
-                sprite::parse_values(sprite::MapSource{video->filename()}, combined.values, metadata.value(), nullptr, {"filename"}, default_config::deprecations());
-            }
-            catch (...) {
-                FormatExcept("Failed to load metadata from: ", metadata.has_value() ? metadata.value() : "");
-            }
-        }
-        
-        if(video->header().source) {
-            try {
-                meta_source_path_from_video = file::PathArray::from_input(*video->header().source);
-            } catch(const std::exception& ex) {
-                FormatWarning("Cannot parse background video source ", *video->header().source, ": ", ex.what());
-            }
-            
-            if(video->header().conversion_range.start) {
-                video_offset_from_video = video->header().conversion_range.start.value();
-            }
-            
-        } else {
-            /*if ((meta_source_path.empty_or_invalid() || (not combined.map.has("meta_source_path") || meta_source_path == combined.map.at("meta_source_path").value<file::PathArray>()))
-             && combined.map.has("meta_video_scale"))
-             {
-             _source_scale = combined.map.at("meta_video_scale").value<float>();
-             }*/
-            
-            if (combined.has("meta_source_path")) {
-                meta_source_path_from_video = combined.at("meta_source_path").value<file::PathArray>();
-            }
-            auto range = combined.values.value_with_default("video_conversion_range", Range<long_t>(-1, -1));
+    if(video && video->header().source) {
+        if(video->header().conversion_range.start)
+            offset = video->header().conversion_range.start.value();
+    } else if(video && video->header().metadata) {
+        try {
+            sprite::Map recorded;
+            pv::load_metadata_settings(recorded, video->filename(), *video->header().metadata);
+            auto range = recorded.value_with_default("video_conversion_range", Range<long_t>(-1, -1));
             if(range.start > -1)
-                video_offset_from_video = range.start;
-            
-        }
-        
-        if(combined.has("output_prefix")) {
-            video_prefix_path = combined.at("output_prefix").value<file::RelativePath>();
-        }
-        if(combined.has("output_dir")) {
-            video_output_dir = combined.at("output_dir").value<file::Path>();
+                offset = range.start;
+        } catch(const std::exception& ex) {
+            FormatWarning("Cannot read the background conversion range from ", video->filename(), ": ", ex.what());
         }
     }
-    
-    if(video_offset_from_video)
-        offset = video_offset_from_video;
 
-    for(bool from_video : {false, true}) {
-        const auto& source = from_video ? meta_source_path_from_video : meta_source_path;
-        if(source.empty_or_invalid() || settings::is_camera_source(source))
-            continue;
-        const auto source_offset = from_video ? video_offset_from_video : offset;
-        result.tests.emplace(source, source_offset);
-        const auto expression = source.expression();
-        if(not expression && not source.has_single_match()) {
-            const auto input = file::DataLocation::parse("input", source);
-            if(not input.empty())
-                result.tests.emplace(input, source_offset);
-            continue;
-        }
-
-        const file::Path mp4_path = expression ? file::Path(*expression) : source[0];
-        const auto mp4_filename = mp4_path.filename();
-        const file::Path output_name = mp4_path.is_absolute() ? file::Path(mp4_filename) : mp4_path;
-        std::vector candidates{file::DataLocation::parse("input", mp4_path), file::DataLocation::parse("output", output_name)};
-        if(from_video && video)
-        {
-            auto original_pv_folder = video_output_dir.value_or(file::Path{});
-            auto current_pv_folder = video->filename().remove_filename();
-            
-            try {
-                const auto mp4_folder = mp4_path.remove_filename();
-                if(original_pv_folder.empty()) {
-                    original_pv_folder = mp4_folder;
-                    // A moved PV may be one subdirectory below its movie even when
-                    // the recording does not identify its original output folder.
-                    if(video_prefix_path.empty() && mp4_path.is_absolute() && mp4_folder != current_pv_folder
-                       && not mp4_path.is_regular() && not (current_pv_folder / mp4_filename).is_regular())
-                        candidates.push_back(current_pv_folder.remove_filename() / mp4_filename);
-                }
-                if(not original_pv_folder.empty())
-                    original_pv_folder = original_pv_folder / video_prefix_path;
-
-                namespace fs = std::filesystem;
-                file::Path rel = fs::path(fs::path(mp4_folder.str())).lexically_relative(original_pv_folder.str()).string();
-                auto abs = (current_pv_folder / rel / mp4_filename).canonical();
-                if(abs)
-                    candidates.push_back(*abs);
-            }
-            catch (const std::exception& ex) {
-                FormatWarning("Failed to resolve ", original_pv_folder, " for ", video->filename(), ": ", ex.what());
-            }
-        }
-        for(const auto& path : candidates) {
-            result.tests.emplace(expression ? file::PathArray::from_input(path.str()) : file::PathArray::from_file(path), source_offset);
-        }
-    }
-    
+    const auto values = GlobalSettings::read([](const Configuration& config) { return config; });
+    auto source = settings::resolve_video_source(values, video);
+    if(not source)
+        FormatWarning("Cannot load animated gui background: ", no_quotes(source.error()));
+    else if(not settings::is_camera_source(*source))
+        result.tests.emplace_back(std::move(*source), offset);
     return result;
 }
 

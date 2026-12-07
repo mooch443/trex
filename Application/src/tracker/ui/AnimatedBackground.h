@@ -14,7 +14,7 @@
 namespace cmn::gui {
 
 struct BackgroundVideoConfig {
-    std::set<std::pair<file::PathArray, std::optional<int>>> tests;
+    std::vector<std::pair<file::PathArray, std::optional<int>>> tests;
 };
 
 class AnimatedBackground : public Entangled {

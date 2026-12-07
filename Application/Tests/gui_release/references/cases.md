@@ -417,3 +417,53 @@ In each subcase, relaunch with the same arguments and the same raw input path.
 Capture the conversion and reopened Tracking windows for each subcase as
 `13a-convert`, `13a-track`, `13b-convert`, and `13b-track`. Retain the launch logs
 and record each subcase's result separately.
+
+## GUI-14 — Open a PV with a different output prefix
+
+1. Copy `videos/8guppies_20s.mp4` and `videos/test.settings` to `RUN/outputs/gui-14/output/media`
+   as `test.mp4` and `test.settings`. Copy `Application/menu_autumn.mp4` to
+   `RUN/outputs/gui-14/media/test.mp4` and keep both movies in place throughout.
+   Start a GUI session. In Locations, type the absolute fish movie
+   path and the absolute output directory `RUN/outputs/gui-14/output`. Use an
+   empty prefix and filename `test`. Set `output_format = csv` and enter the
+   absolute path `RUN/outputs/gui-14/exports/fish` in `data_prefix`. Read back
+   the committed values. Convert using background subtraction. Hover over the
+   filename/frame display during conversion. The folder preview must show a
+   per-fish `.csv` under the absolute export directory and the PV under `output`.
+2. Close the recording. Type the absolute path of `output/test.pv` in Locations.
+   Verify the original movie is available. Track with an empty prefix, pause at
+   frame 5 and save state. Verify `output/test.results` exists. Close the file.
+3. Reopen the PV by its absolute path. Set `output_dir` to the same absolute
+   output directory and set `output_prefix = test`. Verify the summary names
+   `output/test/test.pv` as the conversion destination and `output/test.pv` for
+   Track. In Locations, Detection, Tracking settings and Preview, verify Convert
+   is unavailable and its tooltip names both paths. Verify Preview plays the
+   original movie. Clear the prefix and verify Convert offers to overwrite
+   `output/test.pv`. Cancel and restore the prefix.
+4. Type the absolute path `RUN/outputs/gui-14/manual.settings` in `settings_file`.
+   Confirm Locations names that file and reports it missing. Create an empty
+   file there, wait for the status to show it exists, then remove it and wait
+   for the missing status. Keep Locations open throughout. Clear the override.
+5. Click Track with only the adjacent results present. The **Results exist**
+   prompt must name `output/test.results`. Choose **Load Results** and verify
+   frame 5. Use **Menu → Load state**, check the same path and confirm. Pause at
+   frame 15 and save state. Verify the new file is `output/test/test.results`.
+   Choose **Menu → Save config**. Verify `meta_source_path` in
+   `output/test/test.settings` contains the single path `media/test.mp4`,
+   relative to the directory containing `output/test.pv`. Quit and relaunch
+   with `-i RUN/outputs/gui-14/output/test.pv -p test -task track`, using the
+   absolute PV path. Verify the log identifies `output/test/test.settings` as
+   the loaded config. Capture the tracking labels over the fish movie. Close the file.
+6. Reopen the same PV and prefix with both results files present. Both the Track prompt
+   and **Menu → Load state** must name the prefixed results and restore frame 15.
+   Close the recording, move the adjacent results to a run-local backup and
+   repeat with only the prefixed results. Expect the same path and frame.
+7. With the recording closed, move the prefixed results aside. Make a corrupt
+   copy of the adjacent backup at `output/test.results` by replacing the header
+   signature `TRACK` with `WRONG` (same length). Reopen with the prefix and
+   choose **Track Again**. In **Menu → Load state**, confirm the adjacent path.
+   Verify the error dialog names the same adjacent file. Retain the valid backups.
+
+Capture the conversion preview, Locations summary, disabled Convert tooltip,
+both results paths in the prompts, and the corrupt-file error. Record the
+restored frame for each successful load.
