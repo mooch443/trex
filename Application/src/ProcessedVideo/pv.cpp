@@ -937,9 +937,8 @@ void migrate_filename(sprite::Map& map) {
     
     auto output_dir = map.value_with_default("output_dir", file::Path{});
     auto output_prefix = map.value_with_default("output_prefix", file::RelativePath{});
-    auto canonical_path = path.canonical() ? path.canonical().value() : path;
-    
-    Print("Found ", path, " (",canonical_path,") with output_dir=",output_dir, " and prefix=",output_prefix);
+
+    prefixed_print("pv", "Found ", path, " with output_dir=",output_dir, " and prefix=",output_prefix);
 
     if(is_absolute) {
         auto parent = path.remove_filename();

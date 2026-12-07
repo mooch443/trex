@@ -43,8 +43,8 @@ namespace {
 void set_global_setting_from_path_string(const std::string& parm, const std::string& path) {
     auto ref = GlobalSettings::get(parm);
     auto& setting = ref.get();
-    if(setting.is_type<file::Path>()) {
-        setting.toProperty<file::Path>() = file::Path(path);
+    if(setting.is_type<file::Path>() || setting.is_type<std::optional<file::Path>>()) {
+        setting = file::Path(path);
     } else {
         setting.set_value_from_string(path);
     }
@@ -64,6 +64,7 @@ struct SettingsScene::Data {
     std::mutex _video_source_mutex;
     struct SourceSelection {
         file::PathArray requested, input, conversion_input{};
+        bool has_recording = false;
     };
     using CheckedSource = std::expected<SourceSelection, std::string>;
     std::future<CheckedSource> check_new_video_source;
@@ -81,11 +82,10 @@ struct SettingsScene::Data {
     std::optional<file::Path> last_output_name;
     bool aliases_selected_pv = false;
     std::optional<file::Path> existing_pv_path;
+    // Conversion and playback use the same checked original input.
     std::optional<file::PathArray> conversion_input;
-
-    // Keep the checked selection for tracking and its original movie for playback.
     std::optional<file::PathArray> current_path;
-    file::PathArray original_video;
+    bool source_has_recording = false;
     
     std::mutex _task_lock;
     std::vector<std::future<void>> _running_tasks;
@@ -256,24 +256,20 @@ struct SettingsScene::Data {
             && detect::yolo::valid_model(detect::yolo::current_detect_model_path());
     }
 
-    file::PathArray current_conversion_source(const Configuration* values = nullptr) const {
-        try {
-            if(not values) {
-                const auto snapshot = GlobalSettings::read([](const Configuration& config) { return config; });
-                return current_conversion_source(&snapshot);
-            }
-            const auto requested = values->at("source").value<file::PathArray>();
-            if(settings::is_camera_source(requested))
-                return requested;
-            const auto selected = file::DataLocation::parse("input", requested, values);
-            if(selected.empty() || settings::video_source_error(selected))
-                return {};
-            if(not selected.any_files_are("pv") && std::ranges::all_of(selected, [](const auto& path) { return path.is_regular(); }))
+    file::PathArray current_conversion_source(const file::PathArray& selected, const pv::File* video) const {
+        if(settings::is_camera_source(selected))
+            return selected;
+        if(not video) {
+            if(std::ranges::all_of(selected, [](const auto& path) { return path.is_regular(); }))
                 return selected;
+            return {};
+        }
 
-            auto original = settings::resolve_video_source(*values);
-            if(original && (not settings::is_camera_source(*original) || not selected.has_single_match("pv")))
-                return *original;
+        try {
+            const auto values = GlobalSettings::read([](const Configuration& config) { return config; });
+            auto original = settings::resolve_video_source(values, video);
+            if(original && not settings::is_camera_source(*original))
+                return std::move(*original);
             return {};
         } catch(const std::exception&) {
             return {};
@@ -505,7 +501,8 @@ struct SettingsScene::Data {
             auto source = READ_SETTING(source, file::PathArray);
             if(source != _loaded_source) {
                 current_path.reset();
-                original_video = {};
+                conversion_input.reset();
+                source_has_recording = false;
             }
             _preview.set_source({});
             check_new_video_source = std::async(std::launch::async, &Data::check_video_source,
@@ -526,7 +523,7 @@ struct SettingsScene::Data {
                 SceneManager::set_switching_error(checked.error());
                 return;
             }
-            auto& [source, input, checked_conversion_input] = *checked;
+            auto& [source, input, checked_conversion_input, has_recording] = *checked;
             if(source != READ_SETTING(source, file::PathArray))
                 return;
 
@@ -537,13 +534,8 @@ struct SettingsScene::Data {
             
             current_path = std::move(input);
             conversion_input = std::move(checked_conversion_input);
-            if(selected_source_is_pv()) {
-                original_video = *conversion_input;
-                _preview.set_source(original_video);
-            } else {
-                original_video = {};
-                _preview.set_source(*current_path);
-            }
+            source_has_recording = has_recording;
+            _preview.set_source(*conversion_input);
             
         } catch(const std::exception& e) {
             if(not callback)
@@ -950,15 +942,28 @@ struct SettingsScene::Data {
                         SETTING(track_background_subtraction) = not BOOL_SETTING(track_background_subtraction);
                     }),
                     VarFunc("video_file", [this](const VarProps&) -> file::PathArray {
-                        if(not original_video.empty_or_invalid())
-                            return original_video;
-                        return current_path.value_or(file::PathArray{});
+                        if(conversion_input && not conversion_input->empty_or_invalid())
+                            return *conversion_input;
+                        if(selected_source_is_pv())
+                            return *current_path;
+                        return {};
                     }),
                     VarFunc("current_conversion_source", [this](const VarProps&) -> file::PathArray {
                         return source_ready() ? conversion_input.value_or(file::PathArray{}) : file::PathArray{};
                     }),
                     VarFunc("selected_source_exists", [this](const VarProps&) -> bool {
                         return selected_source_is_pv();
+                    }),
+                    VarFunc("show_original_video", [this](const VarProps&) -> bool {
+                        return source_has_recording;
+                    }),
+                    VarFunc("sam3_checkpoint_folder", [](const VarProps&) -> std::optional<file::Path> {
+                        const auto checkpoint = READ_SETTING(detect_sam3_model, std::optional<file::Path>);
+                        if(not checkpoint)
+                            return std::nullopt;
+                        if(checkpoint->empty())
+                            return file::from_launch_dir();
+                        return file::from_launch_dir(*checkpoint).remove_filename();
                     }),
                     VarFunc("basler_support_compiled", [](const VarProps&) -> bool {
 #if WITH_PYLON
@@ -1165,13 +1170,13 @@ SettingsScene::Data::CheckedSource SettingsScene::Data::check_video_source(file:
     if(source.empty_or_invalid())
         return {};
 
-    const auto finish = [&](file::PathArray input) -> CheckedSource {
+    const auto finish = [&](file::PathArray input, const pv::File* video = nullptr) -> CheckedSource {
         std::unique_lock guard{_video_source_mutex};
         if(_video_source_changed || (source != _loaded_source && not load_video_settings(source, true, {}, true)))
             return {};
         guard.unlock();
-        auto conversion = current_conversion_source();
-        return SourceSelection{std::move(source), std::move(input), std::move(conversion)};
+        auto conversion = current_conversion_source(input, video);
+        return SourceSelection{std::move(source), std::move(input), std::move(conversion), video != nullptr};
     };
     if(settings::is_camera_source(source))
         return finish(source);
@@ -1185,22 +1190,23 @@ SettingsScene::Data::CheckedSource SettingsScene::Data::check_video_source(file:
     if(input.has_single_match("pv")) {
         pv::File video(input[0]);
         video.header();
-    } else {
-        // An existing PV can still be tracked when its original video has been moved.
-        if(input.has_single_match() && not input[0].is_regular())
-        {
-            const auto name = settings::choose_output_name(lookup);
-            if(file::DataLocation::parse("output", name.path(), &lookup).is_regular())
-                return finish(std::move(input));
-        }
-        
-        if(input.empty())
-            return {};
-        
-        VideoSource v(input);
-        Print("VideoSource for ", no_quotes(utils::ShortenText(source.toStr(), 1000)), " of size ", v.size(), ".");
+        return finish(std::move(input), &video);
     }
-    
+
+    if(input.empty())
+        return {};
+
+    // The configured output PV can still be tracked when a raw input is missing.
+    if(const auto missing = std::ranges::find_if(input, [](const auto& path) { return not path.is_regular(); });
+       missing != input.end())
+    {
+        if(settings::resolve_recording_path(lookup, input).is_regular())
+            return finish(std::move(input));
+        return std::unexpected(format<FormatterType::NONE>("Cannot open the selected video input ", *missing, "."));
+    }
+
+    VideoSource v(input);
+    Print("VideoSource for ", no_quotes(utils::ShortenText(source.toStr(), 1000)), " of size ", v.size(), ".");
     return finish(std::move(input));
 }
 

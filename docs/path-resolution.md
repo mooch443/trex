@@ -3,9 +3,10 @@
 Keep this table and the path-resolution tests up to date together whenever the rules change.
 Assume TRex was launched from `/work`. An em dash means the option was omitted.
 If `launch_dir()` is empty, use the process's current working directory (`cwd()`) wherever these rules refer to the launch directory.
-Relative inputs and relative output directories start at the launch directory.
-The default output root is the original source's directory, or the launch directory for a camera.
-`-p` appends a relative subdirectory to the output root. Outputs include settings, results and exports under `data/`.
+
+- `-i` selects the input. Relative paths start at the launch directory.
+- `-d` sets the output root. A relative `-d` starts at the launch directory. With a single file input and no `-d`, the root is the selected file's directory. For a camera, it is the launch directory.
+- `-p` appends a relative subdirectory to the output root. Settings, results and exports under `data/` follow this location.
 
 | `-i` | `-p` | `-d` | Expected outcome |
 |---|---|---|---|
@@ -18,27 +19,40 @@ The default output root is the original source's directory, or the launch direct
 | `rel/clip.pv` | `run` | `/exports` | Open `/work/rel/clip.pv`. Outputs in `/exports/run/`. |
 | `clip.mov` | — | — | Use or create `/work/clip.pv`. Other outputs alongside it. |
 | `clip.mov` | `run` | — | Use or create `/work/run/clip.pv`. Other outputs alongside it. |
+| `run/clip.mov` | `run` | — | Use or create `/work/run/run/clip.pv`. Other outputs alongside it. |
 | `rel/clip.mov` | `run` | — | Use or create `/work/rel/run/clip.pv`. Other outputs alongside it. |
 | `/media/clip.mov` | `run` | — | Use or create `/media/run/clip.pv`. Other outputs alongside it. |
 | `/media/clip.mov` | — | `out` | Use or create `/work/out/clip.pv`. Other outputs alongside it. |
 | `/media/clip.mov` | `run` | `out` | Use or create `/work/out/run/clip.pv`. Other outputs alongside it. |
 | `rel/clip.mov` | `run` | `/exports` | Use or create `/exports/run/clip.pv`. Other outputs alongside it. |
+| `rel/clip.mov` (missing) | `run` | `/exports` | Track `/exports/run/clip.pv` if it exists. Preview and conversion require `/work/rel/clip.mov`. |
 | `clip` | — | — | Look for the existing recording `/work/clip.pv`. |
 | `clip` | `run` | — | Look only for `/work/run/clip.pv`. If it is missing, the recording shorthand fails. |
 | `clip` | `run` | `/exports` | Look only for `/exports/run/clip.pv`. |
-| `webcam` | `run` | `out` | The recording is `/work/out/run/webcam.pv`. `basler` follows the same rule. |
+| `webcam` | `run` | `out` | The recording is `/work/out/run/webcam.pv`. |
+| `basler` | `run` | `out` | The recording is `/work/out/run/basler.pv`. |
 | — | `run` | `out` | Configure `/work/out/run/` for outputs. Tracking still requires a selected source. |
 
-An explicit PV supplies both frames and PV metadata. A recording of the same name under the output directory cannot replace a missing explicit PV.
-For a movie, AUTO tracks the existing derived PV or converts the raw source there if needed. Explicit tracking requires the recording to exist.
+## Selecting the recording
+
+A directly selected PV supplies both frames and PV metadata at the path given by `-i`. For that input, `-d` and `-p` place settings, results and exports. A missing PV at the selected path is an error.
+
+For a raw movie, TRex derives one PV filename from the input or uses the name supplied with `-o`. AUTO opens that PV for tracking if it exists at the configured output path. Otherwise, AUTO requires the selected raw input to create it. Explicit tracking requires the PV to exist. Preview and conversion always use the selected raw files. If a raw file is missing, those actions are unavailable even when the derived PV can be tracked.
+
 An output name (`-o`) is a literal basename for a raw source. Supplying it with a PV input is an error, as is explicitly requesting conversion of a PV.
 A PV pattern must select one recording for tracking. A selection mixing raw inputs and PVs is invalid.
 For a movie sequence, relative entries in a literal list use the same launch directory as a pattern.
 For example, from `/work/survey`, both `["first.mov", "second.mov"]` and a `*.mov` pattern matching those files give the default name `survey.pv`.
 
-After merging settings, the loader puts the absolute files it successfully opens in `meta_source_path`. When opening `/recordings/shoal.pv` with `output_dir = /work/lab` and `output_prefix = run`, TRex tries `media/raw.mov` at `/recordings/media/raw.mov` first, then at `/work/lab/run/media/raw.mov`. It next tries the movie identified by the PV header before checking the configured path relative to the launch directory. For a single filename, the final fallbacks are `/recordings/raw.mov` and `/work/lab/run/raw.mov`, in that order. Changing the output directory or prefix afterward preserves those selected files. An unmatched value keeps its original spelling. Camera names remain camera names.
+## Locating the original movie
+
+For raw conversion, `meta_source_path` records the selected input files. When TRex opens a PV directly, it can recover the original movie for playback, Preview and reconversion.
+
+For example, open `/recordings/shoal.pv` with `output_dir = /work/lab`, `output_prefix = run` and `meta_source_path = media/raw.mov`. TRex tries `/recordings/media/raw.mov` first, then `/work/lab/run/media/raw.mov`. It next tries the movie identified by the PV header before checking the configured path relative to the launch directory. For a single filename, the final fallbacks are `/recordings/raw.mov` and `/work/lab/run/raw.mov`, in that order.
+
+The loader puts the absolute paths it successfully opens in `meta_source_path`. Changing the output directory or prefix afterward preserves those selected files. An unmatched value keeps its original spelling. Camera names remain camera names.
 When writing settings, PV metadata, results, or recent items, TRex stores absolute `meta_source_path` entries relative to the directory containing the PV if every entry falls within the configured parent-directory limit. For a new recording, TRex uses the directory chosen for the PV. Changing the output directory or prefix while tracking redirects exports and keeps `meta_source_path` relative to the open PV's directory. If any entry cannot be made relative within the limit, TRex keeps the absolute paths. Different Windows drives or network shares require absolute paths. Directory traversal follows the visible path components, preserving symlink names.
-The animated background can also locate the movie for playback. It keeps that choice local and preserves both `source` and `meta_source_path`.
+The animated background uses the selected raw files for playback. When a PV is opened directly, it can locate the original movie and keep that choice local to playback.
 
 An absolute output prefix is invalid. Nested relative prefixes are supported.
 With the same settings, passing a resolved path through the resolver again preserves the complete absolute path.

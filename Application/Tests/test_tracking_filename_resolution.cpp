@@ -306,7 +306,10 @@ TEST_F(VideoSourceResolutionTest, DirectMovieSuppliesItsOwnOriginal) {
     EXPECT_GT(info->length, 0_f);
     EXPECT_FALSE(info->resolution.empty());
 
-    const Configuration values{.values = settings_map(movie, output_dir)};
+    const auto other_movie = copy_guppies_video_fixture(output_dir / "other.mp4");
+    ASSERT_TRUE(other_movie.is_regular());
+    Configuration values{.values = settings_map(movie, output_dir)};
+    values.values["meta_source_path"] = file::PathArray::from_file(other_movie);
     const auto resolved = settings::resolve_video_source(values);
     ASSERT_TRUE(resolved.has_value()) << resolved.error();
     EXPECT_EQ(*resolved, movie);
@@ -603,6 +606,7 @@ struct RecordingPathCase {
     std::string directory{};
     std::string recording;
     std::string outputs;
+    bool input_exists = true;
 };
 
 void PrintTo(const RecordingPathCase& rule, std::ostream* os) {
@@ -640,6 +644,8 @@ const RecordingPathCase recording_paths[] = {
      .recording = "/work/out/run/clip.pv", .outputs = "/work/out/run"},
     {.name = "RelativeMovieWithAbsoluteDirectoryAndPrefix", .input = "rel/clip.mov", .prefix = "run", .directory = "/exports",
      .recording = "/exports/run/clip.pv", .outputs = "/exports/run"},
+    {.name = "MissingMovieWithAbsoluteDirectoryAndPrefix", .input = "rel/clip.mov", .prefix = "run", .directory = "/exports",
+     .recording = "/exports/run/clip.pv", .outputs = "/exports/run", .input_exists = false},
     {.name = "BareRecordingBesideLaunch", .input = "clip",
      .recording = "/work/clip.pv", .outputs = "/work"},
     {.name = "BareRecordingWithPrefix", .input = "clip", .prefix = "run",
@@ -684,7 +690,7 @@ protected:
         const auto& rule = GetParam();
         input = fixture_path(rule.input);
         map.values = settings_map(file::PathArray::from_input(input.str()), fixture_path(rule.directory), std::nullopt, rule.prefix);
-        if(input.has_extension("pv") || input.has_extension("mov"))
+        if(rule.input_exists && (input.has_extension("pv") || input.has_extension("mov")))
             create_regular_file(input.is_absolute() ? input : work / input);
     }
 
@@ -698,9 +704,13 @@ TEST_P(RecordingPathRules, SelectsRecording) {
     SCOPED_TRACE(::testing::PrintToString(GetParam()));
     if(input.has_extension("pv") || input.has_extension("mov")) {
         const auto expected_input = input.is_absolute() ? input : fixture_path("/work") / input;
-        const auto pattern = file::PathArray::from_input(input.remove_extension().str() + ".*");
-        EXPECT_FALSE(pattern.resolves_to_empty()) << "The recording exists in the launch directory.";
-        EXPECT_EQ(pattern.resolved_at().get_paths(), std::vector<file::Path>{input});
+        if(GetParam().input_exists) {
+            const auto pattern = file::PathArray::from_input(input.remove_extension().str() + ".*");
+            EXPECT_FALSE(pattern.resolves_to_empty()) << "The input exists at the selected path.";
+            EXPECT_EQ(pattern.resolved_at().get_paths(), std::vector<file::Path>{input});
+        } else {
+            ASSERT_FALSE(expected_input.is_regular());
+        }
         const auto resolved = file::DataLocation::parse("input", input, &map);
         EXPECT_EQ(resolved, expected_input) << "The literal input must resolve from launch.";
         EXPECT_EQ(file::DataLocation::parse("input", resolved, &map), expected_input)
@@ -1440,23 +1450,24 @@ TEST_F(MetaSourcePathTest, SavingKeepsManuallyEnteredRelativeSource) {
 }
 
 TEST_F(MetaSourcePathTest, MissingOriginalMovieKeepsAbsoluteMetadata) {
-    const auto movie = guppies_video_fixture();
     const auto original = input_dir / "missing-original.mp4";
     ASSERT_FALSE(original.exists());
+    const auto recording = input_dir / "recording";
+    write_pv(recording, original, {});
+    const auto pv = file::PathArray::from_file(recording.add_extension("pv"));
     sprite::Map saved;
     saved["output_dir"] = output_dir;
     saved["meta_source_path"] = file::PathArray::from_file(original);
 
     settings::load(settings::LoadContext{
-        .source = file::PathArray::from_file(movie),
-        .filename = "recording",
-        .task = default_config::TRexTask_t::convert,
+        .source = pv,
+        .task = default_config::TRexTask_t::track,
         .type = track::detect::ObjectDetectionType::background_subtraction,
         .source_map = std::move(saved),
         .quiet = true
     });
 
-    EXPECT_EQ(READ_SETTING(source, file::PathArray), file::PathArray::from_file(movie));
+    EXPECT_EQ(READ_SETTING(source, file::PathArray), pv);
     EXPECT_EQ(READ_SETTING(meta_source_path, file::PathArray), file::PathArray::from_file(original));
 }
 
@@ -1488,6 +1499,9 @@ TEST_F(SettingsPrecedenceTest, SettingsLoadRecoversOrderedOriginalFromProjectBef
     ASSERT_TRUE(cv::imwrite((input_dir / "first.png").str(), frame));
     ASSERT_TRUE(cv::imwrite((input_dir / "second.png").str(), frame));
     const ScopedCurrentPath launch(input_dir.str());
+    const auto recording = project / "recording";
+    write_pv(recording, "missing.mp4", {});
+    const auto pv = file::PathArray::from_file(recording.add_extension("pv"));
 
     const auto relative = file::PathArray::from_files({"second.png", "first.png"});
     sprite::Map saved;
@@ -1496,15 +1510,14 @@ TEST_F(SettingsPrecedenceTest, SettingsLoadRecoversOrderedOriginalFromProjectBef
     saved["meta_source_path"] = relative;
 
     settings::load(settings::LoadContext{
-        .source = file::PathArray::from_file(input_dir / "missing.mp4"),
-        .filename = "recording",
-        .task = default_config::TRexTask_t::convert,
+        .source = pv,
+        .task = default_config::TRexTask_t::track,
         .type = track::detect::ObjectDetectionType::background_subtraction,
         .source_map = std::move(saved),
         .quiet = true
     });
 
-    EXPECT_EQ(READ_SETTING(source, file::PathArray), file::PathArray::from_files({project_second, project_first}));
+    EXPECT_EQ(READ_SETTING(source, file::PathArray), pv);
     EXPECT_EQ(READ_SETTING(meta_source_path, file::PathArray), file::PathArray::from_files({project_second, project_first}));
 }
 
@@ -1643,7 +1656,7 @@ TEST_F(SettingsPrecedenceTest, RecentRecordingRecoversRawVideoMovedBesideItsPv) 
     const auto movie = copy_guppies_video_fixture(input_dir / "camera.mp4");
     const auto recording = output_dir / "group" / "session" / "shoal";
     write_pv(recording, movie, {});
-    auto options = settings_map(file::PathArray::from_files({movie}));
+    auto options = settings_map(file::PathArray::from_file(recording.add_extension("pv")));
     options["meta_source_path"] = file::PathArray::from_file(movie);
     RecentItemJSON recent{.name = recording.str(), .output_prefix = "group/session",
                           .output_dir = "output", .filename = "shoal", ._options = std::move(options)};
@@ -2741,9 +2754,7 @@ TEST(TrackingFilenameResolution, FilenameRejectsSourcePatterns) {
     EXPECT_EQ(file::Filename("coverage-50%.pv").str(), "coverage-50%.pv");
 }
 
-// Policy: Opening a recent conversion recovers a missing source from saved metadata
-// while retaining the selected output directory and prefix.
-TEST_F(TrackingFilenameResolutionTest, LoadContextRecentNestedOutputRestoresOriginalSource) {
+TEST_F(TrackingFilenameResolutionTest, MissingRawInputKeepsItsPathWithADerivedRecording) {
     const auto original_source = copy_guppies_video_fixture(
         file::Path((root / "sequence.mp4").string()));
     const auto nested_output_dir = file::Path(
@@ -2793,31 +2804,31 @@ TEST_F(TrackingFilenameResolutionTest, LoadContextRecentNestedOutputRestoresOrig
         ASSERT_TRUE(stream) << settings_path.str();
     }
 
-    sprite::Map recent_options;
-    recent_options["output_dir"] = nested_output_dir;
-    recent_options["output_prefix"] = output_prefix;
-    recent_options["quiet"] = true;
+    sprite::Map options;
+    options["output_dir"] = nested_output_dir;
+    options["output_prefix"] = output_prefix;
+    const auto requested = file::PathArray::from_file(stale_source);
 
     settings::load(settings::LoadContext{
-        .source = file::PathArray::from_files({stale_source}),
+        .source = requested,
         .filename = file::Path("sequence"),
         .task = default_config::TRexTask_t::convert,
         .type = track::detect::ObjectDetectionType::yolo,
-        .source_map = std::move(recent_options),
+        .source_map = std::move(options),
         .quiet = true
     });
 
-    EXPECT_EQ(READ_SETTING(meta_source_path, file::PathArray),
-              file::PathArray::from_files({original_source}));
-    EXPECT_EQ(READ_SETTING(source, file::PathArray), file::PathArray::from_files({original_source}));
-    EXPECT_NO_THROW({
-        VideoSource source(READ_SETTING(source, file::PathArray));
-    });
-    EXPECT_EQ(GlobalSettings::read([](const Configuration& config) {
-                  const auto name = settings::choose_output_name(config);
-                  return file::DataLocation::parse("output", name.path(), &config).remove_extension();
-              }),
-              video_base);
+    auto config = GlobalSettings::read([](const Configuration& config) { return config; });
+    EXPECT_EQ(config.at("source").value<file::PathArray>(), requested);
+    EXPECT_EQ(config.at("meta_source_path").value<file::PathArray>(), requested);
+    EXPECT_EQ(settings::resolve_recording_path(config), video_path);
+    const auto video = pv::File::Read(video_path);
+    EXPECT_FALSE(settings::resolve_video_source(config, &video).has_value());
+
+    config.values["source"] = file::PathArray::from_file(video_path);
+    const auto original = settings::resolve_video_source(config, &video);
+    ASSERT_TRUE(original.has_value()) << original.error();
+    EXPECT_EQ(*original, file::PathArray::from_file(original_source));
 }
 
 // Policy: Webcam recordings use the selected output directory, or the launch

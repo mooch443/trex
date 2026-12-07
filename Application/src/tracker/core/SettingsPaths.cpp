@@ -282,6 +282,30 @@ std::expected<file::PathArray, std::string> resolve_video_source(const Configura
 }
 
 std::expected<file::PathArray, std::string> resolve_video_source(const Configuration& values, const std::optional<VideoInfo>& info) {
+    const bool pv = info
+        && not info->base.needs_resolving()
+        && info->base.has_single_match("pv");
+
+    const auto requested = values.value_with_default("source", file::PathArray{});
+    if(not requested.empty_or_invalid() && not is_camera_source(requested)) {
+        const auto selected = file::DataLocation::parse("input", requested, &values);
+        if(auto error = video_source_error(selected))
+            return std::unexpected(*error);
+
+        const bool recording_shorthand = pv && not requested.contains_patterns()
+            && selected.has_single_match() && not selected[0].has_extension();
+        if(not selected.has_single_match("pv") && not recording_shorthand) {
+            // A cached video probe can outlive a file that has moved.
+            if(   not selected.empty()
+               && std::ranges::all_of(selected, [](const auto& path) { return path.is_regular(); })
+               && ((info && info->base == selected) || retrieve_video_info(selected)))
+            {
+                return selected;
+            }
+            return std::unexpected(format<FormatterType::NONE>("Cannot open the selected video input ", requested, "."));
+        }
+    }
+
     auto meta_source_path = values.value_with_default("meta_source_path", file::PathArray{});
     if(meta_source_path.empty_or_invalid() && info)
         meta_source_path = info->mp4_source;
@@ -296,10 +320,6 @@ std::expected<file::PathArray, std::string> resolve_video_source(const Configura
     };
     
     Configuration recorded_project;
-    const bool pv = info
-        && not info->base.needs_resolving()
-        && info->base.has_single_match("pv");
-
     /// 0. if there is a single pv file we are opening as source
     /// and the `meta_source_path` is relative, check relative to source first.
     if(pv) {

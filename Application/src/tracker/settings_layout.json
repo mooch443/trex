@@ -15,6 +15,7 @@
         "textfield_w":"{max:100:{+:{element_w}:160}}",
         "machine_learning":"{equal:{global.detect_type}:yolo}",
         "sam3":"{equal:{global.detect_type}:sam3}",
+        "sam3_checkpoint_available":"{nequal:{sam3_checkpoint_folder}:null}",
         "precomputed":"{equal:{global.detect_type}:precomputed}",
         "label_offset":[15,0],
         "label_origin":[0,0],
@@ -392,13 +393,33 @@
                                         "max_size":"[{inside_label_w},0]"
                                     },
                                     {
-                                        "type":"settings",
-                                        "var":"detect_sam3_model",
-                                        "corners": ["bottomright"],
-                                        "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
-                                        "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
-                                        "size":"[{max:60:{-:{element_w}:{inside_label_w}}},65]",
-                                        "desc":""
+                                        "type":"hlayout",
+                                        "children":[
+                                            {
+                                                "type":"settings",
+                                                "var":"detect_sam3_model",
+                                                "corners":"{if:{sam3_checkpoint_available}:['none']:['bottomright']}",
+                                                "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                                "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                                "size":"[{max:60:{-:{-:{element_w}:{inside_label_w}}:{if:{sam3_checkpoint_available}:40:0}}},65]",
+                                                "desc":""
+                                            },
+                                            {
+                                                "type":"condition",
+                                                "var":"{sam3_checkpoint_available}",
+                                                "then":{
+                                                    "type":"button",
+                                                    "corners":["bottomright"],
+                                                    "text":"<sym>🗁</sym>",
+                                                    "tooltip":"Choose a SAM3 checkpoint.",
+                                                    "fill":"{if:{||:{selected}:{hovered}}:[60,60,60,200]:[50,50,50,200]}",
+                                                    "line":"{if:{||:{selected}:{hovered}}:[100,175,250,200]:[100,100,100,50]}",
+                                                    "size":[40,65],
+                                                    "font":{"align":"center","size":0.8,"style":"bold"},
+                                                    "action":"choose-file:detect_sam3_model:{sam3_checkpoint_folder}:model file:*.pt *.pth"
+                                                }
+                                            }
+                                        ]
                                     }
                                 ]
                                 ]

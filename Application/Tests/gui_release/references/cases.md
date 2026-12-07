@@ -156,6 +156,13 @@ and record that subcase separately; otherwise report model preservation blocked.
    its MP4 present. Verify the committed PV and MP4 paths in **Locations**.
    Confirm the background plays the MP4, **Preview** processes it, and
    **Convert** offers to overwrite the selected PV. Cancel the dialog.
+7. Use a PV whose header points to an existing movie in another directory.
+   In **Locations**, paste a missing movie path with the same basename into
+   **Input**. Set the output directory and prefix to the PV's location and
+   verify all three fields. Confirm **Preview** and **Convert** are disabled
+   and **Track** names that PV. Then paste the PV path into **Input** and
+   verify it commits. Confirm **Video source** appears, the Settings
+   background plays the original, and **Preview** processes its frames.
 
 ## GUI-04 — Start over
 

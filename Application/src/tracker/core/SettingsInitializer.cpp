@@ -860,6 +860,7 @@ void LoadContext::load_gui_settings() {
 
 void LoadContext::estimate_meta_variables() {
     std::optional<VideoInfo> info;
+    bool converting_raw = false;
     {
         auto source = combined.at("source").value<file::PathArray>();
         const bool camera = is_camera_source(source);
@@ -867,6 +868,10 @@ void LoadContext::estimate_meta_variables() {
             source = file::DataLocation::parse("input", source, &combined);
         if(video_source_error(source))
             return;
+        converting_raw = task == TRexTask_t::convert && not camera
+            && not source.empty() && not source.has_single_match("pv");
+        if(converting_raw)
+            combined.values["meta_source_path"] = source;
         if((camera || (not source.empty() && not source.has_single_match("pv"))) && task != TRexTask_t::convert) {
             const auto recording = resolve_recording_path(combined, source);
             if(recording.is_regular())
@@ -899,7 +904,8 @@ void LoadContext::estimate_meta_variables() {
     }
     
     if(auto original = combined.values.value_with_default("meta_source_path", file::PathArray{});
-          not original.empty_or_invalid() 
+          not converting_raw
+       && not original.empty_or_invalid()
        && not is_camera_source(original) 
        && not source.resolves_to_empty())
     {
@@ -907,13 +913,6 @@ void LoadContext::estimate_meta_variables() {
            resolved)
         {
             combined.values["meta_source_path"] = *resolved;
-            if(is_in(task, TRexTask_t::convert, TRexTask_t::none)
-               && not info && (source.needs_resolving() || not source.any_files_are("pv"))) /// only replace invalid raw input
-            {
-                source = *resolved;
-                combined.values["source"] = source;
-                set_config_if_different("source", combined.values);
-            }
 #ifndef NDEBUG
             if(not quiet)
                 Print("// Successfully found meta_source_path at ", no_quotes(utils::ShortenText(combined.values["meta_source_path"].value<file::PathArray>().toStr(), 250)));
