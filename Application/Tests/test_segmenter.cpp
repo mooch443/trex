@@ -407,6 +407,23 @@ TEST(SegmenterInputTest, OpeningMixedPvAndRawFilesThrowsBeforeConversion) {
     EXPECT_THROW(segmenter.open_video(), std::invalid_argument);
 }
 
+TEST(SegmenterInputTest, IrregularVideoTimestampsPreserveBothWarnings) {
+    // At 60000/1001 fps, the timestamps around the first gap map to 11, 13, 13, 14.
+    const Path movie = Path(TREX_TEST_FOLDER) / "data/irregular_frame_timestamps.mp4";
+    ASSERT_TRUE(movie.is_regular());
+    FfmpegVideoCapture capture(movie.str());
+    ASSERT_TRUE(capture.is_open());
+
+    cv::Mat frame(32, 32, CV_8UC3);
+    for(uint32_t index = 0; index < 12; ++index) {
+        ASSERT_TRUE(capture.read(index, frame)) << "Frame " << index;
+    }
+    ASSERT_TRUE(capture.read(14, frame));
+    const auto warnings = capture.recovered_errors();
+    EXPECT_TRUE(warnings.contains("Dropped frames during video decoding."));
+    EXPECT_TRUE(warnings.contains(FfmpegVideoCapture::irregular_timestamps));
+}
+
 TEST(SegmenterExistingOutputTest, InvalidPvRequiresExplicitStartOver) {
     register_data_locations_once();
     reset_global_settings();

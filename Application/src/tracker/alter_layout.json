@@ -163,6 +163,18 @@
 							"font":{"size":0.5}, "color":[230,230,230], "shadow":0.35
 						},
 						"else":{ "type":"rect", "size":[0,0] }
+					},
+					{
+						"type":"condition",
+						"var":"{video_timestamp_warning}",
+						"then":{
+							"type":"stext",
+							"name":"video_timestamp_warning_text",
+							"clickable":"{bool:{ffmpeg_retime}}",
+							"click":"copy_ffmpeg_fix:retime",
+							"text":"<orange><sym>⮿</sym> {video_timestamp_warning}</orange>",
+							"font":{"size":0.5}, "color":[230,230,230], "shadow":0.35
+						}
 					}
 				]
 			}
@@ -234,6 +246,21 @@
 			"text":"You may want to fix your video file (e.g. using <c>ffmpeg</c>) and try again. <c>ffmpeg</c> is a widely used command-line tool for video processing, already installed within your current conda environment (<c><cyan>{folder:{folder:{global.python_path}}}</cyan></c>). It can also be downloaded from <c><cyan>https://ffmpeg.org/</cyan></c>.\n\nA simple way to remux your file from the terminal (PowerShell on Windows) is:\n<c><cyan>{ffmpeg_fix}</cyan></c>\n<sym>⮩</sym> <i>click to copy to clipboard</i>\n\nThis will create a new file with the extension <c><cyan>.mp4</cyan></c> without reencoding."
 		},
 		"else":{"type":"rect", "size":[0,0]}
+	},
+	{
+		"type":"condition",
+		"var":"{&&:{bool:{ffmpeg_retime}}:{hovered:video_timestamp_warning_text}}",
+		"then":{
+			"type":"stext",
+			"fill":[0,0,0,180],
+			"pad":[10,5,10,5],
+			"pos":"[{mouse.x},{+:{mouse.y}:15}]",
+			"origin":[0,0],
+			"font":{"size":0.5},
+			"color":[255,255,255],
+			"max_size":[400,0],
+			"text":"Create a constant-frame-rate copy for tracking. FFprobe reads the nominal frame rate and FFmpeg re-encodes each decoded image once at that rate. The new <c>_cfr.mp4</c> contains video only. Its playback duration may change.\n\nRun in a terminal (PowerShell on Windows) with FFprobe and an FFmpeg build that includes <c>libx264</c>.\n<c><cyan>{ffmpeg_retime}</cyan></c>\n<sym>⮩</sym> <i>click the warning to copy the command</i>"
+		}
 	},
 	{
 		"type":"condition",

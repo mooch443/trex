@@ -936,7 +936,7 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
     check_video_info(true, nullptr);
     retry_video_info();
 
-    const auto ffmpeg_fix = GlobalSettings::read([](const Configuration& config) -> std::string {
+    const auto ffmpeg_fixes = GlobalSettings::read([](const Configuration& config) -> std::pair<std::string, std::string> {
         const auto source = config.at("source").value<file::PathArray>();
         if(source.empty_or_invalid() || settings::is_camera_source(source))
             return {};
@@ -946,7 +946,7 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
             return {};
 
         const auto& input = files[0];
-        const auto output = file::Path(input.filename()).remove_extension().str() + "_fixed.mp4";
+        const auto output = "./" + file::Path(input.filename()).remove_extension().str();
         const auto quote = [](std::string_view arg) {
 #ifdef _WIN32
             return "'" + utils::find_replace(arg, "'", "''") + "'";
@@ -954,7 +954,18 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
             return "'" + utils::find_replace(arg, "'", "'\\''") + "'";
 #endif
         };
-        return "ffmpeg -i " + quote(input.str()) + " -c copy " + quote("./" + output);
+        const auto movie = quote(input.str());
+        const auto probe = "ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 " + movie;
+#ifdef _WIN32
+        const auto rate = "$trex_fps = " + probe + "; ";
+#else
+        const auto rate = "trex_fps=$(" + probe + ") && ";
+#endif
+        return {
+            "ffmpeg -i " + movie + " -c copy " + quote(output + "_fixed.mp4"),
+            rate + "ffmpeg -n -i " + movie + " -map 0:v:0 -vf \"settb=1/($trex_fps),setpts=N\" -r \"$trex_fps\""
+                + " -fps_mode cfr -c:v libx264 -preset fast -crf 18 -bf 0 " + quote(output + "_cfr.mp4")
+        };
     });
     
     context.actions = {
@@ -980,7 +991,9 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
                 ref.get().set_value_from_string(value);
             }
         }),
-        ActionFunc("copy_ffmpeg_fix", [ffmpeg_fix](const Action&) {
+        ActionFunc("copy_ffmpeg_fix", [ffmpeg_fixes](const Action& action) {
+            const auto& ffmpeg_fix = not action.parameters.empty() && action.first() == "retime"
+                ? ffmpeg_fixes.second : ffmpeg_fixes.first;
             if(ffmpeg_fix.empty())
                 return;
 
@@ -1164,14 +1177,24 @@ dyn::DynamicGUI ConvertScene::Data::init_gui(Base* window) {
             return std::vector<Bounds>(_current_data.tiles.begin(), _current_data.tiles.end());
         }),
         VarFunc("video_error", [this](const VarProps&) -> std::string {
-            if(_recovered_error.empty())
+            auto errors = _recovered_error;
+            errors.erase(FfmpegVideoCapture::irregular_timestamps);
+            if(errors.empty())
                 return "";
-            else if(_recovered_error.size() == 1)
-                return (std::string)*_recovered_error.begin();
-            return Meta::toStr(_recovered_error);
+            else if(errors.size() == 1)
+                return (std::string)*errors.begin();
+            return Meta::toStr(errors);
         }),
-        VarFunc("ffmpeg_fix", [ffmpeg_fix](const VarProps&) {
-            return ffmpeg_fix;
+        VarFunc("video_timestamp_warning", [this](const VarProps&) -> std::string {
+            if(_recovered_error.contains(FfmpegVideoCapture::irregular_timestamps))
+                return std::string(FfmpegVideoCapture::irregular_timestamps);
+            return {};
+        }),
+        VarFunc("ffmpeg_fix", [ffmpeg_fixes](const VarProps&) {
+            return ffmpeg_fixes.first;
+        }),
+        VarFunc("ffmpeg_retime", [ffmpeg_fixes](const VarProps&) {
+            return ffmpeg_fixes.second;
         }),
         VarFunc("is_initializing", [](const VarProps&) {
             return Detection::is_initializing();
