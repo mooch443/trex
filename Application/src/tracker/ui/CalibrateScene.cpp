@@ -160,6 +160,7 @@ void CalibrateScene::_draw(DrawStructure &graph) {
                                 e.advance_wrap(*_data->_cm_text);
                             });
                             e->auto_size(Margin{0, 0});
+                            _data->_cm_text->set(LineClr{100,175,250,200});
                             
                             auto S = pts.front();
                             auto E = pts.back();

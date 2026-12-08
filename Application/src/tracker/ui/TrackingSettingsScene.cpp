@@ -71,11 +71,6 @@ void TrackingSettingsScene::_draw(DrawStructure& graph) {
             .gui = SceneManager::getInstance().gui_task_queue(),
             .path = "tracking_settings_layout.json",
             .context = {
-                ActionFunc("go-back", [](auto){
-                    auto prev = SceneManager::getInstance().last_active();
-                    if(prev)
-                        SceneManager::getInstance().set_active(prev);
-                }),
                 ActionFunc("convert", [](auto){
                     SceneManager::getInstance().set_active("convert-scene");
                 }),

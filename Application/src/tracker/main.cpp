@@ -1030,6 +1030,8 @@ int main(int argc, char**argv) {
         FormatExcept("Unknown deinit() error, quitting normally anyways. ", e.what());
     }
     
+    WorkProgress::signal_shutdown();
+    
     if(not nowindow) {
         /// possibly throw if something was left here
         SceneManager::getInstance().update_queue();

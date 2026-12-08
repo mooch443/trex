@@ -165,23 +165,24 @@ ENUM_CLASS_DOCS(blob_split_algorithm_t,
     "Do not actually attempt to split blobs. Just ignore blobs until they split by themselves."
 )
 
-// current, v200, v119, v118_3, v110, v100, convnext_base, vgg_16, vgg_19, mobilenet_v3_small, mobilenet_v3_large, inception_v3, resnet_50_v2, efficientnet_b0, resnet_18
+// current, v200, v119, v118_3, v110, v100, convnext_base, vgg_16, vgg_19, mobilenet_v3_small, mobilenet_v3_large, inception_v3, resnet_50_v2, efficientnet_b0, resnet_18, vit_s8_dino
 ENUM_CLASS_DOCS(visual_identification_version_t,
-    "This always points to the current version.",
-    "The v200 model introduces a deeper architecture with five convolutional layers, compared to the four layers in v119. The convolutional layers in v200 have channel sizes of 64, 128, 256, 512, and 512, whereas v119 has channel sizes of 256, 128, 32, and 128. Additionally, v200 incorporates global average pooling and larger dropout rates, enhancing regularization. Both models use Batch Normalization, ReLU activations, and MaxPooling, but v200 features a more complex fully connected layer structure with an additional dropout layer before the final classification.",
-    "The v119 model introduces an additional convolutional layer, increasing the total to four layers with channel sizes of 256, 128, 32, and 128, compared to the three layers in v118_3 with channel sizes of 16, 64, and 100. Additionally, v119 features larger fully connected layers with 1024 units in the first layer, whereas v118_3 has 100 units. Both models maintain the use of MaxPooling, Dropout, Batch Normalization, and a final Softmax activation for class probabilities.",
-    "The order of Max-Pooling layers was changed, along with some other minor changes.",
-    "Changed activation order, added BatchNormalization. No Flattening to maintain spatial context.",
-    "The original layout.",
-    "The ConvNeXtBase architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a modernized ResNet-inspired structure with large kernel sizes, efficient attention mechanisms, and an optimized design for both computational efficiency and performance, aimed at achieving state-of-the-art results on large-scale image datasets.",
-    "The VGG16 architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a simple and straightforward structure with small kernel sizes, a large number of layers, and a focus on simplicity and ease of use, aimed at achieving strong results on small-scale image datasets.",
-    "The VGG19 architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a simple and straightforward structure with small kernel sizes, a large number of layers, and a focus on simplicity and ease of use, aimed at achieving strong results on small-scale image datasets.",
-    "The MobileNetV3Small architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a lightweight structure with small kernel sizes, efficient depthwise separable convolutions, and an emphasis on computational efficiency and performance, aimed at achieving strong results on mobile and edge devices with limited computational resources.",
-    "The MobileNetV3Large architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a lightweight structure with small kernel sizes, efficient depthwise separable convolutions, and an emphasis on computational efficiency and performance, aimed at achieving strong results on mobile and edge devices with limited computational resources.",
-    "The InceptionV3 architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a complex structure with multiple parallel paths, efficient factorization methods, and an emphasis on computational efficiency and performance, aimed at achieving strong results on large-scale image datasets.",
-    "The ResNet50V2 architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a modernized ResNet-inspired structure with bottleneck blocks, efficient skip connections, and an optimized design for both computational efficiency and performance, aimed at achieving strong results on large-scale image datasets.",
-    "The EfficientNetB0 architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a lightweight structure with small kernel sizes, efficient depthwise separable convolutions, and an emphasis on computational efficiency and performance, aimed at achieving strong results on mobile and edge devices with limited computational resources.",
-    "The ResNet18 architecture is a deep convolutional neural network (CNN) designed for image classification tasks, featuring a modernized ResNet-inspired structure with bottleneck blocks, efficient skip connections, and an optimized design for both computational efficiency and performance, aimed at achieving strong results on large-scale image datasets."
+    "Alias for v119.",
+    "Five convolutional layers with global average pooling and higher dropout.",
+    "Four convolutional layers with a 1024-unit classifier layer.",
+    "Compact three-layer CNN with revised pooling order.",
+    "Legacy three-layer CNN with max pooling before batch normalization.",
+    "Original TRex CNN.",
+    "ImageNet-pretrained ConvNeXt Base with large convolution kernels.",
+    "ImageNet-pretrained VGG16 with 16 weight layers.",
+    "ImageNet-pretrained VGG19 with 19 weight layers.",
+    "ImageNet-pretrained MobileNetV3 Small for lower compute cost.",
+    "MobileNetV3 Large trained from scratch.",
+    "InceptionV3 trained from scratch with parallel convolution branches.",
+    "ImageNet-pretrained torchvision ResNet50 with bottleneck blocks.",
+    "ImageNet-pretrained EfficientNet-B0 with compact inverted residual blocks.",
+    "ImageNet-pretrained ResNet18 with basic residual blocks.",
+    "Six DINO ViT-S/8 blocks on native crops. Fresh training downloads uncached weights. AdamW decay 0.05. Benchmark gpu_learning_rate is 0.00003."
 )
 
 ENUM_CLASS_DOCS(TRexTask_t,
@@ -1119,7 +1120,7 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         CONFIG("individual_image_scale", std::optional<double>{1.0}, "Scaling applied to the images before passing them to the network. If set to null, the contents will be resized to fill the frame.");
         CONFIG("visual_identification_model_path", std::optional<file::Path>{}, "If this is set to a path, visual identification 'load weights' or 'apply' will try to load this path first if it exists. Accepts exported .pt2 models and legacy .pth or .pt checkpoints. This way you can facilitate transfer learning (taking a model file from one video and applying it to a different video of the same individuals).", PUBLIC, {std::optional<file::Path>{file::Path("models/visual_identification_weights_model.pt2")}});
         CONFIG("visual_identification_save_images", false, "If set to true, the program will save the images used for a successful training of the visual identification to `output_dir`.");
-        CONFIG("visual_identification_version", visual_identification_version_t::v118_3, "Newer versions of TRex sometimes change the network layout for (e.g.) visual identification, which will make them incompatible with older trained models. This parameter allows you to change the expected version back, to ensure backwards compatibility. It also features many public network layouts available from the Keras package. In case training results do not match expectations, please first check the quality of your trajectories before trying out different network layouts.");
+        CONFIG("visual_identification_version", visual_identification_version_t::v118_3, "Model architecture for visual identification. Match the architecture when resuming older weights. Check trajectory quality before switching models.");
         CONFIG("accumulation_enable", true, "Enables or disables the idtrackerai-esque accumulation protocol cascade. It is usually a good thing to enable this (especially in more complicated videos), but can be disabled as a fallback (e.g. if computation time is a major constraint).");
         CONFIG("accumulation_sufficient_uniqueness", float(0), "If changed (from 0), the ratio given here will be the acceptable uniqueness for the video - which will stop accumulation if reached.");
         CONFIG("auto_train_dont_apply", false, "If set to true, setting `auto_train` will only train and not apply the trained network.");

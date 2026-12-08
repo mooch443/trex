@@ -430,11 +430,16 @@ and record each subcase's result separately.
 1. Copy `videos/8guppies_20s.mp4` and `videos/test.settings` to `RUN/outputs/gui-14/output/media`
    as `test.mp4` and `test.settings`. Copy `Application/menu_autumn.mp4` to
    `RUN/outputs/gui-14/media/test.mp4` and keep both movies in place throughout.
+   Copy GUI-02's baseline PV beside the fish movie as `media/test.mp4.pv`.
    Start a GUI session. In Locations, type the absolute fish movie
    path and the absolute output directory `RUN/outputs/gui-14/output`. Use an
    empty prefix and filename `test`. Set `output_format = csv` and enter the
    absolute path `RUN/outputs/gui-14/exports/fish` in `data_prefix`. Read back
-   the committed values. Convert using background subtraction. Hover over the
+   the committed values. Verify that Configuration treats the fish movie as raw
+   input even with the adjacent `test.mp4.pv` present. The original-video field
+   for a selected PV should be absent, Preview should process the fish movie,
+   and Convert should be available with the destination `output/test.pv`.
+   Convert using background subtraction. Hover over the
    filename/frame display during conversion. The folder preview must show a
    per-fish `.csv` under the absolute export directory and the PV under `output`.
 2. Close the recording. Type the absolute path of `output/test.pv` in Locations.

@@ -628,9 +628,25 @@ add_test(NAME test-tiling COMMAND test_tiling)
 add_test(NAME test-segmenter COMMAND test_segmenter)
 trex_prepend_test_path(test-segmenter trex_check_python)
 set_tests_properties(test-segmenter PROPERTIES TIMEOUT 300)
-add_test(NAME test-detection-pipeline-failures COMMAND test_detection_pipeline_failures)
+add_test(NAME test-detection-pipeline-failures COMMAND test_detection_pipeline_failures
+    "--gtest_filter=-WorkProgressShutdown.*")
 trex_prepend_test_path(test-detection-pipeline-failures trex_check_python)
 set_tests_properties(test-detection-pipeline-failures PROPERTIES TIMEOUT 300)
+# Each case starts with a fresh worker and shutdown state.
+foreach(shutdown_case IN ITEMS
+    RejectsFirstSubmissionAfterShutdown
+    StopsIdleWorkerAndRejectsWork
+    DrainsRunningAndQueuedWork
+    RejectsSubmissionThatReachesQueueAfterShutdown
+    ConcurrentStartupAndShutdownComplete
+    OrdinaryStopStillAllowsRestart
+    ClearingShutdownAllowsRestart)
+    set(test_name "test-work-progress-shutdown-${shutdown_case}")
+    add_test(NAME ${test_name} COMMAND test_detection_pipeline_failures
+        "--gtest_filter=WorkProgressShutdown.${shutdown_case}")
+    trex_prepend_test_path(${test_name} trex_check_python)
+    set_tests_properties(${test_name} PROPERTIES TIMEOUT 90)
+endforeach()
 add_test(NAME test-tracking-export-e2e COMMAND test_tracking_export_e2e)
 trex_prepend_test_path(test-tracking-export-e2e trex_check_python)
 set_tests_properties(test-tracking-export-e2e PROPERTIES TIMEOUT 600)

@@ -520,7 +520,7 @@ struct SettingsScene::Data {
             if(_video_source_changed)
                 return;
             if(not checked) {
-                SceneManager::set_switching_error(checked.error());
+                //SceneManager::set_switching_error(checked.error());
                 return;
             }
             auto& [source, input, checked_conversion_input, has_recording] = *checked;
@@ -594,23 +594,6 @@ struct SettingsScene::Data {
                                 }
                             }, "This will reset all settings you have made here to defaults, except for the file, output prefix and folder.\n\nAre you sure you want to do this?", "Reset settings", "Reset", "Cancel");
                             
-                        });
-                    }),
-                    ActionFunc("go-back", [this](auto){
-                        if(_last_layouts.empty()) {
-                            SceneManager::enqueue(SceneManager::AlwaysAsync{}, []() {
-                                SceneManager::getInstance().set_active("starting-scene");
-                            });
-                            return;
-                        }
-                        
-                        layout_name = _last_layouts.top();
-                        last_opened_tab.set(layout_name);
-                        _last_layouts.pop();
-                        
-                        SceneManager::enqueue(SceneManager::AlwaysAsync{}, [this]() {
-                            dynGUI.clear();
-                            dynGUI = {};
                         });
                     }),
                     ActionFunc("convert", [this](auto){
@@ -1187,7 +1170,19 @@ SettingsScene::Data::CheckedSource SettingsScene::Data::check_video_source(file:
     if(auto error = settings::video_source_error(input))
         return std::unexpected(*error);
 
+    if(input.is_single_file()
+       && not input[0].is_regular()
+       && not input.has_single_match("pv"))
+    {
+        auto added_extension = input[0].add_extension("pv");
+        if(added_extension.is_regular()) {
+            input = file::PathArray::from_file(added_extension);
+        }
+    }
+    
     if(input.has_single_match("pv")) {
+        if(not input[0].is_regular())
+            return std::unexpected("Cannot find input video "+input[0].str()+".");
         pv::File video(input[0]);
         video.header();
         return finish(std::move(input), &video);

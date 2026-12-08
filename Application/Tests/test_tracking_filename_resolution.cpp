@@ -315,6 +315,21 @@ TEST_F(VideoSourceResolutionTest, DirectMovieSuppliesItsOwnOriginal) {
     EXPECT_EQ(*resolved, movie);
 }
 
+TEST_F(VideoSourceResolutionTest, DirectMovieKeepsItsSourceBesideAnAppendedPv) {
+    const auto movie = copy_guppies_video_fixture(input_dir / "clip.mp4");
+    const auto adjacent_pv = copy_processed_video_fixture(input_dir / "clip.mp4.pv");
+    const auto recording = create_regular_file(output_dir / "run" / "clip.pv");
+    ASSERT_TRUE(adjacent_pv.is_regular());
+
+    const auto source = file::PathArray::from_file(movie);
+    const Configuration values{.values = settings_map(source, output_dir, std::nullopt, "run")};
+    const auto resolved = settings::resolve_video_source(values);
+
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, source);
+    EXPECT_EQ(settings::resolve_recording_path(values), recording);
+}
+
 TEST_F(VideoSourceResolutionTest, MissingMovieHasNoVideoInfoOrResolvedSource) {
     const ScopedCurrentPath launch(input_dir.str());
     const auto movie = file::PathArray::from_file("webcam");

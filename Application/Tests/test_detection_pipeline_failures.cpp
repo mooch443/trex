@@ -469,3 +469,187 @@ TEST(WorkProgressFailures, AutoTrainStartupFailureTerminates) {
         throw U_EXCEPTION("auto_train failed on startup (fake)");
     });
 }
+
+namespace {
+
+struct WorkProgressTestGuard {
+    enum class InitialWorker { stopped, running };
+
+    explicit WorkProgressTestGuard(InitialWorker worker = InitialWorker::running) {
+        gui::WorkProgress::signal_shutdown(false);
+        if(worker == InitialWorker::running)
+            gui::WorkProgress::instance().start();
+    }
+
+    ~WorkProgressTestGuard() {
+        gui::WorkProgress::signal_shutdown();
+    }
+
+    WorkProgressTestGuard(const WorkProgressTestGuard&) = delete;
+    WorkProgressTestGuard& operator=(const WorkProgressTestGuard&) = delete;
+};
+
+void expect_rejected_work(std::future<void> future) {
+    ASSERT_TRUE(future.valid());
+    ASSERT_EQ(future.wait_for(std::chrono::seconds(0)), std::future_status::ready);
+    EXPECT_THROW(future.get(), std::runtime_error);
+}
+
+struct PauseSubmissionOnCopy {
+    PauseSubmissionOnCopy(std::once_flag& pause_once, std::promise<void>& copying,
+                          std::shared_future<void> resume, std::atomic_bool& ran)
+        : pause_once(pause_once), copying(copying), resume(std::move(resume)), ran(ran)
+    { }
+
+    PauseSubmissionOnCopy(PauseSubmissionOnCopy&&) = default;
+
+    // The first WorkItem callback copy pauses the submission before it reaches the queue.
+    PauseSubmissionOnCopy(const PauseSubmissionOnCopy& other)
+        : pause_once(other.pause_once), copying(other.copying), resume(other.resume), ran(other.ran)
+    {
+        std::call_once(pause_once, [this]() {
+            copying.set_value();
+            resume.wait();
+        });
+    }
+
+    void operator()() const {
+        ran = true;
+    }
+
+    std::once_flag& pause_once;
+    std::promise<void>& copying;
+    std::shared_future<void> resume;
+    std::atomic_bool& ran;
+};
+
+} // namespace
+
+TEST(WorkProgressShutdown, RejectsFirstSubmissionAfterShutdown) {
+    TestWatchdog watchdog(kWaitDeadline);
+    WorkProgressTestGuard work_progress(WorkProgressTestGuard::InitialWorker::stopped);
+    std::atomic_bool ran{false};
+
+    gui::WorkProgress::signal_shutdown();
+    gui::WorkProgress::instance().start();
+
+    expect_rejected_work(gui::WorkProgress::add_queue("late job", [&]() { ran = true; }));
+    EXPECT_FALSE(ran.load());
+}
+
+TEST(WorkProgressShutdown, StopsIdleWorkerAndRejectsWork) {
+    TestWatchdog watchdog(kWaitDeadline);
+    WorkProgressTestGuard work_progress;
+    std::atomic_bool ran{false};
+
+    gui::WorkProgress::signal_shutdown();
+
+    expect_rejected_work(gui::WorkProgress::add_queue("late job", [&]() { ran = true; }));
+    EXPECT_FALSE(ran.load());
+}
+
+TEST(WorkProgressShutdown, DrainsRunningAndQueuedWork) {
+    TestWatchdog watchdog(kWaitDeadline);
+    WorkProgressTestGuard work_progress;
+    std::promise<void> running;
+    auto started = running.get_future();
+    std::promise<void> release_running_job;
+    auto resume = release_running_job.get_future().share();
+    auto first = gui::WorkProgress::add_queue("running job", [&, resume]() {
+        running.set_value();
+        resume.wait();
+    });
+    started.get();
+    std::atomic_bool queued_job_ran{false};
+    auto second = gui::WorkProgress::add_queue("queued job", [&]() { queued_job_ran = true; });
+    EXPECT_EQ(second.wait_for(std::chrono::seconds(0)), std::future_status::timeout);
+
+    auto shutdown = std::async(std::launch::async, []() { gui::WorkProgress::signal_shutdown(); });
+    release_running_job.set_value();
+    shutdown.get();
+
+    ASSERT_EQ(first.wait_for(std::chrono::seconds(0)), std::future_status::ready);
+    ASSERT_EQ(second.wait_for(std::chrono::seconds(0)), std::future_status::ready);
+    EXPECT_NO_THROW(first.get());
+    EXPECT_NO_THROW(second.get());
+    EXPECT_TRUE(queued_job_ran.load());
+}
+
+TEST(WorkProgressShutdown, RejectsSubmissionThatReachesQueueAfterShutdown) {
+    TestWatchdog watchdog(kWaitDeadline);
+    WorkProgressTestGuard work_progress(WorkProgressTestGuard::InitialWorker::stopped);
+    std::once_flag pause_once;
+    std::promise<void> copying;
+    auto copy_started = copying.get_future();
+    std::promise<void> release_submission;
+    std::atomic_bool ran{false};
+    std::function<void()> callback = PauseSubmissionOnCopy{
+        pause_once, copying, release_submission.get_future().share(), ran
+    };
+    auto submission = std::async(std::launch::async, [&]() {
+        return gui::WorkProgress::add_queue("in-flight job", callback);
+    });
+    copy_started.get();
+
+    gui::WorkProgress::signal_shutdown();
+    release_submission.set_value();
+
+    expect_rejected_work(submission.get());
+    EXPECT_FALSE(ran.load());
+}
+
+TEST(WorkProgressShutdown, ConcurrentStartupAndShutdownComplete) {
+    TestWatchdog watchdog(kWaitDeadline);
+    WorkProgressTestGuard work_progress(WorkProgressTestGuard::InitialWorker::stopped);
+    std::promise<void> release_threads;
+    auto begin = release_threads.get_future().share();
+    auto startup = std::async(std::launch::async, [begin]() {
+        begin.wait();
+        gui::WorkProgress::instance();
+    });
+    auto shutdown = std::async(std::launch::async, [begin]() {
+        begin.wait();
+        gui::WorkProgress::signal_shutdown();
+    });
+
+    release_threads.set_value();
+
+    startup.get();
+    shutdown.get();
+    std::atomic_bool ran{false};
+    expect_rejected_work(gui::WorkProgress::add_queue("late job", [&]() { ran = true; }));
+    EXPECT_FALSE(ran.load());
+}
+
+TEST(WorkProgressShutdown, OrdinaryStopStillAllowsRestart) {
+    TestWatchdog watchdog(kWaitDeadline);
+    WorkProgressTestGuard work_progress(WorkProgressTestGuard::InitialWorker::stopped);
+
+    gui::WorkProgress::add_queue("initial job", []() {}).get();
+    gui::WorkProgress::stop();
+
+    std::atomic_bool ran{false};
+    auto restarted = gui::WorkProgress::add_queue("job after ordinary stop", [&]() { ran = true; });
+    EXPECT_NO_THROW(restarted.get());
+    EXPECT_TRUE(ran.load());
+}
+
+TEST(WorkProgressShutdown, ClearingShutdownAllowsRestart) {
+    TestWatchdog watchdog(kWaitDeadline);
+    WorkProgressTestGuard work_progress(WorkProgressTestGuard::InitialWorker::stopped);
+    std::atomic_bool rejected_job_ran{false};
+    gui::WorkProgress::signal_shutdown();
+    expect_rejected_work(gui::WorkProgress::add_queue("job during shutdown", [&]() {
+        rejected_job_ran = true;
+    }));
+
+    gui::WorkProgress::signal_shutdown(false);
+    std::atomic_bool restarted_job_ran{false};
+    auto restarted = gui::WorkProgress::add_queue("job after clearing shutdown", [&]() {
+        restarted_job_ran = true;
+    });
+
+    EXPECT_NO_THROW(restarted.get());
+    EXPECT_TRUE(restarted_job_ran.load());
+    EXPECT_FALSE(rejected_job_ran.load());
+}

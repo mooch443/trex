@@ -27,6 +27,8 @@
 namespace cmn::gui {
 
 namespace work {
+std::mutex _shutdown_mutex;
+std::atomic<bool> _shutting_down{false};
 std::condition_variable _condition;
 std::mutex _queue_lock;
 std::queue<WorkItem> _queue;
@@ -93,6 +95,16 @@ namespace {
     return true;
 }();
 
+}
+
+
+
+void WorkProgress::signal_shutdown(bool shutting_down) {
+    {
+        std::scoped_lock guard(_shutdown_mutex);
+        _shutting_down = shutting_down;
+    }
+    WorkProgress::stop();
 }
 
 struct WorkProgress::WorkGUIObjects {
@@ -164,8 +176,8 @@ WorkProgress::~WorkProgress() {
 }
 
 void WorkProgress::start() {
-    std::unique_lock guard(start_mutex);
-    if(_thread)
+    std::scoped_lock guard(start_mutex, _shutdown_mutex);
+    if(_thread || _shutting_down.load())
         return;
     
     _terminate_threads = false;
@@ -292,7 +304,12 @@ std::future<void> WorkProgress::add_queue(const std::string& message, const std:
         auto item = WorkItem(fn, message, descr, abortable);
         auto f = item.promise.get_future();
         {
-            std::unique_lock<std::mutex> work(_queue_lock);
+            std::scoped_lock work(_shutdown_mutex, _queue_lock);
+            if(_shutting_down.load()) {
+                item.promise.set_exception(std::make_exception_ptr(std::runtime_error("Shutting down")));
+                return f;
+            }
+            
             _queue.push(std::move(item));
         }
         

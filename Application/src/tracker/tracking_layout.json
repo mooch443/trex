@@ -1174,7 +1174,7 @@
                           "action":"set:track_background_subtraction:{not:{global.track_background_subtraction}}",
                           "checked":"{global.track_background_subtraction}",
                           "fill":"{if:{global.track_background_subtraction}:[10,10,10,220]:[40,40,40,220]}",
-                          "line":[100,100,100,100],
+                          "line":"{if:{||:{selected}:{hovered}}:[100,175,250,230]:[100,100,100,230]}",
                           "color":[225,225,225],
                           "font":{"size":0.5},
                           "size":"[{infocard_width}, 30]"

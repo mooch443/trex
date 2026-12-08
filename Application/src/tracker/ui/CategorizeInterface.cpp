@@ -130,8 +130,15 @@ Cell::Cell() :
         e.advance_wrap(*_text);
         
         auto labels = DataStore::label_names();
+        size_t i = 0;
         for(auto &c : labels) {
             auto b = Layout::Make<Button>{Str(c), Font_t(0.5, Style::Monospace, Align::Center), FillClr{DarkGray}}();
+            if(i == 0)
+                b->set(CornerFlags_t::Left());
+            else if(i == labels.size() - 1)
+                b->set(CornerFlags_t::Right());
+            else
+                b->set(CornerFlags_t::Square());
             b->set(Size{b.to<Button>()->text_dims().width + 5, 25});
             
             b->on_click([this, c](auto){
@@ -150,9 +157,13 @@ Cell::Cell() :
             });
             
             add(b);
+            i++;
         }
         
-        auto b = Layout::Make<Button>{Str("Skip"), Font_t(0.5, Style::Monospace, Align::Center), FillClr{DarkGray}, TextClr{White}}();
+        auto b = Layout::Make<Button>{Str("<sym>⏭</sym>"), Font_t(0.5, Style::Monospace, Align::Center), FillClr{DarkYellow.exposure(0.35)}, TextClr{White}}();
+        b->add_custom_data("tooltip", (void*)new std::string("Skip"), [](void*p) {
+            delete (std::string*)p;
+        });
         b->set(Size{b.to<Button>()->text_dims().width + 5, 25});
         b->on_click([this](Event) {
             if(_row) {
@@ -836,11 +847,21 @@ void Interface::draw(std::weak_ptr<track::Tracker> tracker, const std::weak_ptr<
         if (Work::best_accuracy() >= Work::good_enough() * 0.5) {
             if(!DataStore::empty()) {
                 all_options.insert(all_options.begin(), reapply);
-                apply.to<Button>()->set_txt("Continue");
+                apply.to<Button>()->set_txt("<sym>▶</sym> Continue");
             } else
-                apply.to<Button>()->set_txt("Apply");
+                apply.to<Button>()->set_txt("<sym>💻</sym> Apply");
             
             all_options.insert(all_options.begin(), apply);
+        }
+
+        for(size_t i = 0; i<all_options.size(); ++i) {
+            auto &option = all_options[i];
+            if(i == 0)
+                option.to<Button>()->set(CornerFlags_t::Left());
+            else if(i == all_options.size() - 1)
+                option.to<Button>()->set(CornerFlags_t::Right());
+            else
+                option.to<Button>()->set(CornerFlags_t::Square());
         }
 
         if (buttons.to<HorizontalLayout>()->children().size() != all_options.size())

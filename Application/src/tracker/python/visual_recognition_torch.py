@@ -100,6 +100,7 @@ def save_model_files(model, output_path, accuracy, suffix='', epoch=None):
     Metadata includes input_shape (W,H,C), num_classes, video_name, epoch,
     uniqueness (float), and model_type.
     """
+    from visual_identification_network_torch import ModelFetcher
     checkpoint = {
         'model': None,
         'state_dict': None,
@@ -109,7 +110,7 @@ def save_model_files(model, output_path, accuracy, suffix='', epoch=None):
             'video_name': TRex.setting("source"),
             'epoch': epoch,
             'uniqueness': accuracy,
-            'model_type': str(network_version),
+            'model_type': ModelFetcher.resolve_name(str(network_version)),
         }
     }
     with tempfile.TemporaryDirectory(dir=os.path.dirname(output_path) or ".") as directory:
@@ -697,7 +698,7 @@ class ValidationCallback:
         #TRex.log(f"Epoch: {epoch}: {self.batches} / {self.settings['per_epoch']}")
         update_work_percent(epoch / self.epochs)
 
-def get_default_network():
+def get_default_network(*, initialize_dino=True, for_checkpoint=False):
     """Instantiate and return the selected model via ModelFetcher on the active device."""
     from visual_identification_network_torch import ModelFetcher
 
@@ -708,8 +709,9 @@ def get_default_network():
     device = TRex.choose_device()
     assert device is not None, "No device specified"
 
-    loaded_model = ModelFetcher().get_model(network_version, len(classes), image_channels, image_width, image_height, device=device)
-    TRex.log(f"Reinitialized network with an empty network version {network_version} @ {image_channels}.")
+    loaded_model = ModelFetcher().get_model(network_version, len(classes), image_channels, image_width, image_height,
+                                           device=device, initialize_dino=initialize_dino, for_checkpoint=for_checkpoint)
+    TRex.log(f"Initialized recognition network {network_version} with {image_channels} input channels.")
     TRex.log(f"Trainable parameters: {sum(p.numel() for p in loaded_model.parameters() if p.requires_grad)}")
     TRex.log(f"Device: {device}")
 
@@ -743,10 +745,12 @@ def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint, *, stri
     global image_width, image_height, image_channels, classes
 
     state_dict = None
+    strict = strict or network_version == "vit_s8_dino"
 
     if isinstance(checkpoint, dict):
         if "metadata" in checkpoint:
             metadata = checkpoint["metadata"]
+            strict = strict or bool(metadata and metadata.get("model_type") == "vit_s8_dino")
             check_checkpoint_compatibility(
                 image_width=image_width,
                 image_height=image_height,
@@ -755,9 +759,11 @@ def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint, *, stri
                 metadata=metadata,
                 context="target model"
             )
-            if strict and metadata and metadata.get("model_type") not in (None, str(network_version)):
+            from visual_identification_network_torch import ModelFetcher
+            saved_type = ModelFetcher.resolve_name(metadata.get("model_type")) if metadata else None
+            if strict and saved_type not in (None, ModelFetcher.resolve_name(str(network_version))):
                 raise ConfigurationError(
-                    f"Cannot continue training model {metadata['model_type']} with architecture {network_version}. "
+                    f"Cannot load model {metadata['model_type']} with architecture {network_version}. "
                     "Select the matching visual_identification_version."
                 )
         # Prefer an explicit state_dict over a serialized model
@@ -778,9 +784,9 @@ def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint, *, stri
 
     try:
         if target_model is None:
-            target_model = get_default_network()
+            target_model = get_default_network(for_checkpoint=True)
         
-        # Training requires matching weights; legacy inference tolerates BN↔GN changes.
+        # Training requires matching weights; legacy inference accepts partial state dictionaries.
         missing, unexpected = target_model.load_state_dict(state_dict, strict=strict)
         if missing or unexpected:
             TRex.warn(f"load_state_dict(strict=False): missing={missing}, unexpected={unexpected}")
@@ -1407,7 +1413,10 @@ def start_learning():
 
     if run_training:
         criterion = nn.CrossEntropyLoss()
-        optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+        if network_version == "vit_s8_dino":
+            optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.05)
+        else:
+            optimizer = optim.Adam(model.parameters(), lr=learning_rate)
         #optimizer = optim.SGD(model.parameters(), lr=0.001, momentum=0.9)
 
         #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.1, verbose=True)
@@ -1419,7 +1428,7 @@ def start_learning():
         mi = max(mi, int(np.sum(Y_train == c)))
 
     # Use DataLoader length (number of batches) for progress accounting
-    per_epoch = int(len(X_train) / batch_size + 0.5)
+    per_epoch = len(train_loader)
     settings["per_epoch"] = per_epoch
     TRex.log(str(settings))
 

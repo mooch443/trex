@@ -100,7 +100,7 @@ ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, app_update_check_t)
 ENUM_CLASS(default_config::, blob_split_algorithm_t, threshold, threshold_approximate, fill, none)
 ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, blob_split_algorithm_t)
 
-ENUM_CLASS(default_config::, visual_identification_version_t, current, v200, v119, v118_3, v110, v100, convnext_base, vgg_16, vgg_19, mobilenet_v3_small, mobilenet_v3_large, inception_v3, resnet_50_v2, efficientnet_b0, resnet_18)
+ENUM_CLASS(default_config::, visual_identification_version_t, current, v200, v119, v118_3, v110, v100, convnext_base, vgg_16, vgg_19, mobilenet_v3_small, mobilenet_v3_large, inception_v3, resnet_50_v2, efficientnet_b0, resnet_18, vit_s8_dino)
 ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, visual_identification_version_t)
 
 ENUM_CLASS(default_config::, TRexTask_t, none, track, convert, annotate, rst)

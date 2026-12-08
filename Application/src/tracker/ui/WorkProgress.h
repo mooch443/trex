@@ -49,6 +49,7 @@ public:
 public:
     ~WorkProgress();
     
+    static void signal_shutdown(bool = true);
     static const std::string& item();
     static void set_item(const std::string&);
     
