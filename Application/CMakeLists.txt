@@ -22,6 +22,19 @@ endif()
 message("-- USER environment variable is set to: " $ENV{USER})
 
 project(TRex LANGUAGES CXX C)
+if(EMSCRIPTEN)
+    foreach(option COMMONS_FOR_JS COMMONS_BUILD_EXAMPLES COMMONS_BUILD_LAYOUT_PREVIEW
+                   COMMONS_NO_PYTHON TREX_BUILD_TOOLS WITH_FFMPEG)
+        set(${option} ON CACHE BOOL "" FORCE)
+    endforeach()
+    foreach(option TREX_WITH_TESTS TREX_WITH_BENCHMARKS TREX_ENABLE_PROTOTYPES
+                   TREX_ENABLE_MODULES COMMONS_ENABLE_MODULES TREX_ENABLE_SHARED_INTERNAL_LIBS WITH_PYLON)
+        set(${option} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    list(PREPEND CMAKE_FIND_ROOT_PATH "${CMAKE_CURRENT_SOURCE_DIR}/tmp/webui-codecs/install")
+    add_compile_options(-pthread "$<$<COMPILE_LANGUAGE:CXX>:-fexceptions>")
+    add_link_options(-pthread -fexceptions -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=67108864 -sPTHREAD_POOL_SIZE=8 -sASYNCIFY)
+endif()
 if(POLICY CMP0114)
   cmake_policy(PUSH)
   cmake_policy(SET CMP0114 NEW)
@@ -360,16 +373,7 @@ else()
     set(BUILD_SHARED_LIBS OFF)
 endif()
 
-if(${CMAKE_SYSTEM_NAME} MATCHES "Emscripten") #-pthread -s PTHREAD_POOL_SIZE=8  -s TOTAL_MEMORY=250MB
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}  -O3 -s FETCH=1 -s ALLOW_MEMORY_GROWTH=0 -s WASM=1 -s FULL_ES3=1 -s USE_GLFW=3 -s LEGACY_GL_EMULATION=0 -s \"BINARYEN_METHOD='native-wasm'\" -s DISABLE_DEPRECATED_FIND_EVENT_TARGET_BEHAVIOR=1")
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -pthread -s PTHREAD_POOL_SIZE=4 -s GL_PREINITIALIZED_CONTEXT=1") # 
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -pthread")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O3 -pthread")
 
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --preload-file fonts --preload-file group_1.pv -s TOTAL_MEMORY=1000MB")
-    #set(CMAKE_CONFIGURATION_TYPES Debug;Release FORCE)
-    set(CMAKE_CONFIGURATION_TYPES "Release" FORCE)
-endif()
 
 set(TREX_CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE}")
 set(TREX_CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")

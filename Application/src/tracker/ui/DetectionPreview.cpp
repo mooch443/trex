@@ -59,12 +59,24 @@ struct DetectionPreview::Data {
     ProtectedProperty<std::shared_ptr<const file::PathArray>> source;
     std::atomic_bool closed{false}, used{false};
 
-    // Only the Python worker accesses the backends, including during the settings model probe.
+    // Preview operations serialize access to the backends. Python builds share the worker with the settings model probe.
     std::optional<ModelKey> model;
     std::vector<ModelConfig> configs;
     std::optional<BackgroundKey> background;
     Size2 tile_buffer_size;
     GuardedProperty<std::string> last_error;
+
+#if COMMONS_NO_PYTHON
+    std::mutex preview_mutex;
+#endif
+    void run(auto&& task) {
+#if COMMONS_NO_PYTHON
+        std::lock_guard guard(preview_mutex);
+        task();
+#else
+        Python::schedule(std::forward<decltype(task)>(task)).get();
+#endif
+    }
 
     ~Data() {
         try {
@@ -76,11 +88,11 @@ struct DetectionPreview::Data {
 
     void close() {
         if(not closed.exchange(true) && used) {
-            Python::schedule([this] {
+            run([this] {
                 unload();
                 if(not tile_buffer_size.empty())
                     buffers::TileBuffers::clear();
-            }).get();
+            });
         }
     }
 
@@ -364,7 +376,7 @@ std::optional<DetectionPreview::Result> DetectionPreview::preprocess(Frame_t ind
     try {
         std::optional<Result> result;
 
-        Python::schedule([&] -> void {
+        _data->run([&] -> void {
             // Once the worker starts, close() must wait for it before releasing any backend.
             _data->used = true;
             if(_data->closed || _data->source.get() != path || detection_type() != type)
@@ -424,7 +436,7 @@ std::optional<DetectionPreview::Result> DetectionPreview::preprocess(Frame_t ind
             {
                 result.reset();
             }
-        }).get();
+        });
 
         _data->last_error.set({});
 

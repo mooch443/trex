@@ -870,6 +870,7 @@ int main(int argc, char**argv) {
     }
     
     std::future<void> f;
+#if !COMMONS_NO_PYTHON
     try {
         //py::init().get();
         //f = py::schedule([](){
@@ -897,6 +898,7 @@ int main(int argc, char**argv) {
         exit(1);
     }
     
+#endif
     using namespace track;
     
     SETTING(app_name) = std::string("TRex");
@@ -986,7 +988,9 @@ int main(int argc, char**argv) {
                             f.get();
 
                         Detection::deinit();
+#if !COMMONS_NO_PYTHON
                         Accumulation::on_terminate();
+#endif
                         WorkProgress::stop();
 
                     } catch(const std::exception& e) {
@@ -1024,8 +1028,10 @@ int main(int argc, char**argv) {
             f.get();
 
         Detection::deinit();
+#if !COMMONS_NO_PYTHON
         Accumulation::on_terminate();
         py::deinit();
+#endif
     } catch(const std::exception& e) {
         FormatExcept("Unknown deinit() error, quitting normally anyways. ", e.what());
     }

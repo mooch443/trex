@@ -960,9 +960,9 @@ Individual* Output::ResultsFormat::read_individual(const data::FrameRepository& 
                     });
                 }
             }
+#endif
 
             qrcode_identities[Frame_t(frame)] = { id, prob, samples };
-#endif
         }
 
         tags::detected(std::move(identifiers));
@@ -1013,15 +1013,34 @@ void Output::ResultsFormat::read_single_individual(Individual** out_ptr) {
         auto in = Meta::toStr(FileSize(size));
         auto out = Meta::toStr(FileSize(uncompressed_size));
         
+#ifdef __EMSCRIPTEN__
+        const auto offset = current_offset();
+        if(offset > reading_file_size() || size > reading_file_size() - offset)
+            throw U_EXCEPTION("Compressed individual block of ", FileSize(size), " at offset ", offset, " exceeds the file size of ", FileSize(reading_file_size()), " in ", filename(), ".");
+        if(size > std::vector<char>{}.max_size())
+            throw U_EXCEPTION("Compressed individual block of ", FileSize(size), " is too large to load in ", filename(), ".");
+        auto compressed = std::make_shared<std::vector<char>>(size);
+        read_data(size, compressed->data());
+#else
         auto ptr = read_data_fast(size);
+#endif
         
-        results->_generic_pool.enqueue([tracker = _tracker, ptr, uncompressed_size, out_ptr, results, size]()
+        results->_generic_pool.enqueue([tracker = _tracker,
+#ifdef __EMSCRIPTEN__
+                                        compressed,
+#else
+                                        ptr,
+#endif
+                                        uncompressed_size, out_ptr, results, size]()
         {
             std::vector<char> cache;
             DataPackage /*compressed_block, */uncompressed_block;
             uncompressed_block.resize(uncompressed_size, false);
             
             lzo_uint new_len;
+#ifdef __EMSCRIPTEN__
+            auto ptr = compressed->data();
+#endif
             if(lzo1x_decompress((uchar*)ptr,size,(uchar*)uncompressed_block.data(),&new_len,NULL) == LZO_E_OK)
             {
                 if(new_len != uncompressed_size)
@@ -1578,6 +1597,7 @@ namespace Output {
     }
     
     void TrackingResults::clean_up() {
+        Categorize::DataStore::clear_labels();
         _tracker->frames().clear();
         //_tracker->clear_properties();
         IndividualManager::clear();

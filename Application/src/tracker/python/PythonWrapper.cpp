@@ -406,7 +406,9 @@ void load_python_impl_library() {
         return;
     }
 
+#if !COMMONS_NO_PYTHON
     prepare_python_environment();
+#endif
 
     std::unique_lock guard(python_impl_mutex());
     if (python_impl_interface_storage().interpreter_init) {
@@ -415,7 +417,9 @@ void load_python_impl_library() {
 
     python_impl_load_error().clear();
 
-#if !TREX_PYTHON_IMPL_IS_DYNAMIC
+#if COMMONS_NO_PYTHON
+    throw SoftException("Embedded Python is disabled in this build.");
+#elif !TREX_PYTHON_IMPL_IS_DYNAMIC
     guard.unlock();
     track::trex_python_register();
     guard.lock();
@@ -1470,6 +1474,12 @@ bool python_available() {
 
 
 #else
+void fix_paths(bool, cmn::source_location) {}
+
+bool can_initialize_python() {
+    return false;
+}
+
 bool python_available() {
     return false;
 }

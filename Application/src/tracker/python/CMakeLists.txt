@@ -78,6 +78,11 @@ else()
 endif()
 
 # ==============================================================================
+# The staging sources also own the C++ detection registry and pipelines.
+if(COMMONS_NO_PYTHON)
+    return()
+endif()
+
 # trex_python: pybind11-heavy implementation (GPURecognition + backends)
 # ==============================================================================
 

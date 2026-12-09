@@ -149,7 +149,7 @@ void StartingScene::_draw(DrawStructure& graph) {
                     ActionFunc("open_file", [](auto) {
                         settings::load(settings::LoadContext{
                             .task = default_config::TRexTask_t::convert,
-                            .type = track::detect::ObjectDetectionType::yolo
+                            .type = COMMONS_NO_PYTHON ? track::detect::ObjectDetectionType::background_subtraction : track::detect::ObjectDetectionType::yolo
                         });
                         
                         SettingsScene::reset_last_opened_tab();
@@ -160,7 +160,7 @@ void StartingScene::_draw(DrawStructure& graph) {
                         settings::load(settings::LoadContext{
                             .source = file::PathArray::from_input("webcam"),
                             .task = default_config::TRexTask_t::convert,
-                            .type = track::detect::ObjectDetectionType::yolo
+                            .type = COMMONS_NO_PYTHON ? track::detect::ObjectDetectionType::background_subtraction : track::detect::ObjectDetectionType::yolo
                         });
                         
                         SettingsScene::reset_last_opened_tab();

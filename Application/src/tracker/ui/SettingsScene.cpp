@@ -245,6 +245,10 @@ struct SettingsScene::Data {
 
     bool detection_model_ready() const {
         auto detect_type = READ_SETTING_WITH_DEFAULT(detect_type, track::detect::ObjectDetectionType_t{});
+#if COMMONS_NO_PYTHON
+        if(is_in(detect_type, track::detect::ObjectDetectionType::yolo, track::detect::ObjectDetectionType::sam3))
+            return false;
+#endif
         if(detect_type == track::detect::ObjectDetectionType::precomputed)
             return not READ_SETTING(detect_precomputed_file, file::PathArray).resolves_to_empty();
         if(detect_type != track::detect::ObjectDetectionType::yolo)
@@ -279,6 +283,7 @@ struct SettingsScene::Data {
     void detection_models_updated() {
         update_running_tasks();
 
+#if !COMMONS_NO_PYTHON
         const auto generation = _model_generation.load();
         const auto type = READ_SETTING_WITH_DEFAULT(detect_type, track::detect::ObjectDetectionType_t{});
         if(type != track::detect::ObjectDetectionType::yolo) {
@@ -369,6 +374,7 @@ struct SettingsScene::Data {
             },
             ._can_run_before_init = false
         }));
+#endif
     }
     
     void register_callbacks() {
@@ -835,6 +841,10 @@ struct SettingsScene::Data {
                                 folder = {};
                             
                             auto dir = pfd::select_folder("Select a folder", folder).result();
+#ifdef __EMSCRIPTEN__
+                            if(dir.empty())
+                                return;
+#endif
                             set_global_setting_from_path_string(parm, dir);
                             std::cout << "Selected "<< parm <<": " << dir << "\n";
                         });

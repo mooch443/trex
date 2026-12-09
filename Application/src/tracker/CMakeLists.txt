@@ -116,6 +116,10 @@ function(trex_prepare_resource_dir target)
 endfunction()
 
 function(trex_link_static_python_impl target)
+    if(COMMONS_NO_PYTHON)
+        target_link_libraries(${target} PUBLIC trex_python_staging)
+        return()
+    endif()
     target_link_libraries(${target} PUBLIC trex_python_staging trex_python)
     
     if(WIN32)
@@ -190,7 +194,9 @@ function(trex_add_semantic_library target)
     endif()
 endfunction()
 
-set(TREX_DYLIB_TARGETS trex_python)
+if(NOT COMMONS_NO_PYTHON)
+    set(TREX_DYLIB_TARGETS trex_python)
+endif()
 
 trex_add_semantic_library(trex_core
     TYPE ${TREX_INTERNAL_LIBRARY_TYPE}
@@ -295,8 +301,8 @@ target_link_libraries(tracker_ml INTERFACE trex_ml trex_tracking trex_data trex_
 add_library(tracker_gui INTERFACE)
 target_link_libraries(tracker_gui INTERFACE trex_ui trex_ml trex_tracking trex_data trex_core)
 
+add_subdirectory(python)
 if(NOT COMMONS_NO_PYTHON)
-    add_subdirectory(python)
     # In static Unix builds, trex_python_staging can reach final link steps
     # through tracker_* interface libraries. Make the implementation library
     # part of the propagated runtime link set at the interface layer.
@@ -446,6 +452,10 @@ target_link_libraries(${TREXA_EXEC_NAME} PUBLIC
 )
 trex_bundle_lazy_python(${TREXA_EXEC_NAME})
 trex_bundle_basler_bridge(${TREXA_EXEC_NAME})
+
+if(EMSCRIPTEN)
+    include("${CMAKE_SOURCE_DIR}/web/BrowserBundle.cmake")
+endif()
 
 set(TREX_APP_TARGETS ${TREXA_EXEC_NAME})
 set(TREX_TOOL_TARGETS)
@@ -798,8 +808,11 @@ if(BUILD_LEGACY_TREX)
     set(targets ${targets} ${TREX_EXEC_NAME})
 endif()
 
-if(WIN32)# AND NOT COMMONS_NO_PYTHON)
-    set(targets ${targets} trex_python_staging trex_python)
+if(WIN32)
+    list(APPEND targets trex_python_staging)
+    if(TARGET trex_python)
+        list(APPEND targets trex_python)
+    endif()
 endif()
 
 if(APPLE)

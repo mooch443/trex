@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TRex</title>
+    <style>
+        html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; }
+        body { background: black; color: white; }
+        #status { position: absolute; margin: 1em; font-family: sans-serif; }
+    </style>
+</head>
+<body>
+    <div id="status" role="status">Loading TRex…</div>
+    <canvas id="canvas"></canvas>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const statusText = document.getElementById('status');
+        function resize() {
+            if (!canvas.clientWidth || !canvas.clientHeight) return;
+            const scale = Math.max(devicePixelRatio, 2240 / canvas.clientWidth, 2048 / canvas.clientHeight);
+            const width = Math.round(canvas.clientWidth * scale);
+            const height = Math.round(canvas.clientHeight * scale);
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+        }
+        new ResizeObserver(resize).observe(canvas);
+        new MutationObserver(resize).observe(canvas, {attributes: true, attributeFilter: ['width', 'height']});
+        resize();
+        var Module = {
+            canvas,
+            onRuntimeInitialized() { statusText.hidden = true; },
+            onAbort(reason) {
+                statusText.hidden = false;
+                statusText.textContent = 'TRex stopped. ' + reason;
+            }
+        };
+        if (window.crossOriginIsolated) {
+            const script = document.createElement('script');
+            script.src = 'trex.js';
+            script.onerror = () => Module.onAbort('Could not load trex.js.');
+            document.head.appendChild(script);
+        } else {
+            statusText.textContent = 'TRex requires cross-origin isolation for WebAssembly threads.';
+        }
+    </script>
+</body>
+</html>
