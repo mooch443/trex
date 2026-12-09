@@ -215,14 +215,15 @@ TileImage::TileImage(const useMat_t& prepared, Image::Ptr&& source, Size2 tile_s
             buffer->create(prepared);
         }
 
+        auto geometry = track::TileGeometry{
+            .source_region = track::SourceRect(0, 0, source_size.width, source_size.height),
+            .tile_content = track::TileRect(0, 0, tile_size.width, tile_size.height),
+            .tile_size = tile_size
+        };
         images.push_back(track::detect::YoloImage{
             std::move(buffer),
             orig_id,
-            track::TileGeometry{
-                .source_region = track::SourceRect(0, 0, source_size.width, source_size.height),
-                .tile_content = track::TileRect(0, 0, tile_size.width, tile_size.height),
-                .tile_size = tile_size
-            }
+            geometry
         });
     }
     else {
@@ -239,14 +240,15 @@ TileImage::TileImage(const useMat_t& prepared, Image::Ptr&& source, Size2 tile_s
 
                 auto buffer = buffers::TileBuffers::get().get(tile_size, source_location::current());
                 buffer->create(tile);
+                auto geometry = track::TileGeometry{
+                    .source_region = track::SourceRect(bds.mul(prepared_to_source)),
+                    .tile_content = track::TileRect(0, 0, bds.width, bds.height),
+                    .tile_size = tile_size
+                };
                 images.push_back(track::detect::YoloImage{
                     std::move(buffer),
                     orig_id,
-                    track::TileGeometry{
-                        .source_region = track::SourceRect(bds.mul(prepared_to_source)),
-                        .tile_content = track::TileRect(0, 0, bds.width, bds.height),
-                        .tile_size = tile_size
-                    }
+                    geometry
                 });
                 tile.setTo(0);
             }
