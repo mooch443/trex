@@ -2,7 +2,7 @@
   "name": "commons-layout",
   "displayName": "Commons Layout Expressions",
   "description": "Highlight commons expressions and known DynamicGUI fields, with completion and hover help.",
-  "version": "0.5.4",
+  "version": "0.5.21",
   "publisher": "trex-local",
   "license": "SEE LICENSE IN LICENSE",
   "engines": { "vscode": "^1.85.0" },
@@ -16,6 +16,9 @@
   },
   "scripts": { "test": "node --test test/*.test.js" },
   "contributes": {
+    "commands": [
+      { "command": "commonsLayout.openPreview", "title": "Commons Layout: Open Preview to the Side" }
+    ],
     "configuration": {
       "title": "Commons Layout",
       "properties": {

@@ -62,11 +62,13 @@ test('the provider selects layout files, maps document positions and responds to
                 hoverRegistration = { selector, provider };
                 return { dispose() { ++hoversDisposed; } };
             }
-        }
+        },
+        commands: { registerCommand: () => ({ dispose() {} }) }
     };
     const sandbox = { module: { exports: {} }, require: name => {
         if (name === 'vscode') return vscode;
         if (name === './tokens') return require('../tokens');
+        if (name === './preview') return require('../preview');
         if (name === './parameters.json') return require('../parameters.json');
         throw new Error(name);
     } };

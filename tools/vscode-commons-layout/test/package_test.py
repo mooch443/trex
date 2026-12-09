@@ -19,8 +19,19 @@ class PackageTest(unittest.TestCase):
             config = Path("Application/src/tracker/core/default_config.cpp")
             (Path(directory) / config.parent).mkdir(parents=True)
             shutil.copyfile(source.parents[1] / config, Path(directory) / config)
-            for name in ["package.py", "package.json", "extension.js", "tokens.js", "fields.js", "README.md", "LICENSE"]:
+            (root / "media").mkdir()
+            for name in ["package.py", "package.json", "extension.js", "tokens.js", "fields.js", "preview.js",
+                         "media/layout-preview.js", "media/layout-preview.css", "README.md", "LICENSE"]:
                 shutil.copyfile(source / name, root / name)
+            renderer = Path(directory) / "Application/build_js/examples"
+            renderer.mkdir(parents=True)
+            assets = {
+                "layout_preview.js": b"// Renderer loader",
+                "layout_preview.wasm": b"\x00asm\x01\x00\x00\x00",
+                "layout_preview.data": b"Bundled fonts",
+            }
+            for name, contents in assets.items():
+                (renderer / name).write_bytes(contents)
             major, minor, patch = map(int, json.loads((root / "package.json").read_text())["version"].split("."))
             for revision in [1, 2]:
                 with (root / "extension.js").open("a") as extension:
@@ -35,6 +46,8 @@ class PackageTest(unittest.TestCase):
                     identity = ET.fromstring(archive.read("extension.vsixmanifest")).find(".//{*}Identity")
                     self.assertEqual(identity.attrib["Version"], expected)
                     self.assertEqual(archive.read("extension/extension.js"), (root / "extension.js").read_bytes())
+                    for name, contents in assets.items():
+                        self.assertEqual(archive.read(f"extension/media/renderer/{name}"), contents)
 
 
 if __name__ == "__main__":

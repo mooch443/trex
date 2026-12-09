@@ -1,10 +1,12 @@
 'use strict';
 
 const vscode = require('vscode');
+const { registerPreview } = require('./preview');
 const { tokenize, tokenTypes, stringValues, elementTypes, fieldsForObject, globalParameterRange } = require('./tokens');
 const parameters = require('./parameters.json');
 
 function activate(context) {
+    registerPreview(vscode, context);
     const legend = new vscode.SemanticTokensLegend(tokenTypes);
     const bracketColors = [1, 2, 3].map(level => `editorBracketHighlight.foreground${level}`);
     bracketColors.push('editorBracketHighlight.unexpectedBracket.foreground');

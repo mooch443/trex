@@ -111,7 +111,9 @@ const rootFields = {
     defaults: objectField('Default layout appearance and variables.', { font, color, fill: color, line: color,
         highlight_clr: color, window_color: color, 'pointer-events': commonFields['pointer-events'], pad,
         outer_pad: commonFields.outer_pad, vars: field('Named expressions available to the layout.', '{}') }),
-    locals: field('Layout-local setting declarations.', '{}')
+    locals: field('Layout-local setting declarations.', '{}'),
+    preview_settings: field('Preview-only types and default values keyed by setting name.', '{}'),
+    preview_variables: field('Preview-only sample values keyed by scene variable name.', '{}')
 };
 
 function fieldsForObject(object) {

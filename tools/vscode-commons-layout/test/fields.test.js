@@ -43,3 +43,8 @@ test('field recognition handles JSONC, escaped keys and incomplete controls with
     assert.deepEqual(fields(source), ['locals', 'objects', 'te\\u0078t', 'type',
         'children', 'type', 'radius', 'type', 'type', 'text']);
 });
+
+test('the preview sections are recognized at the document root', () => {
+    const source = '{"preview_settings":{"sample":{"type":"number","default":12}},"preview_variables":{"range":{"start":0,"end":12}},"objects":[]}';
+    assert.deepEqual(fields(source), ['preview_settings', 'preview_variables', 'objects']);
+});

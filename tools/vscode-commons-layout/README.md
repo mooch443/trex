@@ -48,6 +48,68 @@ Changes take effect immediately. Use `[]` to disable highlighting and completion
 or `"**/*.json"` to include every JSON file. Unrecognised JSON property names
 and comments keep their normal highlighting.
 
+## Live preview
+
+Open a JSON or JSONC layout and run **Commons Layout: Open Preview to the Side**
+from the Command Palette. The pane follows unsaved edits to that document. A
+syntax error shows a diagnostic and keeps the last valid layout visible.
+**Fit** scales the 1024 × 800 preview to the available pane. Choose a fixed
+zoom level to inspect details and scroll when the preview exceeds the pane.
+
+The preview supplies sample values and reports unavailable settings, scene
+controls, images and actions. Expand **Preview settings** below the canvas
+to choose a setting discovered in the layout. Settings start as empty
+strings. Choose **Boolean** for `true` or `false`, **Number** for a finite
+number, **Location (Vec2)** for `[x, y]`, **String array** for values such as
+`["one", "two"]`, or **Number array** for values such as `[0, 2]`. For
+**Enum**, enter one choice per line, then pick a value. The enum's selected
+choice is stored as a string.
+
+Check **Optional** to allow **No value**. Both `{global.name}` expressions
+and labeled fields read from the preview settings map. **Remove override**
+restores the declared default or an empty string. These edits and simulated
+setting actions affect preview memory for that pane.
+
+A settings control with an empty `var`, or a combobox without its own
+options, opens a searchable picker for the preview's global parameters.
+Image controls use a bundled frame from the spring welcome movie when their
+source is unavailable.
+
+Put reusable defaults in a top-level `preview_settings` object alongside
+`objects`. The standalone preview reads this section. Each entry supplies
+a JSON `default` and can specify a `type` of `string`, `bool`, `number`,
+`vec2`, `array` (strings), `number_array`, or `enum`. The default type is
+`string`.
+Use `"optional": true` to allow a `null` default. Enum entries also need
+`choices`. Temporary overrides take precedence while the pane is open.
+
+```jsonc
+{
+  "preview_settings": {
+    "gui_show_timeline": { "type": "bool", "default": true },
+    "gui_mode": {
+      "type": "enum",
+      "choices": ["tracking", "raw", "annotate"],
+      "default": "tracking"
+    },
+    "sample_location": { "type": "vec2", "optional": true, "default": null }
+  },
+  "objects": []
+}
+```
+
+Use a top-level `preview_variables` object to supply sample scene data. Its
+values are JSON literals. For example, `"analysis_range": {"start": 20,
+"end": 280}` provides `{analysis_range.start}` and `{analysis_range.end}`,
+and an array can provide items for a list or loop. These samples are scoped
+to the open layout. Built-in expressions and layout-local variables keep
+their normal behavior.
+
+The preview requires a VS Code desktop
+webview with cross-origin isolation for WebAssembly threads. If the pane
+reports that isolation is unavailable, quit VS Code and reopen the workspace
+from the repository root with `code --enable-coi .`.
+
 ## Element types
 
 Inside a `"type": "..."` value, built-in DynamicGUI names such as `button`,
@@ -117,7 +179,7 @@ The same rules apply to `on_text_changed`, `hover`, `unhover`, `drag`, `click`,
 - Unicode JSON escapes follow the same rules as their decoded characters.
 - Template escapes use normal string colouring, and escaped brackets do not
   contribute to nesting.
-- The extension only highlights text; it does not evaluate expressions.
+- The preview evaluates expressions with the Commons renderer.
 
 ## Colours
 
@@ -155,7 +217,20 @@ root, run the tokenizer checks with Node.js 18 or newer:
 node --test tools/vscode-commons-layout/test/*.test.js
 ```
 
-From the repository root, package the extension with:
+The preview build uses the configured Emscripten directory at
+`Application/build_js`. With the project-local SDK active, configure the
+directory for the preview and build the target from the repository root:
+
+```sh
+conda activate trex
+source Application/tmp/commons-emscripten/emsdk/emsdk_env.sh
+emcmake cmake -S Application/src/commons -B Application/build_js -G Ninja \
+  -C Application/tmp/commons-emscripten/initial-cache.cmake \
+  -DCOMMONS_BUILD_LAYOUT_PREVIEW=ON
+cmake --build Application/build_js --target layout_preview
+```
+
+From the repository root, package the extension and the renderer with:
 
 ```sh
 KMP_DUPLICATE_LIB_OK=TRUE conda run -n trex python tools/vscode-commons-layout/package.py
@@ -163,9 +238,8 @@ KMP_DUPLICATE_LIB_OK=TRUE conda run -n trex python tools/vscode-commons-layout/p
 
 Each run refreshes `parameters.json`, increments the internal patch version in `package.json` and the VSIX
 manifest, overwrites `commons-layout.vsix`, and removes older numbered packages.
-The package contains
-`package.json`, `extension.js`, `tokens.js`, `fields.js`, `parameters.json`, this README and the
-repository's GPL licence.
+The package contains the editor features, preview webview, built renderer and
+fonts, this README and the repository's GPL licence.
 
 Check the packaging workflow with:
 
