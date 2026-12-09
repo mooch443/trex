@@ -13,7 +13,6 @@ import zipfile
 import pickle
 import torch
 import torch.nn as nn
-import TRex
 import numpy as np
 import gc
 
@@ -25,6 +24,11 @@ class ConfigurationError(Exception):
     """Raised when the model’s configuration (input dimensions or number of classes)
     does not match the current settings."""
     pass
+
+def resolve_model_name(name):
+    # The original visual identification registry defines current as v119.
+    return "v119" if name == "current" else name
+
 
 # New utility function to check checkpoint metadata compatibility.
 def check_checkpoint_compatibility(
@@ -93,6 +97,7 @@ def load_checkpoint_from_file(file_path: str, device: str):
     Returns a checkpoint dict (or a plain state dict). The caller checks metadata
     against its input dimensions and classes before applying the weights.
     """
+    import TRex
     if not os.path.exists(file_path):
         raise Exception("Checkpoint file not found at " + file_path)
     if os.fspath(file_path).endswith(".pt2"):
@@ -183,6 +188,7 @@ def save_pytorch_model_as_export(model, output_path, metadata):
     device, buffers, or per-module train/eval modes. Metadata input_shape is W,H,C.
     """
     export_model = copy.deepcopy(model).cpu().eval()
+    import TRex
     width, height, channels = metadata["input_shape"]
     # A sample batch of two avoids specializing the batch dimension to one.
     inputs = torch.zeros(2, height, width, channels, dtype=torch.float32)
@@ -196,6 +202,7 @@ def save_pytorch_model_as_export(model, output_path, metadata):
     return program
 
 def clear_caches():
+    import TRex
     device = TRex.choose_device()
     TRex.log(f"Clearing caches for {device}...")
     

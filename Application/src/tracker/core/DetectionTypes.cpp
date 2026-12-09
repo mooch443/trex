@@ -374,9 +374,7 @@ glz::generic DetectResolution::to_json() const {
     return { height, width };
 }
 std::string DetectResolution::toStr() const {
-    std::ostringstream os;
-    os << "[" << height << "," << width << "]";
-    return os.str();
+    return "[" + Meta::toStr(height) + "," + Meta::toStr(width) + "]";
 }
 
 ObjectDetectionType_t detection_type() {
@@ -462,12 +460,14 @@ std::string VIWeights::toStr() const {
 glz::generic VIWeights::to_json() const {
     glz::generic json = std::initializer_list<std::pair<const char*, glz::generic>>{
         {"path", _path.to_json()},
-        {"uniqueness", _uniqueness ? glz::generic(_uniqueness.value()) : nullptr},
+        {"uniqueness", cmn::cvt2json(_uniqueness)},
         {"loaded", _loaded},
         {"status", _status},
-        {"modified", _modified ? glz::generic(_modified.value()) : nullptr},
-        {"resolution", _resolution ? cvt2json(_resolution.value()) : nullptr},
-        {"num_classes", _num_classes ? glz::generic(_num_classes.value()) : nullptr}
+        {"modified", cmn::cvt2json(_modified)},
+        {"resolution", _resolution ? glz::generic{_resolution->width, _resolution->height} : nullptr},
+        {"num_classes", cmn::cvt2json(_num_classes)},
+        {"model_type", _model_type},
+        {"training_settings", cmn::cvt2json(_training_settings)}
     };
     return json;
 }

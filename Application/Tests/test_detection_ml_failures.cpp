@@ -9,6 +9,7 @@
 
 #include <core/SizeFilters.h>
 #include <ml/ClosedLoop.h>
+#include <ml/VisualIdentification.h>
 #include <python/Detection.h>
 #include <python/PipelineRegistry.h>
 #include <python/PythonWrapper.h>
@@ -212,6 +213,43 @@ auto* python_environment = static_cast<PythonMlEnvironment*>(
     ::testing::AddGlobalTestEnvironment(new PythonMlEnvironment));
 
 #if !COMMONS_NO_PYTHON
+TEST(VisualIdentification, LoadedWeightsPreserveRectangularCropDimensions) {
+    const vi::VIWeights weights{
+        ._resolution = DetectResolution{24, 16}
+    };
+    const auto loaded = vi::VIWeights::fromStr(weights.toStr());
+    ASSERT_TRUE(loaded.resolution());
+    EXPECT_EQ(loaded.resolution()->width, 24);
+    EXPECT_EQ(loaded.resolution()->height, 16);
+}
+
+TEST(VisualIdentification, ApplyKeepsItsCropSizeUntilTheLastBatchFinishes) {
+    ASSERT_TRUE(python_environment->available) << python_environment->unavailable_reason;
+    write_text_file(python_environment->root / "visual_recognition_torch.py", R"PY(
+def refresh_settings(settings):
+    return settings["width"] == 24 and settings["height"] == 16
+)PY");
+    Python::schedule([] { Python::check_module("visual_recognition_torch"); }).get();
+    const auto previous = READ_SETTING(individual_image_size, Size2);
+    SETTING(individual_image_size) = Size2(24, 16);
+    const auto weights = std::make_shared<const vi::VIWeights>(vi::VIWeights{
+        ._loaded = true,
+        ._status = vi::VIWeights::FINISHED
+    });
+    Python::VINetwork::set_status({.weights = weights});
+    {
+        auto applying = Python::VINetwork::hold_image_size();
+        SETTING(individual_image_size) = Size2(48, 32);
+        Python::schedule([] {}).get();
+        EXPECT_EQ(*applying, Size2(24, 16));
+        EXPECT_EQ(Python::VINetwork::status().weights, weights);
+    }
+    Python::schedule([] {}).get();
+    EXPECT_FALSE(Python::VINetwork::status().weights);
+    SETTING(individual_image_size) = previous;
+    Python::schedule([] { Python::unload_module("visual_recognition_torch"); }).get();
+}
+
 TEST(PythonModulePaths, ImportsFromAppAndPreservesTheLaunchDirectory) {
     ASSERT_TRUE(python_environment->available) << python_environment->unavailable_reason;
     const auto app = python_environment->root;

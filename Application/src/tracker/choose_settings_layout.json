@@ -1,4 +1,25 @@
-{ "defaults": {
+{
+  "preview_settings": {
+    "source": {"type":"array","default":["sample.mp4"]},
+    "output_dir": {"default":"preview-output"},
+    "detect_type": {"type":"enum","default":"background_subtraction","choices":["none","yolo","sam3","background_subtraction","precomputed"]},
+    "meta_source_path": {"default":"sample.mp4"}
+  },
+  "preview_variables": {
+    "video_file": "sample.mp4",
+    "valid_conversion_source": true,
+    "valid_detection_model": true,
+    "checks_running": false,
+    "conversion_destination_mismatch": false,
+    "resulting_path": "preview-output/sample",
+    "valid_pv_file": true,
+    "existing_pv_file": "preview-output/sample.pv",
+    "selected_source_exists": true,
+    "current_conversion_source": "sample.mp4",
+    "settings_path": "sample.settings",
+    "settings_summary": "Sample recording · background subtraction"
+  },
+  "defaults": {
     "font": {
         "size": 0.6,
         "align": "left"

@@ -42,23 +42,35 @@ protected:
     std::shared_ptr<track::TrainingData> _last_training_data;
     
 public:
+    struct Settings {
+        cmn::Size2 image_size;
+        default_config::individual_image_normalization_t::Class normalization;
+        std::optional<double> image_scale;
+        default_config::visual_identification_version_t::Class model_version;
+
+        bool midline_invert{false};
+        int track_threshold{0};
+
+        glz::generic to_json() const;
+        bool operator==(const Settings&) const = default;
+    };
+
     struct Status {
         bool busy{false};
-        track::vi::VIWeights weights;
+        std::shared_ptr<const track::vi::VIWeights> weights;
+        // Changes even when a newly loaded model has identical checkpoint metadata.
+        uint64_t revision{0};
         
+        bool has_weights() const { return weights && weights->valid(); }
         auto operator<=>(const Status& other) const = default;
     };
     
 protected:
     std::mutex _data_mutex;
     Status _status;
+    cmn::CallbackFuture _settings_callback;
     std::map<const char*, std::function<void(float percent, const std::string&)>> _callbacks;
     std::function<bool()> abort_function, skip_function;
-    
-    using weights_list_t = std::optional<std::set<track::vi::VIWeights>>;
-    std::mutex _weights_mutex;
-    std::optional<std::shared_future<weights_list_t>> _loading_available_weights;
-    weights_list_t _available_weights;
     
 private:
     VINetwork();
@@ -70,12 +82,16 @@ public:
     
     //! Returns the current status.
     static Status status();
+    void invalidate_predictions();
+    static Settings settings();
     
     static void set_abort_training(std::function<bool()>);
     static void set_skip_button(std::function<bool()>);
     
-    //! A path set according to output_dir and filename "_weights.npz"
-    static cmn::file::Path network_path();
+    //! The recording's VI output path under output_dir/output_prefix/vi.
+    static cmn::file::Path network_path(std::string_view suffix = "_weights", const cmn::Configuration* = nullptr);
+    static cmn::file::Path prepare_output_path();
+    static cmn::file::Path default_weights_path(const cmn::Configuration* = nullptr);
     
     //! Generated based on classes()
     static size_t number_classes();
@@ -98,13 +114,22 @@ public:
     
     //! Initializes network, and loads weights if available
     //! (according to network_path)
-    track::vi::VIWeights load_weights(track::vi::VIWeights&& = track::vi::VIWeights{});
+    void load_weights(cmn::file::Path path = {});
     
-    //! Checks network_path() and sees if the file is available
+    //! Checks for saved weights in the default VI location or the previous output location.
     static bool weights_available();
     
-    static std::optional<std::set<track::vi::VIWeights>> get_available_weights();
-    
+    struct WeightReview {
+        track::vi::VIWeights weights;
+        // Recording values for settings that differ from the checkpoint.
+        std::map<std::string, std::string> changes;
+
+        std::string saved_value(const std::string& key) const;
+        void load(const std::set<std::string>& selected) const;
+    };
+    enum class WeightLookup { Compatible, Review, ReviewFromDisk };
+    static std::expected<WeightReview, std::string> get_available_weights(WeightLookup = WeightLookup::Compatible);
+
     //! Based on Basic/Posture information, determines whether an image
     //! is eligable for apply/recognition
     static bool is_good(const track::BasicStuff*, const track::PostureStuff*);
@@ -222,12 +247,16 @@ public:
     
     static std::future<void> clear_caches();
     static std::future<void> unload_weights();
+    static std::shared_ptr<const cmn::Size2> hold_image_size();
+    static void weights_moved(const std::map<std::string, std::string>& paths);
     
 private:
     static void set_variables_internal(auto&&, callback_t&&);
     static void set_variables(std::vector<cmn::Image::Ptr>&&, callback_t&&);
     static void set_variables(std::vector<cmn::Image::SPtr>&&, callback_t&&);
     void setup(bool force);
+    static void settings_changed();
+    void refresh_settings();
     
     void set_work_variables(bool force);
 public:
@@ -236,7 +265,7 @@ public:
     
 private:
     void reinitialize_internal();
-    std::optional<track::vi::VIWeights> load_weights_internal(track::vi::VIWeights&&);
+    void load_weights_internal(const cmn::file::Path&);
     
 public:
     static std::vector<float> transform_results(

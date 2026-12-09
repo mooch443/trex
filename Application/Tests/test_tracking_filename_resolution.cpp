@@ -13,9 +13,11 @@
 #include <file/PathArray.h>
 #include <gui/DrawStructure.h>
 #include <gui/LabeledField.h>
+#include <misc/cnpy_wrapper.h>
 #include <misc/CommandLine.h>
 #include <misc/GlobalSettings.h>
 #include <misc/ranges.h>
+#include <ml/VisualIdentification.h>
 #include <pv.h>
 #include <python/PrecomuptedDetection.h>
 #include <python/PythonWrapper.h>
@@ -764,6 +766,14 @@ TEST_P(RecordingPathRules, PlacesOutputs) {
     EXPECT_EQ(file::DataLocation::parse("output", file::PathArray::from_files({"data/fish.csv", absolute_csv}), &map),
               file::PathArray::from_files({expected_csv, absolute_csv}));
 
+    if(not GetParam().recording.empty()) {
+        const auto name = file::Path(GetParam().recording).remove_extension().filename();
+        const auto vi_dir = fixture_path(GetParam().outputs) / "vi";
+        EXPECT_EQ(Python::VINetwork::network_path("_weights", &map), vi_dir / (name + "_weights"));
+        EXPECT_EQ(Python::VINetwork::network_path("_range_history.npz", &map),
+                  vi_dir / (name + "_range_history.npz"));
+    }
+
     if(input.has_extension("mov") || settings::is_camera_source(GetParam().input)) {
         const auto expected = fixture_path(GetParam().recording);
         const auto planned = file::DataLocation::parse("output", expected.filename(), &map);
@@ -780,6 +790,80 @@ TEST_P(RecordingPathRules, PlacesOutputs) {
 
 INSTANTIATE_TEST_SUITE_P(PathTable, RecordingPathRules, ::testing::ValuesIn(recording_paths),
     [](const ::testing::TestParamInfo<RecordingPathCase>& info) { return info.param.name; });
+
+TEST_F(TrackingFilenameResolutionTest, VITrainingCreatesMissingOutputFolder) {
+    const auto recording = create_regular_file(input_dir / "shoal.pv");
+    SETTING(source) = file::PathArray::from_file(recording);
+    SETTING(output_prefix) = file::RelativePath("run");
+    const auto directory = output_dir / "run/vi";
+    ASSERT_FALSE(directory.exists());
+
+    ASSERT_EQ(Python::VINetwork::prepare_output_path(), directory / "shoal_weights");
+    ASSERT_TRUE(fs::is_directory(directory.str()));
+
+    const std::pair<const char*, const char*> archives[] = {
+        {"_range_history.npz", "shoal_range_history.npz"},
+        {"_validation_data.npz", "shoal_validation_data.npz"},
+        {"_validation_data_none.npz", "shoal_validation_data_none.npz"},
+        {"_validation_data_moments.npz", "shoal_validation_data_moments.npz"},
+        {"_validation_data_posture.npz", "shoal_validation_data_posture.npz"},
+        {"_validation_data_legacy.npz", "shoal_validation_data_legacy.npz"}
+    };
+    const std::vector<int> frames{12, 24};
+    for(const auto& [suffix, filename] : archives) {
+        SCOPED_TRACE(filename);
+        const auto path = Python::VINetwork::network_path(suffix);
+        const auto expected = directory / filename;
+        ASSERT_EQ(path, expected);
+        cmn::npz_save(path.str(), "frames", frames);
+        EXPECT_EQ(cnpy::npz_load(expected.str(), "frames").as_vec<int>(), frames);
+    }
+}
+
+TEST_F(TrackingFilenameResolutionTest, VIWeightsPreferTheViFolderAndFindLegacyWeights) {
+    const auto recording = create_regular_file(input_dir / "shoal.pv");
+    SETTING(source) = file::PathArray::from_file(recording);
+    SETTING(output_prefix) = file::RelativePath("run");
+    const auto legacy = output_dir / "run";
+    const auto current = legacy / "vi";
+    const auto legacy_base = legacy / "shoal_weights";
+    const auto current_base = current / "shoal_weights";
+
+    EXPECT_EQ(Python::VINetwork::default_weights_path(), current_base);
+    EXPECT_FALSE(Python::VINetwork::weights_available());
+
+    for(const auto* filename : {"shoal_weights_dict.pth", "shoal_weights_model.pt2",
+                                "shoal_weights_model.pth", "shoal_weights.pth"}) {
+        SCOPED_TRACE(filename);
+        const auto legacy_file = create_regular_file(legacy / filename);
+        EXPECT_EQ(Python::VINetwork::default_weights_path(), legacy_base);
+        EXPECT_TRUE(Python::VINetwork::weights_available());
+
+        const auto current_file = create_regular_file(current / filename);
+        EXPECT_EQ(Python::VINetwork::default_weights_path(), current_base);
+        ASSERT_TRUE(fs::remove(legacy_file.str()));
+        EXPECT_TRUE(Python::VINetwork::weights_available());
+
+        ASSERT_TRUE(fs::remove(current_file.str()));
+        EXPECT_FALSE(Python::VINetwork::weights_available());
+    }
+}
+
+TEST_F(TrackingFilenameResolutionTest, VIFinalWeightsLookupIgnoresProgressAndTrainingFiles) {
+    const auto recording = create_regular_file(input_dir / "shoal.pv");
+    SETTING(source) = file::PathArray::from_file(recording);
+    SETTING(output_prefix) = file::RelativePath("run");
+    const auto directory = output_dir / "run/vi";
+    for(const auto* filename : {"shoal_weights_progress_dict.pth", "shoal_weights_progress_model.pt2",
+                                "shoal_weights_progress_model.pth", "shoal_weights_progress.pth",
+                                "shoal_weights_progress.npz", "shoal_weights_0_history.npz",
+                                "shoal_weights_train_images.npz", "shoal_weights.npz", "shoal_weights.pt"}) {
+        SCOPED_TRACE(filename);
+        const auto file = create_regular_file(directory / filename);
+        EXPECT_FALSE(Python::VINetwork::weights_available());
+        ASSERT_TRUE(fs::remove(file.str()));
+    }
+}
 
 TEST_F(TrackingFilenameResolutionTest, RejectsAbsoluteOutputPrefix) {
     Configuration config;

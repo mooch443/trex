@@ -162,13 +162,13 @@ Accumulation::Status& Accumulation::status() {
     return status;
 }
 
-void apply_network(std::shared_ptr<Tracker> tracker, const std::shared_ptr<pv::File>& video_source) {
+void apply_network(std::shared_ptr<Tracker> tracker, const std::shared_ptr<pv::File>& video_source, Size2 image_size) {
     using namespace extract;
     uint8_t max_threads = 5u;
     extract::Settings settings{
         .flags = (uint32_t)Flag::RemoveSmallFrames,
         .max_size_bytes = uint64_t((double)READ_SETTING(gpu_max_cache, float) * 1000.0 * 1000.0 * 1000.0 / double(max_threads)),
-        .image_size = READ_SETTING(individual_image_size, Size2),
+        .image_size = image_size,
         .num_threads = max_threads,
         .normalization = default_config::valid_individual_image_normalization()
     };
@@ -655,33 +655,50 @@ void Accumulation::confirm_weights() {
     auto path = py::VINetwork::network_path();
     std::string progress_base = path.str() + "_progress";
 
-    if(auto progress_dict = file::Path(progress_base + "_dict.pth"),
-            final_path = file::Path(path.str() + "_dict.pth");
-       progress_dict.exists()) 
-    {
-        // Inference graphs must belong to the weights being promoted.
-        for(const auto& suffix : {"_model.pt2", "_model.pth"}) {
-            auto final_model = file::Path(path.str() + suffix);
-            if(final_model.exists() && not final_model.delete_file())
-                throw U_EXCEPTION("Cannot remove stale model ",final_model," before replacing its weights.");
-        }
-        Print("Moving weights from ",progress_dict," to ",final_path,".");
-        if(not progress_dict.move_to(final_path))
-            FormatExcept("Cannot move ",progress_dict," to ",final_path,". Are your file permissions in order?");
-        
-    } else
+    auto progress_dict = file::Path(progress_base + "_dict.pth");
+    auto final_weights = file::Path(path.str() + "_dict.pth");
+    if(not progress_dict.is_regular()) {
         FormatExcept("Cannot find weights! No successful training so far? :(");
+        return;
+    }
 
+    // Inference graphs must belong to the weights being promoted.
+    for(const auto& suffix : {"_model.pt2", "_model.pth"}) {
+        auto final_model = file::Path(path.str() + suffix);
+        if(final_model.exists() && not final_model.delete_file())
+            throw U_EXCEPTION("Cannot remove stale model ",final_model," before replacing its weights.");
+    }
+    Print("Moving weights from ",progress_dict," to ",final_weights,".");
+    if(not progress_dict.move_to(final_weights)
+       || not final_weights.is_regular())
+    {
+        FormatExcept("Cannot move ",progress_dict," to ",final_weights,". Are your file permissions in order?");
+        return;
+    }
+
+    std::map<std::string, std::string> moved_paths{{progress_dict.str(), final_weights.str()}};
     for(const auto& suffix : {"_model.pt2", "_model.pth"}) {
         if(auto progress_model = file::Path(progress_base + suffix),
                 final_path = file::Path(path.str() + suffix);
            progress_model.exists())
         {
-            Print("Moving model state from ",progress_model.str()," to ",final_path.str(),".");
+            Print("Moving model state from ",progress_model," to ",final_path,".");
             if(not progress_model.move_to(final_path))
                 FormatExcept("Cannot move ",progress_model," to ",final_path,". Are your file permissions in order?");
+            else {
+                moved_paths.emplace(progress_model.str(), final_path.str());
+                if(progress_model.is_regular() && not progress_model.delete_file())
+                    FormatWarning("Cannot remove committed progress model ",progress_model,".");
+            }
         }
     }
+
+    for(const auto& suffix : {"_dict.pth", ".pth", ".npz"}) {
+        auto progress_weights = file::Path(progress_base + suffix);
+        if(progress_weights.is_regular() && not progress_weights.delete_file())
+            FormatWarning("Cannot remove committed progress weights ",progress_weights,".");
+    }
+    py::VINetwork::weights_moved(moved_paths);
 }
 
 void Accumulation::update_coverage(const TrainingData &data) {
@@ -940,6 +957,7 @@ bool Accumulation::start() {
     //! Will acquire and automatically free after return.
     /// Used for some utility functions (static callbacks from python).
     AccumulationLock lock(this);
+    auto image_size = py::VINetwork::hold_image_size();
     
     auto ranges = _global_tracklet_order;
     if(ranges.empty()) {
@@ -985,7 +1003,7 @@ bool Accumulation::start() {
             _network->train(_collected_data, FrameRange(), TrainingMode::Apply, 0, true, nullptr, -1);
         }
         
-        elevate_task([video = _video, tracker = std::weak_ptr<Tracker>(_tracker)](){
+        elevate_task([video = _video, tracker = std::weak_ptr<Tracker>(_tracker), image_size](){
             auto lock = tracker.lock();
             if(not lock)
                 return;
@@ -993,12 +1011,13 @@ bool Accumulation::start() {
             lock->clear_tracklets_identities();
             lock->clear_vi_predictions();
             
-            apply_network(std::move(lock), video);
+            apply_network(std::move(lock), video, *image_size);
         });
         
         return true;
     }
     
+    py::VINetwork::prepare_output_path();
     const gui::WorkInstance training_begin("training ("+Meta::toStr(READ_SETTING(visual_identification_version, default_config::visual_identification_version_t::Class))+")");
     
     _collected_data = std::make_shared<TrainingData>();
@@ -1107,7 +1126,7 @@ bool Accumulation::start() {
         {
             try {
                 auto data = _collected_data->join_split_data();
-                auto ranges_path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Filename).str()+"_validation_data.npz"));
+                auto ranges_path = py::VINetwork::network_path("_validation_data.npz");
                 
                 const Size2 dims = SETTING(individual_image_size).value<Size2>();
                 FileSize size((max(data.validation_images.size(), data.training_images.size())) * size_t(dims.width * dims.height) * size_t(channels));
@@ -1486,9 +1505,7 @@ bool Accumulation::start() {
                             if(not _network)
                                 throw SoftException("Network is null.");
                             
-                            _network->load_weights(vi::VIWeights{
-                                ._path = py::VINetwork::network_path()
-                            }); // reload network if we are too far off
+                            _network->load_weights(py::VINetwork::network_path()); // reload network if we are too far off
                         }
                         
                         overall_ranges.insert(range);
@@ -1510,9 +1527,7 @@ bool Accumulation::start() {
                         std::unique_lock guard{_network_lock};
                         if(not _network)
                             throw SoftException("Network is null.");
-                        _network->load_weights(vi::VIWeights{
-                            ._path = py::VINetwork::network_path()
-                        });
+                        _network->load_weights(py::VINetwork::network_path());
                     }
                     
                 } catch(...) {
@@ -1535,9 +1550,7 @@ bool Accumulation::start() {
                     std::unique_lock guard{_network_lock};
                     if(not _network)
                         throw SoftException("Network is null.");
-                    _network->load_weights(vi::VIWeights{
-                        ._path = py::VINetwork::network_path()
-                    });
+                    _network->load_weights(py::VINetwork::network_path());
                 }
                 
                 return {false, nullptr};
@@ -1730,7 +1743,7 @@ bool Accumulation::start() {
     // save validation data
     try {
         auto data = _collected_data->join_split_data();
-        const auto ranges_path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Filename).str()+"_validation_data.npz"));
+        const auto ranges_path = py::VINetwork::network_path("_validation_data.npz");
         
         const Size2 dims = SETTING(individual_image_size).value<Size2>();
         FileSize size((data.validation_images.size() + data.training_images.size()) * dims.width * dims.height * channels);
@@ -1947,7 +1960,7 @@ bool Accumulation::start() {
                 // save validation data
                 try {
                     //auto data = _collected_data->join_split_data();
-                    auto ranges_path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Filename).str()+"_validation_data_"+method.str()+".npz"));
+                    auto ranges_path = py::VINetwork::network_path("_validation_data_" + method.str() + ".npz");
                     
                     
                     const Size2 dims = SETTING(individual_image_size).value<Size2>();
@@ -2015,9 +2028,7 @@ bool Accumulation::start() {
             std::unique_lock guard{_network_lock};
             if(not _network)
                 throw SoftException("Network is null.");
-            _network->load_weights(vi::VIWeights{
-                ._path = py::VINetwork::network_path()
-            });
+            _network->load_weights(py::VINetwork::network_path());
         }
     }
     
@@ -2028,7 +2039,7 @@ bool Accumulation::start() {
     }
     
     try {
-        auto path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Filename).str()+"_range_history.npz"));
+        auto path = py::VINetwork::network_path("_range_history.npz");
         npz_save(path.str(), "tried_ranges", _checked_ranges_output.data(), {_checked_ranges_output.size() / 2, 2});
         Print("[Accumulation STOP] Saved range history to ", path.str(),".");
         
@@ -2044,7 +2055,7 @@ bool Accumulation::start() {
     
     // GUI::work().item_custom_triggered() could be set, but we accept the training nonetheless if it worked so far. its just skipping one specific step
     if(!gui::WorkProgress::item_aborted() && !uniqueness_history().empty()) {
-        elevate_task([video = _video, tracker = std::weak_ptr<Tracker>(_tracker)](){
+        elevate_task([video = _video, tracker = std::weak_ptr<Tracker>(_tracker), image_size](){
             auto lock = tracker.lock();
             if(not lock)
                 return;
@@ -2052,7 +2063,7 @@ bool Accumulation::start() {
             lock->clear_tracklets_identities();
             lock->clear_vi_predictions();
         
-            apply_network(std::move(lock), video);
+            apply_network(std::move(lock), video, *image_size);
         });
     }
     

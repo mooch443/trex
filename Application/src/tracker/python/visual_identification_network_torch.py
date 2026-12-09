@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from torchvision import transforms
+from trex_utils import resolve_model_name
 import os
 
 # Normalize layer (currently a no-op passthrough)
@@ -675,10 +676,7 @@ class ModelFetcher:
         else:
             raise ValueError(f"Model {model_name} not found. Available models are: {list(self.versions.keys())}")
 
-    @staticmethod
-    def resolve_name(name):
-        # The original visual identification registry defines current as v119.
-        return "v119" if name == "current" else name
+    resolve_name = staticmethod(resolve_model_name)
 
     @staticmethod
     def save_model(model, filepath):

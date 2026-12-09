@@ -6,6 +6,7 @@
 #include <core/idx_t.h>
 #include <tracking/FilterCache.h>
 #include <tracking/Outline.h>
+#include <ml/VisualIdentification.h>
 #include <ui/DrawPreviewImage.h>
 #include <tracking/PPFrame.h>
 #include <tracking/Tracker.h>
@@ -22,27 +23,19 @@ class IndividualImage : public Entangled {
 
     Image _raw_buffer;
 
-    static constexpr inline std::array<std::string_view, 10> _setting_names {
-        "individual_image_normalization",
-        "individual_image_size",
-        "individual_image_scale",
-        
+    static constexpr inline std::array<std::string_view, 6> _setting_names {
         "track_background_subtraction",
         "meta_encoding",
-        "track_threshold",
         "track_posture_threshold",
         "track_size_filter",
         "track_include", "track_ignore"
     };
     std::unordered_map<std::string_view, std::string> _settings;
+    std::optional<Python::VINetwork::Settings> _vi_settings;
     
 public:
     using Entangled::set;
     void set_data(Idx_t fdx, Frame_t frame, pv::BlobWeakPtr blob, const track::Background* background, const constraints::FilterCache* filters, const Midline* midline) {
-        // already set
-        if(fdx == _fdx && _frame == frame && not settings_changed())
-            return;
-
         static thread_local cv::Mat mask_buffer, image_buffer;
 
         auto pos = DrawPreviewImage::make_image_cached(blob, midline, filters, background, _raw_buffer, mask_buffer, image_buffer, _display.unsafe_get_source());
@@ -58,7 +51,7 @@ public:
     }
 
     bool settings_changed() const {
-        if(_settings.empty())
+        if(_vi_settings != Python::VINetwork::settings())
             return true;
         for(auto&[key, value] : _settings) {
             if(GlobalSettings::get(key).get().valueString() != value) {
@@ -68,6 +61,7 @@ public:
         return false;
     }
     void update_settings() {
+        _vi_settings = Python::VINetwork::settings();
         for(auto key : _setting_names) {
             _settings[key] = GlobalSettings::get(key).get().valueString();
         }

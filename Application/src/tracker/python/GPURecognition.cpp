@@ -26,6 +26,7 @@
 #include <core/TerminalProgress.h>
 #include <core/TileBuffers.h>
 #include <misc/GlobalSettings.h>
+#include <misc/stringutils.h>
 #include <file/DataLocation.h>
 #include <python/PythonWrapper.h>
 
@@ -757,8 +758,10 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
         .def("exists", &cmn::file::Path::exists);
     
     using namespace track::vi;
+    m.attr("visual_identification_versions") = py::cast(default_config::visual_identification_version_t::names);
     py::class_<VIWeights>(m, "VIWeights")
-        .def(py::init([](std::string path, std::optional<double> uniqueness, bool loaded, std::string status, std::optional<uint64_t> modified, std::optional<DetectResolution> resolution, std::optional<uint8_t> classes)
+        .def(py::init([](std::string path, std::optional<double> uniqueness, bool loaded, std::string status, std::optional<uint64_t> modified, std::optional<DetectResolution> resolution, std::optional<uint8_t> classes, std::string model_type,
+                         std::map<std::string, std::string> training_settings)
         {
             return VIWeights{
                 ._path = path,
@@ -771,9 +774,12 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
                         : VIWeights::Status::NONE),
                 ._modified = modified,
                 ._resolution = resolution,
-                ._num_classes = classes
+                ._num_classes = classes,
+                ._model_type = std::move(model_type),
+                ._training_settings = std::move(training_settings)
             };
-        }), py::arg("path"), py::arg("uniqueness"), py::arg("loaded"), py::arg("status"), py::arg("modified"), py::arg("resolution"), py::arg("classes"))
+        }), py::arg("path"), py::arg("uniqueness"), py::arg("loaded"), py::arg("status"), py::arg("modified"), py::arg("resolution"), py::arg("classes"), py::arg("model_type") = "",
+            py::arg("training_settings") = std::map<std::string, std::string>{})
         .def("__repr__", [](const VIWeights& v) -> std::string {
             return v.toStr();
         })
@@ -906,9 +912,11 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
             return result;
         });
 
-    m.def("log", [](std::string text) {
+    m.def("log", [](std::string text, bool strip_markup) {
+        if(strip_markup)
+            text = utils::strip_html(text);
         Print(fmt::clr<FormatColor::DARK_GRAY>("[py] "), text.c_str());
-    });
+    }, py::arg("text"), py::kw_only(), py::arg("strip_markup") = false);
     m.def("log", [](std::string filename, int line, std::string text) {
         Print(fmt::clr<FormatColor::DARK_GRAY>("[" + (std::string)file::Path(filename).filename() + ":"+Meta::toStr(line) + "] "), text.c_str());
     });

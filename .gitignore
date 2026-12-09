@@ -31,6 +31,7 @@
 *.out
 *.app
 Application/build/
+Application/build_js/
 Application/tmp/
 videos/tgrabs.log
 videos/trex.log
@@ -69,6 +70,7 @@ tmp-precomputed-implementation-20260910/
 .empty-annotation-review-t6i9g3ux/
 tmp-parser-benchmark-*/
 benchmark-results/
+.recent-repro.XaUFfw/
 
 # Local reports and investigation notes
 /summary.md

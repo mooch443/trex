@@ -1,4 +1,21 @@
 {
+  "preview_settings": {
+    "video_length": {"type":"number","default":300},
+    "detect_format": {"type":"enum","default":"boxes","choices":["none","boxes","masks","poses","obb","points"]},
+    "meta_source_path": {"default":"sample.mp4"},
+    "track_behavior_window": {"type":"number","default":50},
+    "track_behavior_window_step": {"type":"number","default":0}
+  },
+  "preview_variables": {
+    "info": {
+      "format":"yolo",
+      "has_output_directory":false,
+      "default_output_directory":"preview-output/annotations",
+      "has_annotations":true,
+      "can_export":true,
+      "summary":"36 sample annotations across 12 frames."
+    }
+  },
   "defaults": {
     "vars": {
       "label_height": 37,

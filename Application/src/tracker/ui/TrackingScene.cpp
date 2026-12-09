@@ -43,6 +43,7 @@
 #include <ui/DrawDetectAnnotationImportOptions.h>
 #include <ui/DrawExportOptions.h>
 #include <python/PythonWrapper.h>
+#include <ml/VisualIdentification.h>
 #include <tracking/MemoryStats.h>
 #include <core/default_config.h>
 #include <ui/GuiSettings.h>
@@ -78,6 +79,7 @@ struct TrackingScene::Data {
     std::unique_ptr<DrawAnnotationExportOptions> _annotation_export_options;
     std::unique_ptr<DrawDetectAnnotationImportOptions> _detect_annotation_import_options;
     std::unique_ptr<DrawExportOptions> _export_options;
+    std::unique_ptr<track::UniquenessProvider> _uniqueness_provider;
     std::unique_ptr<DrawUniqueness> _uniqueness;
     LabelCache_t _unassigned_labels;
     std::unordered_map<Idx_t, Label_t> _labels;
@@ -123,8 +125,6 @@ struct TrackingScene::Data {
         Color color;
     } _foi_state;
     
-    std::unique_ptr<track::UniquenessProvider> _uniqueness_provider;
-    
     std::atomic<FrameRange> _analysis_range;
     cmn::CallbackFuture _callback;
     Vec2 _last_mouse;
@@ -155,8 +155,10 @@ struct TrackingScene::Data {
     // Cache for frames of interest
     std::optional<std::vector<std::tuple<Frame_t, Frame_t>>> _cached_fois;
     Float2_t _cached_fois_width{-1};
+    std::weak_ptr<const track::UniquenessProvider::Result> _drawn_uniqueness;
+    bool _foi_image_cleared{false};
     
-    bool update_cached_fois(std::weak_ptr<track::Tracker> tracker, std::weak_ptr<pv::File> video, bool force = false);
+    bool update_cached_fois(bool force = false);
     
     /**
      * @brief Constructor for the Data struct.
@@ -175,7 +177,7 @@ struct TrackingScene::Data {
     void init_empty_map();
 };
 
-bool TrackingScene::Data::update_cached_fois(std::weak_ptr<track::Tracker> tracker, std::weak_ptr<pv::File> video, bool force) {
+bool TrackingScene::Data::update_cached_fois(bool force) {
     /* --- throttle to max. 1 Hz --- */
     if (not force
         && _last_foi_update.elapsed() <= (GUI_SETTINGS(track_pause) ? 1.0 : 10.0))
@@ -207,18 +209,10 @@ bool TrackingScene::Data::update_cached_fois(std::weak_ptr<track::Tracker> track
             _cached_fois = std::vector<std::tuple<Frame_t, Frame_t>>{};
             if(is_uniqueness) {
                 _foi_state.color = Cyan;
-                if(not _uniqueness_provider) {
-                    _uniqueness_provider = std::make_unique<track::UniquenessProvider>(tracker, video);
-                    _uniqueness_provider->request_update();
-                }
                 return true;
-                
-            } else {
-                _uniqueness_provider = nullptr;
             }
             
         } else {
-            _uniqueness_provider = nullptr;
             _cached_fois.reset();
             return false;
         }
@@ -788,14 +782,14 @@ void TrackingScene::settings_callback(std::string_view key) {
             FOI::remove_all_of(id);
         }
 
-        _data->update_cached_fois(_state->tracker, _state->video, true);
+        _data->update_cached_fois(true);
     }
     else if(key == "gui_mode") {
         //if(_data && _data->_bowl)
         //    _data->_bowl->set_target_focus({});
     }
     else if(key == "gui_foi_name") {
-        _data->update_cached_fois(_state->tracker, _state->video, true);
+        _data->update_cached_fois(true);
         return;
     }
     else if(key == "gui_wait_for_background") {
@@ -930,6 +924,7 @@ void TrackingScene::activate() {
             *_state->video
         }
     };
+    _data->_uniqueness_provider = std::make_unique<track::UniquenessProvider>(_state->tracker, _state->video);
     
     _data->_callback = GlobalSettings::register_callbacks({
         "detect_skeleton",
@@ -1533,7 +1528,7 @@ void TrackingScene::_draw(DrawStructure& graph) {
     }
     
     /// Update FOIs if necessary.
-    _data->update_cached_fois(_state->tracker, _state->video);
+    _data->update_cached_fois();
 
     for (auto& [key, code] : _key_map) {
         _data->_keymap[key] = graph.is_key_pressed(code);
@@ -1796,7 +1791,7 @@ void TrackingScene::_draw(DrawStructure& graph) {
     
     if(GUI_SETTINGS(gui_show_uniqueness)) {
         if(not _data->_uniqueness) {
-            _data->_uniqueness = std::make_unique<DrawUniqueness>(_data->_cache.get(), _state->tracker, _state->video);
+            _data->_uniqueness = std::make_unique<DrawUniqueness>(*_data->_uniqueness_provider);
         }
         
         _data->_uniqueness->set(_data->_cache->frame_idx);
@@ -3212,13 +3207,14 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
             if(_data
                && _data->_foi_state.name == "uniqueness")
             {
-                assert(_data->_uniqueness_provider);
-                _data->_uniqueness_provider->request_update();
-                
-                if(auto uniquenesses = _data->_uniqueness_provider->points_if_ready();
-                   uniquenesses.has_value())
+                if(auto uniquenesses = _data->_uniqueness_provider->request_update();
+                   uniquenesses && not uniquenesses->points.empty())
                 {
+                    if(width == _data->_cached_fois_width && uniquenesses == _data->_drawn_uniqueness.lock())
+                        return nullptr;
+                    _data->_drawn_uniqueness = uniquenesses;
                     _data->_cached_fois_width = width;
+                    _data->_foi_image_cleared = false;
                     //Print("* updating FOIS for ", _data->_foi_state.name);
                     
                     auto ptr = Image::Zeros(1, width, 4);
@@ -3226,7 +3222,7 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
                     auto length = double(_state->video->length().get());
                     
                     SampleInterpolator<Float2_t> interpolator;
-                    interpolator.set_samples(std::move(uniquenesses.value()));
+                    interpolator.set_samples(uniquenesses->points);
                     Color* px = reinterpret_cast<Color*>(mat.ptr<uchar>(0));
                     for(double x = 0; x < width; ++x, ++px) {
                         auto y = saturate(interpolator(x / width * (length - 1)), 0.0, 1.0);
@@ -3236,11 +3232,18 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
                     //tf::imshow("unique", ptr->get());
                     return ptr;
                 }
+                if(not _data->_foi_image_cleared) {
+                    _data->_drawn_uniqueness.reset();
+                    _data->_cached_fois_width = -1;
+                    _data->_foi_image_cleared = true;
+                    return Image::Zeros(1, width, 4);
+                }
+                return nullptr;
                 
             }
             
             if(not _data
-                || (not _data->update_cached_fois(_state->tracker, _state->video)
+                || (not _data->update_cached_fois()
                     && width == _data->_cached_fois_width)
                 || not _data->_cached_fois.has_value())
             {
@@ -3248,6 +3251,7 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
                 
             } else {
                 _data->_cached_fois_width = width;
+                _data->_foi_image_cleared = false;
                 //Print("* updating FOIS for ", _data->_foi_state.name);
                 
                 auto ptr = Image::Zeros(1, width, 4);
@@ -3276,8 +3280,12 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
         },
         .reset = [this](){
             assert(SceneManager::is_gui_thread());
-            if(_data)
+            if(_data) {
                 _data->_cached_fois.reset();
+                _data->_cached_fois_width = -1;
+                _data->_drawn_uniqueness.reset();
+                _data->_foi_image_cleared = false;
+            }
         }
     });
     

@@ -1,4 +1,11 @@
 {
+    "preview_settings": {
+        "source": {"type":"array","default":["sample.mp4"]},
+        "cm_per_pixel": {"type":"number","default":0.05}
+    },
+    "preview_variables": {
+        "points": [[320,350],[920,350]]
+    },
     "defaults":{
         "vars":{
             "screen_center":"{subVector:[{/:{window_size.x}:2},{/:{window_size.y}:2}]:{mulVector:{mulVector:{bg_scale}:{video_size}}:[0.5,0.5]}}",

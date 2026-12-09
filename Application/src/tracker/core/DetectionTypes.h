@@ -194,6 +194,10 @@ struct DetectResolution {
     bool operator!=(const DetectResolution&) const = default;
     auto operator<=>(const DetectResolution& other) const = default;
     
+    explicit operator cmn::Vec2() const {
+        return cmn::Vec2(width, height);
+    }
+    
     static DetectResolution fromStr(cmn::StringLike auto&& str) {
         if(cmn::utils::beginsWith(str, '[')) {
             auto pair = cmn::Meta::fromStr<std::vector<uint16_t>>(str);
@@ -249,6 +253,8 @@ struct VIWeights {
     std::optional<uint64_t> _modified{};
     std::optional<detect::DetectResolution> _resolution{};
     std::optional<uint8_t> _num_classes{};
+    std::string _model_type;
+    std::map<std::string, std::string> _training_settings;
     
     auto operator<=>(const VIWeights& other) const = default;
     constexpr bool valid() const { return loaded() && status() != NONE; }
@@ -280,7 +286,9 @@ namespace glz {
          "status",     &T::_status,
          "modified",   &T::_modified,
          "resolution", &T::_resolution,
-         "num_classes", &T::_num_classes
+         "num_classes", &T::_num_classes,
+         "model_type", &T::_model_type,
+         "training_settings", &T::_training_settings
       );
    };
 

@@ -1,4 +1,13 @@
 {
+    "preview_settings": {
+        "gui_frame": {"type":"number","default":96}
+    },
+    "preview_variables": {
+        "frame": 96,
+        "frame_requested": 96,
+        "detect_annotations": [],
+        "data": []
+    },
     "defaults":{
         "vars":{
             "mouse_in_bowl": "{2bowl:{mouse}}"

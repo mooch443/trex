@@ -1,4 +1,24 @@
 {
+  "preview_settings": {
+    "output_format": {"type":"enum","default":"npz","choices":["csv","npz"]},
+    "output_dir": {"default":"preview-output"},
+    "output_prefix": {"default":""},
+    "output_visual_fields": {"type":"bool","default":false},
+    "output_heatmaps": {"type":"bool","default":false},
+    "output_tracklet_images": {"type":"bool","default":false},
+    "tracklet_max_images": {"type":"number","default":0},
+    "tracklet_normalize": {"type":"bool","default":true},
+    "tracklet_force_normal_color": {"type":"bool","default":true}
+  },
+  "preview_variables": {
+    "available_options": [
+      {"name":"x","sub":"","count":1,"auto":false,"doc":"Horizontal position","doc_tooltip":"Horizontal position"},
+      {"name":"speed","sub":"","count":0,"auto":false,"doc":"Swimming speed","doc_tooltip":"Swimming speed"}
+    ],
+    "chosen_options": [
+      {"name":"x","sub":"","count":1,"auto":false,"doc":"Horizontal position","doc_tooltip":"Horizontal position"}
+    ]
+  },
 "defaults":{
     "vars":{
         "column_width":"{-:{/:{-:{window_size.x}:20}:3}:20}",

@@ -8,6 +8,7 @@
 #include <gui/types/Checkbox.h>
 #include <gui/types/SettingsTooltip.h>
 #include <core/default_config.h>
+#include <ml/VisualIdentification.h>
 #include <tracking/LockGuard.h>
 #include <tracking/Individual.h>
 #include <tracking/TrackletInformation.h>
@@ -281,8 +282,9 @@ std::tuple<Image::Ptr, Vec2> make_image(pv::BlobWeakPtr blob,
                                         const track::constraints::FilterCache* filters,
                                         const track::Background* background)
 {
-    const auto normalize = default_config::valid_individual_image_normalization();
-    auto output_shape = READ_SETTING(individual_image_size, Size2);
+    const auto settings = Python::VINetwork::settings();
+    const auto normalize = settings.normalization;
+    const auto output_shape = settings.image_size;
     auto transform = midline ? midline->transform(normalize) : gui::Transform();
     
     auto &&[buffer, pos] = constraints::diff_image(
@@ -312,8 +314,9 @@ std::optional<Vec2> make_image_cached(pv::BlobWeakPtr blob,
                 cv::Mat& mask_buffer, cv::Mat& image_buffer,
                 Image& rgba_output)
 {
-    const auto normalize = default_config::valid_individual_image_normalization();
-    auto output_shape = READ_SETTING(individual_image_size, Size2);
+    const auto settings = Python::VINetwork::settings();
+    const auto normalize = settings.normalization;
+    const auto output_shape = settings.image_size;
     auto transform = midline ? midline->transform(normalize) : gui::Transform();
     
     auto pos = constraints::diff_image_cached(mask_buffer, image_buffer, raw_buffer, normalize, blob, transform, filters ? filters->median_midline_length_px : 0, output_shape, background);

@@ -1,4 +1,32 @@
 {
+	"preview_settings": {
+		"data_prefix": {"default":"data"},
+		"individual_prefix": {"default":"id"},
+		"output_format": {"type":"enum","default":"npz","choices":["csv","npz"]},
+		"save_raw_movie": {"type":"bool","default":false},
+		"gui_show_texts": {"type":"bool","default":true},
+		"detect_type": {"type":"enum","default":"background_subtraction","choices":["none","yolo","sam3","background_subtraction","precomputed"]},
+		"video_length": {"type":"number","default":300},
+		"meta_encoding": {"type":"enum","default":"rgb8","choices":["gray","r3g3b2","rgb8","binary"]},
+		"averaging_method": {"type":"enum","default":"mean","choices":["mean","mode","max","min"]},
+		"track_background_subtraction": {"type":"bool","default":false}
+	},
+	"preview_variables": {
+		"source_name": "sample.mp4",
+		"source_folder": "preview-input",
+		"output": "preview-output",
+		"output_name": "preview-output/sample.pv",
+		"output_base": "preview-output/sample",
+		"output_size": [1280,720],
+		"video": {"current_frame_index":96,"resolution":[1280,720]},
+		"actual_frame": 96,
+		"fps": 30,
+		"sourceframe": 96,
+		"num_tracked": 2,
+		"active_ids": [2,5],
+		"average_is_generating": false,
+		"video_error": false
+	},
 	"defaults":{
 		"vars":{
 			"same_folder":"{equal:{source_folder}:{folder:{output_name}}}",

@@ -1,4 +1,24 @@
 {
+  "preview_variables": {
+    "info": {
+      "dataset_file":"preview-dataset/data.yaml",
+      "mapping_csv":"",
+      "selected_source":"sample.mp4",
+      "source_choices":[{"text":"sample.mp4","detail":"36 annotations","selected":true}],
+      "format":"yolo",
+      "import_task":"boxes",
+      "file_hint":"YOLO .yaml/.yml or COCO .json",
+      "file_placeholder":"data.yaml",
+      "mode":"add",
+      "scope":"current_video",
+      "has_dataset_file":true,
+      "can_import":true,
+      "metadata_changes":false,
+      "metadata_confirmed":false,
+      "summary":"36 sample boxes from sample.mp4."
+    },
+    "source_choices": [{"text":"sample.mp4","detail":"36 annotations","selected":true}]
+  },
   "defaults": {
     "vars": {
       "label_height": 37,

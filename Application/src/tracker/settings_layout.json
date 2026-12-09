@@ -1,4 +1,33 @@
-{ "defaults": {
+{
+  "preview_settings": {
+    "source": {"type":"array","default":["sample.mp4"]},
+    "output_dir": {"default":"preview-output"},
+    "detect_type": {"type":"enum","default":"background_subtraction","choices":["none","yolo","sam3","background_subtraction","precomputed"]},
+    "meta_encoding": {"type":"enum","default":"rgb8","choices":["gray","r3g3b2","rgb8","binary"]},
+    "detect_threshold": {"type":"number","default":15},
+    "detect_threshold_is_absolute": {"type":"bool","default":true},
+    "averaging_method": {"type":"enum","default":"mean","choices":["mean","mode","max","min"]},
+    "gpu_torch_device": {"default":"automatic"},
+    "gpu_torch_device_index": {"type":"number","default":-1},
+    "detect_try_optimize_model": {"type":"bool","default":true},
+    "individual_image_size": {"type":"vec2","default":[80,80]},
+    "reset_average": {"type":"bool","default":false},
+    "detect_tile_target_width": {"type":"number","default":0},
+    "detect_tile_overlap": {"type":"number","default":0},
+    "detect_tile_merge_iou": {"type":"number","default":0.55},
+    "detect_tile_merge_containment": {"type":"number","default":0.5}
+  },
+  "preview_variables": {
+    "video_file": "sample.mp4",
+    "valid_conversion_source": true,
+    "valid_detection_model": true,
+    "checks_running": false,
+    "conversion_destination_mismatch": false,
+    "resulting_path": "preview-output/sample",
+    "valid_pv_file": true,
+    "existing_pv_file": "preview-output/sample.pv"
+  },
+  "defaults": {
     "font": {
         "size": 0.6,
         "align": "left"
@@ -165,8 +194,6 @@
             "halign":"left",
             "valign":"top",
             "children":[
-
-
                 [
                     {
                         "type":"stext",

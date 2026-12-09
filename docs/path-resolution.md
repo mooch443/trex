@@ -6,7 +6,7 @@ If `launch_dir()` is empty, use the process's current working directory (`cwd()`
 
 - `-i` selects the input. Relative paths start at the launch directory.
 - `-d` sets the output root. A relative `-d` starts at the launch directory. With a single file input and no `-d`, the root is the selected file's directory. For a camera, it is the launch directory.
-- `-p` appends a relative subdirectory to the output root. Settings, results and exports under `data/` follow this location.
+- `-p` appends a relative subdirectory to the output root. Settings, results, exports under `data/`, and visual identification outputs under `vi/` follow this location.
 
 | `-i` | `-p` | `-d` | Expected outcome |
 |---|---|---|---|
@@ -58,6 +58,8 @@ An absolute output prefix is invalid. Nested relative prefixes are supported.
 With the same settings, passing a resolved path through the resolver again preserves the complete absolute path.
 For example, `-i run/clip.mov -p run` gives `/work/run/run/clip.pv`. Each `run` has a distinct origin.
 Resolving that PV or the export `/work/run/run/data/fish.csv` again preserves every component.
+
+Visual identification writes checkpoints, progress weights, and NPZ training artifacts into `vi/` under the resolved output directory and prefix. For `-i /media/clip.pv -d out -p run`, the checkpoint base is `/work/out/run/vi/clip_weights`. If there are no checkpoints there, TRex also looks for older checkpoints directly in `/work/out/run/`. An explicitly selected checkpoint still uses model variants from the same directory.
 
 ## What the callers request
 

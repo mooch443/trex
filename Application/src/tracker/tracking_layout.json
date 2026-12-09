@@ -1,4 +1,47 @@
 {
+  "preview_settings": {
+    "gui_show_timeline": {"type":"bool","default":true},
+    "gui_mode": {"type":"enum","choices":["raw","tracking","annotate"],"default":"tracking"},
+    "gui_frame": {"type":"number","default":96},
+    "gui_displayed_frame": {"type":"number","default":96},
+    "gui_run": {"type":"bool","default":false},
+    "gui_playback_speed": {"type":"number","default":1},
+    "gui_show_infocard": {"type":"bool","default":true},
+    "gui_focus_group": {"type":"number_array","default":[2]},
+    "gui_show_misc_metrics": {"type":"bool","default":true},
+    "individual_prefix": {"default":"id"},
+    "gui_foi_name": {"default":"correcting"},
+    "gui_foi_types": {"type":"array","default":["none"]},
+    // The preview has no recording metadata, so give the timeline a sample frame count.
+    "video_length": {"type":"number","default":300},
+    "filename": {"default":"sample.pv"}
+  },
+  "preview_variables": {
+    "analysis_range": {"start":20,"end":280},
+    "tracker": {"start":20,"end":164},
+    "consec": [
+      {"start":20,"end":82,"percentage":0.8},
+      {"start":91,"end":164,"percentage":0.95}
+    ],
+    "primary_selection": {
+      "fdx":2,
+      "bdx":42,
+      "color":[80,180,220,210],
+      "size":1.8,
+      "px":720,
+      "speed":4.2,
+      "has_neighbor":true,
+      "nearest_neighbor":5,
+      "nearest_neighbor_distance":3.5,
+      "tracklet":[91,164],
+      "category":"swimming",
+      "avg_category":"swimming",
+      "is_automatic":false,
+      "ps":[]
+    },
+    "is_paused":true,
+    "fps":30
+  },
   "locals":{
     "rightclicked_point": {"type":"int_array","value":[]},
     "clicked_pose_object": {"type":"json","value":null},

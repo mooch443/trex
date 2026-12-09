@@ -96,6 +96,11 @@ TrackingState::TrackingState(GUITaskQueue_t* gui, const file::Path& filename)
         throw RuntimeError("Failed to open PV file ",this->video->filename(),": ", no_quotes(ex.what()),"\nCheck if this file is corrupt and that you have all necessary access rights.");
     }
     tracker = Tracker::Make(*this->video);
+#if !COMMONS_NO_PYTHON
+    tracker->register_delete_callback([]() {
+        Python::VINetwork::instance()->invalidate_predictions();
+    });
+#endif
     analysis = std::unique_ptr<ConnectedTasks>(new ConnectedTasks{
         {
             [this](ConnectedTasks::Type&& ptr, auto&) -> bool {
@@ -155,7 +160,7 @@ TrackingState::~TrackingState() {
     Categorize::DataStore::clear_labels();
     
     try {
-        if(Python::VINetwork::status().weights.valid())
+        if(Python::VINetwork::status().has_weights())
             Python::VINetwork::unload_weights().get();
     } catch(const std::exception& ex) {
         FormatExcept("Caught an exception when unloading weights: ", ex.what());
@@ -368,6 +373,10 @@ void TrackingState::on_tracking_done() {
         tracker->global_tracklet_order_changed();
         tracker->global_tracklet_order();
         track::DatasetQuality::update(*tracker);
+#if !COMMONS_NO_PYTHON
+        // A uniqueness result calculated during tracking only covers the available frames.
+        Python::VINetwork::instance()->invalidate_predictions();
+#endif
         
         // tracking has ended
         {

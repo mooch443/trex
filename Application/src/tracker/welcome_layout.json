@@ -1,4 +1,12 @@
-{   "defaults":{
+{
+    "preview_settings": {
+        "app_name": {"default":"TRex"}
+    },
+    "preview_variables": {
+        "season": "spring",
+        "recent_items": [{"name":"Sample recording","detail":"sample.pv","index":0},{"name":"Second recording","detail":"sample-02.pv","index":1}]
+    },
+    "defaults":{
         "vars":{
             "ratio":"{max:{/:{window_size.x}:1024}:{/:{window_size.y}:576}}",
             "bg_scale":"[{ratio},{ratio}]"

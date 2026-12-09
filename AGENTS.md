@@ -29,6 +29,8 @@ past-tense messages where each line starts with `* Added`, `* Updated`,
 - In an `if` with an initializer, put the condition on the next line, aligned
   with the initializer. Put the opening brace on its own line.
 - Prefer `not` for logical negation.
+- Never use `std::to_string`. Use the repository's serialization facilities,
+  such as `cmn::Meta::toStr`, for conversion to text.
 - Pass objects directly to `Print`, warnings, and custom exception formatters.
   The formatter calls `toStr()` and applies the object's type-specific coloring.
   Calling `.toStr()` first gives the formatter a plain string and changes the colors.

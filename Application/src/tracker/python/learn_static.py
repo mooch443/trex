@@ -102,7 +102,7 @@ class ValidationCallback(tf.keras.callbacks.Callback):
         description = "[TRAIN] "+description
 
         if print_out:
-            TRex.log(description+" "+str(logs))
+            TRex.log(description+" "+str(logs), strip_markup=True)
 
     def evaluate(self, epoch, save = True, logs = {}):
         classes = self.classes
