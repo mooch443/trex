@@ -40,7 +40,21 @@ test('element type suggestions match the built-in DynamicGUI registry', () => {
     const { elementTypes } = require('../tokens');
     const header = fs.readFileSync(path.join(__dirname, '../../../Application/src/commons/common/gui/DynamicGUI.h'), 'utf8');
     const types = header.match(/LayoutType,([\s\S]*?)unknown\);/)[1].split(',').map(type => type.trim()).filter(Boolean);
-    assert.deepEqual([...elementTypes].sort(), types.sort());
+    assert.deepEqual(elementTypes.filter(type => !['video', 'processed_video'].includes(type)).sort(), types.sort());
+});
+
+test('the TRex video control has type highlighting and playback fields', () => {
+    assert.deepEqual(highlighted('{"type":"video","path":"sample.mov","frame_seconds":0.2,"alpha":0.5}'), [
+        ['type', 'commonsField'], ['video', 'type'], ['path', 'commonsField'],
+        ['frame_seconds', 'commonsField'], ['alpha', 'commonsField']
+    ]);
+});
+
+test('the preview settings layout video control has type highlighting and playback fields', () => {
+    assert.deepEqual(highlighted('{"type":"processed_video","path":"sample.mov","frame_seconds":0.2,"alpha":0.5}'), [
+        ['type', 'commonsField'], ['processed_video', 'type'], ['path', 'commonsField'],
+        ['frame_seconds', 'commonsField'], ['alpha', 'commonsField']
+    ]);
 });
 
 test('nested expressions are code, surrounding text remains JSON string content', () => {

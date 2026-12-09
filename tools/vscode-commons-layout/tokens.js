@@ -2,10 +2,10 @@
 
 const { fieldsForObject } = require('./fields');
 const tokenTypes = ['function', 'variable', 'parameter', 'number', 'keyword', 'string', 'operator', 'commonsEscape', 'type', 'commonsField'];
-// Built-in LayoutType names from commons/common/gui/DynamicGUI.h; custom modules are scene-specific.
+// Commons LayoutType names and the video controls shared by TRex and the preview.
 const elementTypes = ['each', 'condition', 'vlayout', 'hlayout', 'floatinglayout', 'gridlayout', 'collection',
     'line', 'button', 'circle', 'text', 'stext', 'rect', 'textfield', 'checkbox', 'settings', 'combobox',
-    'image', 'list', 'taglist'];
+    'image', 'list', 'taglist', 'video', 'processed_video'];
 const escapes = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
 const actionKeys = new Set(['action', 'on_text_changed', 'hover', 'unhover', 'drag', 'click', 'deselect',
     'add_action', 'remove_action']);

@@ -23,7 +23,7 @@ class PackageTest(unittest.TestCase):
             for name in ["package.py", "package.json", "extension.js", "tokens.js", "fields.js", "preview.js",
                          "media/layout-preview.js", "media/layout-preview.css", "README.md", "LICENSE"]:
                 shutil.copyfile(source / name, root / name)
-            renderer = Path(directory) / "Application/build_js/examples"
+            renderer = Path(directory) / "Application/build_js/layout_preview"
             renderer.mkdir(parents=True)
             assets = {
                 "layout_preview.js": b"// Renderer loader",

@@ -74,6 +74,10 @@ A settings control with an empty `var`, or a combobox without its own
 options, opens a searchable picker for the preview's global parameters.
 Image controls use a bundled frame from the spring welcome movie when their
 source is unavailable.
+The `video` and `processed_video` controls loop a bundled pixel-art dinosaur
+walk in place of the video file or image sequence. The preview also accepts
+`preprocessed_video` as an alias. Adjust `size`, `frame_seconds`, or `alpha` in the
+layout to change the preview dimensions, playback speed, or opacity.
 
 Put reusable defaults in a top-level `preview_settings` object alongside
 `objects`. The standalone preview reads this section. Each entry supplies
@@ -123,9 +127,9 @@ The built-in names are `each`, `condition`, `vlayout`, `hlayout`,
 `text`, `stext`, `rect`, `textfield`, `checkbox`, `settings`, `combobox`,
 `image`, `list` and `taglist`.
 
-These suggestions apply to the configured layout files, excluding comments,
-other string fields and top-level `locals` declarations. Custom module names
-remain editable but are not included in the built-in suggestions.
+The TRex `video` and `processed_video` controls are also suggested. Suggestions apply to the configured
+layout files, excluding comments, other string fields and top-level `locals`
+declarations.
 
 ## Control fields
 
@@ -230,6 +234,11 @@ emcmake cmake -S Application/src/commons -B Application/build_js -G Ninja \
 cmake --build Application/build_js --target layout_preview
 ```
 
+The renderer files are written to `Application/build_js/layout_preview/`.
+Building `test_gui` writes the uploadable demo to `Application/build_js/test_gui/`,
+including `index.html` and the Apache `.htaccess` file. `simple_gui` writes its
+renderer files to `Application/build_js/simple_gui/`.
+
 From the repository root, package the extension and the renderer with:
 
 ```sh
@@ -238,8 +247,8 @@ KMP_DUPLICATE_LIB_OK=TRUE conda run -n trex python tools/vscode-commons-layout/p
 
 Each run refreshes `parameters.json`, increments the internal patch version in `package.json` and the VSIX
 manifest, overwrites `commons-layout.vsix`, and removes older numbered packages.
-The package contains the editor features, preview webview, built renderer and
-fonts, this README and the repository's GPL licence.
+The package contains the editor features, preview webview, built renderer,
+bundled fonts and sample media, this README and the repository's GPL licence.
 
 Check the packaging workflow with:
 

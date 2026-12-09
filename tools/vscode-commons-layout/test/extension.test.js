@@ -220,7 +220,9 @@ test('the provider selects layout files, maps document positions and responds to
         document, document.positionAt(offset), { isCancellationRequested: false });
     source = '{"objects":[{"type":"bu"}]}';
     const completions = complete(source.indexOf('bu') + 2);
-    assert.equal(completions.length, 20);
+    assert.equal(completions.length, 22);
+    assert.ok(completions.some(item => item.label === 'video'));
+    assert.ok(completions.some(item => item.label === 'processed_video'));
     const button = completions.find(item => item.label === 'button');
     assert.equal(button.kind, vscode.CompletionItemKind.Class);
     assert.equal(button.insertText, 'button');
@@ -234,14 +236,14 @@ test('the provider selects layout files, maps document positions and responds to
     assert.equal(complete(source.indexOf('button') + 2).find(item => item.label === 'button').range.end.character,
         source.indexOf('button') + 'button'.length);
     source = '{"type":""}';
-    assert.equal(complete(source.indexOf('""') + 1).length, 20);
+    assert.equal(complete(source.indexOf('""') + 1).length, completions.length);
     source = '{"type":"bu';
     assert.equal(complete(source.length).find(item => item.label === 'button').insertText, 'button"');
     source = '{\n "objects": [{"type" /* comment */:\n "te"}]\n}';
     assert.ok(complete(source.indexOf('"te"') + 3).some(item => item.label === 'textfield'));
     source = '{"locals":{"mode":{"type":"bu"}},"objects":[{"type":"bu"}]}';
     assert.equal(complete(source.indexOf('bu') + 2), undefined);
-    assert.equal(complete(source.lastIndexOf('bu') + 2).length, 20);
+    assert.equal(complete(source.lastIndexOf('bu') + 2).length, completions.length);
     source = '// "type": "bu"\n{"text":"bu", "type":"{kind}"}';
     assert.equal(complete(source.indexOf('bu') + 2), undefined);
     assert.equal(complete(source.indexOf('"text":"bu"') + 10), undefined);

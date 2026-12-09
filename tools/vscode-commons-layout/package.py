@@ -8,7 +8,7 @@ import zipfile
 
 
 root = Path(__file__).resolve().parent
-renderer = root.parents[1] / "Application/build_js/examples"
+renderer = root.parents[1] / "Application/build_js/layout_preview"
 files = {name: root / name for name in [
     "package.json", "extension.js", "tokens.js", "fields.js", "parameters.json", "preview.js", "README.md", "LICENSE",
     "media/layout-preview.css", "media/layout-preview.js",

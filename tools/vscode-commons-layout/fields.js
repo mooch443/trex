@@ -31,6 +31,10 @@ const scrollFields = {
 };
 const initialPosition = field('Starting position [x, y] for the draggable module.', '[0, 0]');
 const selectOnShow = field('Select this control when its condition branch becomes visible.', 'true');
+const videoFields = { path: field('Video file, image sequence, or path expression.'),
+    frame_seconds: field('Time to display each frame, in seconds.', '0.1'),
+    alpha: field('Video opacity from zero to one.', '1'),
+    blur: field('Blur amount in the TRex video control.', '0') };
 
 const commonFields = {
     type: field('DynamicGUI element type.'),
@@ -90,6 +94,8 @@ const controlFields = {
             color, max_size: size }) },
     combobox: {},
     image: { path: field('Image file path or path expression.') },
+    video: videoFields,
+    processed_video: videoFields,
     list: { var: field('Collection expression for a dynamic list.'),
         template: objectField('Dynamic list item template.', listItemFields),
         items: { ...field('Static list items.', '[]'), items: listItemFields },
