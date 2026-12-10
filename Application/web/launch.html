@@ -4,13 +4,57 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Launch TRex</title>
+    <style>
+        :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background: #10191f; color: #eff5f5; }
+        * { box-sizing: border-box; }
+        body { min-height: 100vh; margin: 0; display: grid; align-items: center; padding: 2rem 1.25rem; }
+        main { width: min(100%, 55rem); margin: 0 auto; }
+        h1 { margin: 0; font-size: clamp(2.4rem, 6vw, 4rem); letter-spacing: -.05em; }
+        p { line-height: 1.55; }
+        main > p { max-width: 62ch; color: #becbd0; margin: .75rem 0 2rem; }
+        nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; }
+        nav a {
+            --accent: #87dfc6;
+            display: flex; flex-direction: column; padding: clamp(1.3rem, 3vw, 2rem);
+            background: #1a282f; border: 1px solid #485960; border-top: 4px solid var(--accent);
+            border-radius: .75rem; color: inherit; text-decoration: none;
+        }
+        #python { --accent: #b6c4ff; }
+        nav a:hover, nav a:focus-visible { background: #22343c; border-color: var(--accent); }
+        nav a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+        h2 { margin: 0; font-size: 1.65rem; }
+        nav p { margin: .65rem 0 1.25rem; color: #d3dddf; }
+        .memory { margin-top: auto; font-size: .95rem; }
+        .action { display: flex; justify-content: space-between; padding-top: 1rem; border-top: 1px solid #485960; color: var(--accent); font-weight: 650; }
+    </style>
 </head>
 <body>
-    <h1>TRex</h1>
-    <p><a href="standard/index.html?switch-edition">Standard</a> · <a href="python/index.html">Python</a></p>
+    <main>
+        <h1>Launch TRex</h1>
+        <p>A laptop or desktop with 8 GB of RAM or more is a good starting point.
+            Use a browser with WebGL 2 and WebAssembly thread support.</p>
+        <nav aria-label="Choose a TRex edition">
+            <a id="standard" href="standard/index.html?switch-edition" aria-labelledby="launch-standard" aria-describedby="standard-use standard-memory">
+                <h2>Standard</h2>
+                <p id="standard-use">Track with background subtraction or open an existing PV recording.
+                    Choose this edition when memory is limited.</p>
+                <p id="standard-memory" class="memory">Starts with <strong>256 MiB</strong> of Wasm memory by default.</p>
+                <span class="action" id="launch-standard">Launch Standard <span aria-hidden="true">→</span></span>
+            </a>
+            <a id="python" href="python/index.html" aria-labelledby="launch-python" aria-describedby="python-use python-memory">
+                <h2>Python</h2>
+                <p id="python-use">Includes Standard tracking plus YOLO detection with PyTorch.
+                    Models run on the CPU and need additional RAM.</p>
+                <p id="python-memory" class="memory">Starts with <strong>1,000 MiB</strong> of Wasm memory by default.</p>
+                <span class="action" id="launch-python">Launch Python <span aria-hidden="true">→</span></span>
+            </a>
+        </nav>
+    </main>
     <script>
         const edition = new URLSearchParams(location.search).get('edition');
-        location.replace(edition === 'python' ? 'python/index.html' : 'standard/index.html?switch-edition');
+        if (edition === 'standard' || edition === 'python') {
+            location.replace(document.getElementById(edition).href);
+        }
     </script>
 </body>
 </html>

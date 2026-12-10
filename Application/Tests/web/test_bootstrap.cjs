@@ -4,6 +4,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+test('the combined launcher waits for a choice and honors explicit edition links', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../../web/launch.html'), 'utf8');
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const links = new Map([...html.matchAll(/<a\b[^>]*>/g)].map(([tag]) =>
+        [tag.match(/\bid="([^"]+)"/)[1], tag.match(/\bhref="([^"]+)"/)[1]]));
+    const redirects = [];
+    function open(search) {
+        vm.runInNewContext(script, {
+            URLSearchParams, location: {search, replace: url => redirects.push(url)},
+            document: {getElementById: id => ({href: links.get(id)})}
+        });
+    }
+
+    open('');
+    open('?edition=unknown');
+    assert.deepEqual(redirects, []);
+    open('?edition=standard');
+    open('?edition=python');
+    assert.deepEqual(redirects, ['standard/index.html?switch-edition', 'python/index.html']);
+});
+
 test('the page reports both bootstrap transfers while Wasm is still streaming', async () => {
     const html = fs.readFileSync(path.join(__dirname, '../../web/index.html'), 'utf8');
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]

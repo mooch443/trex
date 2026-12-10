@@ -117,7 +117,7 @@ target_link_libraries(${TREXA_EXEC_NAME} PRIVATE
 
 set(static_package_archive "${static_output}/python-packages.zip")
 add_custom_command(OUTPUT "${static_package_archive}"
-    COMMAND "${trex_package_python}" "${static_helper}" package "${python_lib}/site-packages" "${static_package_archive}.tmp"
+    COMMAND "${trex_package_python}" "${static_helper}" package "${python_lib}/site-packages" "${static_package_archive}.tmp" "${quintic_bytecode}"
     COMMAND "${CMAKE_COMMAND}" -E rename "${static_package_archive}.tmp" "${static_package_archive}"
     DEPENDS "${static_helper}" ${packages} VERBATIM)
 add_custom_target(trex_web_packages DEPENDS "${static_package_archive}")

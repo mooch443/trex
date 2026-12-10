@@ -117,8 +117,9 @@
         if (window.crossOriginIsolated) {
             window.fetch = fetchWithProgress;
             const script = document.createElement('script');
-            script.src = 'trex.js';
-            script.onerror = () => Module.onAbort('Could not load trex.js.');
+            script.src = workspace === '/app' && new URLSearchParams(location.search).has('trace-vi')
+                ? 'vi-diagnostics.js' : 'trex.js';
+            script.onerror = () => Module.onAbort('Could not load ' + script.src);
             document.head.appendChild(script);
         } else {
             statusText.textContent = 'TRex requires cross-origin isolation for WebAssembly threads.';

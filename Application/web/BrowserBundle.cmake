@@ -15,15 +15,18 @@ if(web_source_revision_length EQUAL 40 AND web_source_revision MATCHES "^[0-9a-f
     set(web_source_url "https://github.com/mooch443/trex/tree/${web_source_revision}")
     set(web_source_hidden "")
 endif()
-set(web_workspace "/app")
-if(NOT TREX_WEB_PYTHON_ROOT)
+if(TREX_WEB_PYTHON_ROOT)
+    set(web_workspace "/app")
+    set(web_initial_memory 1000MB)
+else()
     set(web_workspace "/app-standard")
+    set(web_initial_memory 256MB)
 endif()
 configure_file("${web_sources}/index.html" "${web_output}/index.html" @ONLY)
 configure_file("${CMAKE_SOURCE_DIR}/src/commons/examples/test_gui.htaccess" "${web_output}/.htaccess" COPYONLY)
 commons_enable_web_content(${TREXA_EXEC_NAME})
 target_link_options(${TREXA_EXEC_NAME} PRIVATE -sUSE_GLFW=3 -sFULL_ES3=1
-    -sPTHREAD_POOL_SIZE=48 -sSTACK_SIZE=2097152 -sASYNCIFY_STACK_SIZE=131072
+    -sINITIAL_MEMORY=${web_initial_memory} -sPTHREAD_POOL_SIZE=48 -sSTACK_SIZE=2097152 -sASYNCIFY_STACK_SIZE=131072
     "SHELL:--pre-js \"${web_sources}/workspace.js\""
     "SHELL:--pre-js \"${web_sources}/webgl-memory.js\"")
 set_property(TARGET ${TREXA_EXEC_NAME} APPEND PROPERTY LINK_DEPENDS
@@ -97,8 +100,19 @@ set(web_files
     "${web_output}/${TREXA_EXEC_NAME}.data")
 
 if(TREX_WEB_PYTHON_ROOT)
+    configure_file("${web_sources}/vi-diagnostics.js" "${web_output}/vi-diagnostics.js" COPYONLY)
+    list(APPEND web_files "${web_output}/vi-diagnostics.js")
     set(python_lib "${TREX_WEB_PYTHON_ROOT}/lib/python3.11")
     file(GLOB_RECURSE packages CONFIGURE_DEPENDS "${python_lib}/site-packages/*")
+    # Compiling SymPy's deeply nested quintic expressions can exhaust Safari's Wasm stack during import.
+    set(quintic_dir "${python_lib}/site-packages/sympy/polys")
+    set(quintic_bytecode "${quintic_dir}/__pycache__/polyquinticconst.cpython-311.pyc")
+    add_custom_command(OUTPUT "${quintic_bytecode}"
+        COMMAND "${Python_EXECUTABLE}" -I -m compileall -q -f --invalidation-mode checked-hash
+            -d "/python/lib/python3.11/site-packages/sympy/polys" "${quintic_dir}/polyquinticconst.py"
+        DEPENDS "${quintic_dir}/polyquinticconst.py" VERBATIM)
+    list(APPEND packages "${quintic_bytecode}")
+    list(REMOVE_DUPLICATES packages)
     if(EMSCRIPTEN_STATIC_SITE_PACKAGES)
         include("${web_sources}/StaticSitePackages.cmake")
     else()

@@ -12,16 +12,18 @@ Application/web/build.sh --serve
 ```
 
 Open [TRex on localhost](http://127.0.0.1:8173/index.html). The default build
-installs both editions and opens Standard on every device. Select **Python
-version** at the bottom of the page, or add `?edition=python` to the launch URL
-to open it directly.
+installs an edition chooser at the combined site's root. Select **Launch Standard**
+or **Launch Python**, or add `?edition=standard` or `?edition=python` to open an
+edition directly. Single-edition installs open TRex directly.
 
 Use `build.sh standard` or `build.sh python` to build one edition. Ctrl-C stops
 the server or interrupts the build. Rerun the same build command to resume.
 `--serve` refreshes the installed site from the most recent build and sends
 `Cache-Control: no-store` on localhost.
 
-Pass Emscripten linker settings after the defaults with `--em-flags`.
+Standard starts with 256 MiB of Wasm memory by default. Python starts with
+1,000 MiB. Both can grow as needed. Pass Emscripten linker settings after the
+defaults with `--em-flags`.
 Changing or omitting the flags on the next build updates the link without a
 reset. The flags apply to the selected TRex editions.
 
