@@ -17,6 +17,7 @@ import gc
 import torch
 import json
 import os
+import sys
 import tempfile
 import threading
 import traceback
@@ -1108,8 +1109,11 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
         #import torch.autograd.profiler as profiler
 
         #with profiler.profile(with_stack=True, profile_memory=True) as prof:
-        # Wrap DataLoader with ThreadedLoader to prefetch in background
-        it_loader = ThreadedLoader(train_loader, max_prefetch=int(os.environ.get("TREX_PREFETCH", "2")))
+        if sys.platform == "emscripten":
+            # Keep batch preparation on the Python worker that already has Torch loaded.
+            it_loader = train_loader
+        else:
+            it_loader = ThreadedLoader(train_loader, max_prefetch=int(os.environ.get("TREX_PREFETCH", "2")))
         
         for batch, (inputs, targets) in TRex.tqdm(enumerate(it_loader), total=len(it_loader)):
             #inputs = transform(inputs.permute(0, 3, 1, 2) / 255).permute(0, 2, 3, 1) * 255
