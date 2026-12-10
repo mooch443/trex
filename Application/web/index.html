@@ -13,18 +13,22 @@
             grid-template-rows: minmax(0, 1fr) auto;
         }
         #status { position: absolute; margin: 1em; font-family: sans-serif; }
-        #source-link {
-            justify-self: end;
+        footer {
+            text-align: right;
             padding: 0.35em 0.75em;
-            color: #d3dded;
             font: 0.875rem sans-serif;
         }
+        footer a { color: #d3dded; margin-left: 1em; }
+        footer:not(:has(a:not([hidden]))) { display: none; }
     </style>
 </head>
 <body>
     <div id="status" role="status">Loading TRex…</div>
     <canvas id="canvas"></canvas>
-    <a id="source-link" href="@web_source_url@" target="_blank" rel="noopener" @web_source_hidden@>Source code and licenses</a>
+    <footer>
+        <a id="python-link" href="../python/index.html" hidden>Python version</a>
+        <a id="source-link" href="@web_source_url@" target="_blank" rel="noopener" @web_source_hidden@>Source code and licenses</a>
+    </footer>
     <script>
         const canvas = document.getElementById('canvas');
         const statusText = document.getElementById('status');
@@ -53,9 +57,21 @@
         } catch {}
         window.addEventListener('error', event => rememberError(event.error || event.message));
         window.addEventListener('unhandledrejection', event => rememberError(event.reason));
+        const workspace = '@web_workspace@';
+        if (workspace === '/app-standard' && new URLSearchParams(location.search).has('switch-edition')) {
+            document.getElementById('python-link').hidden = false;
+        }
         var Module = {
             canvas,
-            onRuntimeInitialized() { statusText.hidden = true; },
+            trexWorkspace: workspace,
+            setStatus(message) {
+                if (!statusText.hidden && message.startsWith('Downloading data')) {
+                    statusText.textContent = message;
+                }
+            },
+            onRuntimeInitialized() {
+                statusText.hidden = true;
+            },
             onAbort(reason) {
                 rememberError(reason);
                 statusText.hidden = false;

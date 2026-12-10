@@ -1378,10 +1378,10 @@ def start_learning(training_settings=None):
     X_test = X_val
     Y_test = trex_utils.asarray(Y_val, dtype=int)
 
-    # Keep integer class indices for training; build one-hot only for validation callback
+    # Keep integer labels for training. Validation uses a column for every model class.
     TRex.log(f"Y_test: {Y_test.shape}")
     onehot_encoder = OneHotEncoder(sparse_output=False)
-    Y_test_one_hot = onehot_encoder.fit_transform(Y_test.reshape(-1, 1).astype(np.float32))
+    Y_test_one_hot = onehot_encoder.fit(classes).transform(Y_test)
 
     def _len_images(arr):
         return len(arr) if not isinstance(arr, np.ndarray) else arr.shape[0]

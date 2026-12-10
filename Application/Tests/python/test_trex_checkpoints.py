@@ -620,6 +620,8 @@ class CheckpointTests(unittest.TestCase):
             "visual_identification_version": "v118_3",
         }
 
+        # Identity 1 has a training crop but no validation crop.
+        validation_images = [images[0], images[2]]
         trained = []
         def train_once(model, train_loader, val_loader, criterion, optimizer, callback, **kwargs):
             self.assertEqual(callback.settings["per_epoch"], 1)
@@ -627,6 +629,10 @@ class CheckpointTests(unittest.TestCase):
             self.assert_weights_equal(model.state_dict(), self.model.state_dict())
             self.assertEqual({id(p) for p in model.parameters()},
                              {id(p) for group in optimizer.param_groups for p in group["params"]})
+            callback.plot_comparison_raw()
+            np.testing.assert_array_equal(callback.Y_test[0], [[1, 0, 0]])
+            self.assertEqual(callback.Y_test[1].shape, (0, 3))
+            np.testing.assert_array_equal(callback.Y_test[2], [[0, 0, 1]])
             before = model.model.fc2.weight.detach().clone()
             model.train()
             optimizer.zero_grad()
@@ -641,7 +647,7 @@ class CheckpointTests(unittest.TestCase):
 
         with mock.patch.multiple(
             self.recognition, create=True, run_training=True,
-            X=images, Y=[0, 1, 2], X_val=images, Y_val=[0, 1, 2],
+            X=images, Y=[0, 1, 2], X_val=validation_images, Y_val=[0, 2],
             max_epochs=1, batch_size=64, learning_rate=0.001, accumulation_step=0,
             global_tracklet=[0, 1], min_iterations=0, verbosity=0,
             filename="checkpoint-test", output_prefix="", best_accuracy_worst_class=0,

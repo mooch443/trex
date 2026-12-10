@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Launch TRex</title>
+</head>
+<body>
+    <h1>TRex</h1>
+    <p><a href="standard/index.html?switch-edition">Standard</a> · <a href="python/index.html">Python</a></p>
+    <script>
+        const edition = new URLSearchParams(location.search).get('edition');
+        location.replace(edition === 'python' ? 'python/index.html' : 'standard/index.html?switch-edition');
+    </script>
+</body>
+</html>

@@ -551,6 +551,9 @@ using namespace track::detect;
 #ifdef __EMSCRIPTEN__
 #include <emscripten/fetch.h>
 extern "C" PyObject* PyInit_cv2();
+#ifdef EMSCRIPTEN_STATIC_SITE_PACKAGES
+bool trex_register_static_site_packages();
+#endif
 
 PYBIND11_EMBEDDED_MODULE(_trex_web, m) {
     m.def("http_get", [](const std::string& url) {
@@ -1245,6 +1248,10 @@ void PythonIntegration::init() {
         std::call_once(register_cv2, []{
             if(PyImport_AppendInittab("cv2", PyInit_cv2) == -1)
                 throw SoftException("Cannot register the embedded OpenCV Python module.");
+#ifdef EMSCRIPTEN_STATIC_SITE_PACKAGES
+            if(not trex_register_static_site_packages())
+                throw SoftException("Cannot register the statically linked Python extensions.");
+#endif
         });
         _interpreter = std::make_unique<py::scoped_interpreter>(false);
 #else
