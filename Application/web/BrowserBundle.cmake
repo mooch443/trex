@@ -21,7 +21,8 @@ if(NOT TREX_WEB_PYTHON_ROOT)
 endif()
 configure_file("${web_sources}/index.html" "${web_output}/index.html" @ONLY)
 configure_file("${CMAKE_SOURCE_DIR}/src/commons/examples/test_gui.htaccess" "${web_output}/.htaccess" COPYONLY)
-target_link_options(${TREXA_EXEC_NAME} PRIVATE -lidbfs.js -sUSE_GLFW=3 -sFULL_ES3=1
+commons_enable_web_content(${TREXA_EXEC_NAME})
+target_link_options(${TREXA_EXEC_NAME} PRIVATE -sUSE_GLFW=3 -sFULL_ES3=1
     -sPTHREAD_POOL_SIZE=48 -sSTACK_SIZE=2097152 -sASYNCIFY_STACK_SIZE=131072
     "SHELL:--pre-js \"${web_sources}/workspace.js\""
     "SHELL:--pre-js \"${web_sources}/webgl-memory.js\"")
@@ -38,12 +39,23 @@ function(trex_preload source destination)
     set_property(TARGET ${TREXA_EXEC_NAME} APPEND PROPERTY LINK_DEPENDS ${inputs})
 endfunction()
 
-function(trex_web_asset source destination)
-    get_filename_component(directory "${destination}" DIRECTORY)
-    get_filename_component(name "${destination}" NAME)
-    install(FILES "${source}" DESTINATION "${directory}" RENAME "${name}"
-        COMPONENT trex-web EXCLUDE_FROM_ALL)
-    set_property(GLOBAL APPEND PROPERTY TREX_WEB_ASSETS "/${destination}")
+function(trex_web_asset source directory)
+    cmake_path(IS_PREFIX recordings "${source}" NORMALIZE from_videos)
+    if(CMAKE_HOST_APPLE AND from_videos)
+        cmake_parse_arguments(PARSE_ARGV 2 asset "" "RENAME" "")
+        if(asset_RENAME)
+            set(name "${asset_RENAME}")
+        else()
+            cmake_path(GET source FILENAME name)
+        endif()
+        # The regular install records the asset and copies it if a hard link is unavailable.
+        install(CODE "
+            set(video_dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${directory}\")
+            file(MAKE_DIRECTORY \"\${video_dir}\")
+            file(CREATE_LINK [==[${source}]==] \"\${video_dir}/${name}\" RESULT link_result)"
+            COMPONENT trex-web EXCLUDE_FROM_ALL)
+    endif()
+    install(FILES "${source}" DESTINATION "${directory}" ${ARGN} COMPONENT trex-web EXCLUDE_FROM_ALL)
 endfunction()
 
 foreach(asset fonts html)
@@ -53,7 +65,7 @@ file(GLOB graphics RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/gfx" CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/gfx/*")
 foreach(asset IN LISTS graphics)
     if(asset MATCHES "^menu_.*\\.mov$")
-        trex_web_asset("${CMAKE_CURRENT_SOURCE_DIR}/gfx/${asset}" "assets/gfx/${asset}")
+        trex_web_asset("${CMAKE_CURRENT_SOURCE_DIR}/gfx/${asset}" assets/gfx)
     elseif(NOT asset MATCHES "^_menu_.*\\.mov$")
         trex_preload("${CMAKE_CURRENT_SOURCE_DIR}/gfx/${asset}" "/assets/gfx/${asset}")
     endif()
@@ -66,11 +78,17 @@ foreach(layout IN LISTS layouts)
     trex_preload("${layout}" "/assets/${name}")
 endforeach()
 include("${web_sources}/samples.cmake")
-get_property(lazy_assets GLOBAL PROPERTY TREX_WEB_ASSETS)
-list(JOIN lazy_assets "\n" lazy_assets)
-file(GENERATE OUTPUT "${web_output}/lazy-assets.txt" CONTENT "${lazy_assets}\n")
-trex_preload("${web_output}/lazy-assets.txt" "/assets/lazy-assets.txt")
+trex_web_asset("${web_sources}/assets.htaccess" assets RENAME .htaccess)
 
+# Streams expose decoded bytes even when the host compresses a response.
+install(CODE "
+    file(SIZE [==[${web_output}/${TREXA_EXEC_NAME}.wasm]==] web_wasm_bytes)
+    file(SIZE [==[${web_output}/${TREXA_EXEC_NAME}.data]==] web_data_bytes)
+    set(web_workspace [==[${web_workspace}]==])
+    set(web_source_url [==[${web_source_url}]==])
+    set(web_source_hidden [==[${web_source_hidden}]==])
+    configure_file([==[${web_sources}/index.html]==] [==[${web_output}/index.html]==] @ONLY)"
+    COMPONENT trex-web EXCLUDE_FROM_ALL)
 set(web_files
     "${web_output}/index.html"
     "${web_output}/.htaccess"

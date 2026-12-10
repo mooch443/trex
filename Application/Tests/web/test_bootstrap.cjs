@@ -1,0 +1,47 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+test('the page reports both bootstrap transfers while Wasm is still streaming', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '../../web/index.html'), 'utf8');
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
+        .replaceAll('@web_wasm_bytes@', '8').replaceAll('@web_data_bytes@', '16');
+    const status = {};
+    let finishWasm;
+    const wasm = new ReadableStream({start(controller) {
+        controller.enqueue(Uint8Array.of(0, 97, 115, 109));
+        finishWasm = () => { controller.enqueue(Uint8Array.of(1, 0, 0, 0)); controller.close(); };
+    }});
+    const requests = [];
+    const fetch = async input => {
+        requests.push(input);
+        return input === 'trex.wasm'
+            ? new Response(wasm, {headers: {'Content-Type': 'application/wasm', 'Content-Encoding': 'gzip', 'Content-Length': '28'}})
+            : new Response(new Uint8Array(16));
+    };
+    const observer = class { observe() {} };
+    const page = {
+        document: {baseURI: 'https://example.test/edition/', getElementById: id => id === 'status' ? status : {},
+            head: {appendChild() {}}, createElement: () => ({})},
+        MutationObserver: observer, ResizeObserver: observer, crossOriginIsolated: true, addEventListener() {},
+        fetch, Request, Response, TransformStream, URL, URLSearchParams, console
+    };
+    page.window = page;
+    vm.runInNewContext(script, page);
+    const response = await page.fetch('trex.wasm');
+    const compiled = WebAssembly.instantiateStreaming(response);
+    await (await page.fetch('trex.data')).arrayBuffer();
+    await new Promise(resolve => setImmediate(resolve));
+    try {
+        assert.match(status.textContent || '', /trex\.wasm\s+50%/);
+        assert.match(status.textContent, /trex\.data\s+100%/);
+    } finally { finishWasm(); }
+    assert.ok((await compiled).module instanceof WebAssembly.Module);
+    assert.deepEqual(requests, ['trex.wasm', 'trex.data']);
+    assert.equal(status.textContent, 'Starting TRex…');
+    page.Module.onRuntimeInitialized();
+    assert.equal(status.hidden, true);
+    assert.equal(page.fetch, fetch);
+});

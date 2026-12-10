@@ -41,8 +41,17 @@ not load Wasm side modules at runtime.
 In a fresh browser workspace, select **8guppies_20s** in Recent Items, then
 **Track**. For **clip-0000** in the Python build, select a local compatible
 `.pt` checkpoint under **Detection → Model**, then use **Preview** or
-**Convert**. Edit [samples.cmake](samples.cmake) and rebuild to change the
-bundled files or initial Recent Items.
+**Convert**. The browser fetches sample recordings and their settings when
+you select them.
+
+Each edition serves sample files under `assets/videos/`, menu movies under
+`assets/gfx/`, and the default Recent Items list at `assets/recent-samples.json`.
+You can replace these files on the deployed site without rebuilding Wasm.
+TRex opens these files under `/content/`. Settings and results saved there persist
+in the browser workspace and take precedence over a hosted file of the same name.
+Deleting a local replacement reveals the hosted file. The default list seeds
+fresh workspaces. The set of samples shipped by the build is defined in
+[samples.cmake](samples.cmake).
 
 The Python edition downloads the default YOLO26 checkpoints from Ultralytics
 when they are selected and missing from the workspace. Use the existing model
@@ -55,11 +64,24 @@ with `PORT=8177 Application/web/build.sh --serve`.
 
 ## Host the site
 
-Copy the contents of `Application/tmp/webui-site/install/web`, including
-`.htaccess` on Apache. On other hosts set
-`Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp`, and serve Wasm as
-`application/wasm`.
+Upload the contents of the install directory printed by `build.sh` to an HTTPS
+directory. For a Python-only build, including static Python, this is
+`Application/tmp/webui-python-build/install/web`. A combined build writes to
+`Application/tmp/webui-site/install/web`. Include the hidden `.htaccess` files
+in each edition and its `assets/` directory. Apache serves the installed files
+and generates the live asset listings. The Python server is only used for local
+development.
+
+On netcup, open **Apache & nginx Settings** for the TRex domain in the Webhosting
+Control Panel. Enable **Proxy mode**, then turn off **Smart static files processing**
+and **Serve static files directly by nginx** so requests reach Apache and use the
+installed rules. These settings apply to the selected domain. [netcup web hosting guide](https://www.netcup.com/en/helpcenter/documentation/web-hosting/interface)
+
+For an Apache server you administer, permit `AllowOverride Options Indexes FileInfo`
+for the installation. On other hosts serve Wasm as `application/wasm`, send
+`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`,
+and provide HEAD for individual assets and HTML directory indexes with links to
+visible children. Block hidden path components and symlinks in the hosted asset tree.
 
 Build public releases from published TRex and Commons commits so the page’s
 **Source code and licenses** link matches the deployed build. Make the

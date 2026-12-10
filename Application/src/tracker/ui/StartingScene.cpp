@@ -1,4 +1,7 @@
 #include "StartingScene.h"
+#ifdef __EMSCRIPTEN__
+#include <misc/ThreadPool.h>
+#endif
 #include <gui/DynamicGUI.h>
 #include <gui/DynamicVariable.h>
 #include <misc/GlobalSettings.h>
@@ -26,6 +29,10 @@ namespace cmn::gui {
 
 struct StartingScene::Data {
     RecentItems recents;
+#ifdef __EMSCRIPTEN__
+    GenericThreadPool recent_items_worker{1, "Recent Items"};
+    std::future<RecentItems> loaded_recents;
+#endif
     std::string search_text;
     std::vector<std::string> corpus;
     PreprocessedData preprocessed_corpus;
@@ -61,9 +68,21 @@ void StartingScene::activate() {
     update_recent_items();
 }
 
-void StartingScene::update_recent_items() {
-    // Fill list variable
-    _data->recents = RecentItems::read();
+void StartingScene::update_recent_items(bool clear) {
+    auto read = [clear] {
+        if(clear)
+            RecentItems::reset_file();
+        return RecentItems::read();
+    };
+#ifdef __EMSCRIPTEN__
+    _data->loaded_recents = _data->recent_items_worker.enqueue(read);
+#else
+    _data->recents = read();
+    update_recent_list();
+#endif
+}
+
+void StartingScene::update_recent_list() {
     
     _data->recents_list.clear();
     _data->data.clear();
@@ -118,6 +137,12 @@ void StartingScene::deactivate() {
 
 void StartingScene::_draw(DrawStructure& graph) {
     using namespace dyn;
+#ifdef __EMSCRIPTEN__
+    if(_data->loaded_recents.valid() && cmn::is_future_ready(_data->loaded_recents)) {
+        _data->recents = _data->loaded_recents.get();
+        update_recent_list();
+    }
+#endif
     
     if(not _data->dyn_gui)
         _data->dyn_gui = {
@@ -170,8 +195,7 @@ void StartingScene::_draw(DrawStructure& graph) {
                         SceneManager::enqueue([this](auto, DrawStructure& base){
                             base.dialog([this](Dialog::Result r) {
                                 if (r == Dialog::OKAY) {
-                                    RecentItems::reset_file();
-                                    update_recent_items();
+                                    update_recent_items(true);
                                 }
 
                             }, "<b>Are you sure you want to clear your recent items list?</b>\nThis action can not be undone.", "Clear List", "Yes", "Cancel");

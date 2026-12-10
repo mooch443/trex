@@ -30,6 +30,13 @@ Module.preRun.push(function () {
 const trexRuntimeInitialized = Module.onRuntimeInitialized;
 Module.onRuntimeInitialized = function () {
     // Both the IndexedDB restore and the bundled asset download have finished.
+    const content = Module['mountWebContent']({
+        mountpoint: '/content', workspace: '/app/.content', cache: '/tmp/trex-content', url: './assets/',
+        alias: path => /^\/assets\/gfx\/menu_[^/]+\.mov$/.test(path) ? path.slice('/assets'.length) : null
+    });
+    FS.mkdirTree('/content/videos');
+    content.seed('/app/.trex_recent_files', '/recent-samples.json');
+    FS.symlink('/content/videos', '/videos');
     FS.chdir('/app');
     for (const asset of FS.readdir('/assets')) {
         if (asset === '.' || asset === '..') continue;

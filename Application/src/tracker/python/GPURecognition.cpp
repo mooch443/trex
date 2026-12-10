@@ -549,7 +549,7 @@ py::tuple tile_affine_arrays(const std::vector<track::TileGeometry>& geometries)
 using namespace track::detect;
 
 #ifdef __EMSCRIPTEN__
-#include <emscripten/fetch.h>
+#include <misc/emscripten/WebContent.h>
 extern "C" PyObject* PyInit_cv2();
 #ifdef EMSCRIPTEN_STATIC_SITE_PACKAGES
 bool trex_register_static_site_packages();
@@ -557,18 +557,10 @@ bool trex_register_static_site_packages();
 
 PYBIND11_EMBEDDED_MODULE(_trex_web, m) {
     m.def("http_get", [](const std::string& url) {
-        emscripten_fetch_attr_t attr;
-        emscripten_fetch_attr_init(&attr);
-        strcpy(attr.requestMethod, "GET");
-        attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY | EMSCRIPTEN_FETCH_SYNCHRONOUS | EMSCRIPTEN_FETCH_REPLACE;
-        std::unique_ptr<emscripten_fetch_t, decltype(&emscripten_fetch_close)> response{
-            emscripten_fetch(&attr, url.c_str()), emscripten_fetch_close
-        };
-        if(not response)
-            throw SoftException("Could not start browser download of ", url);
-        if(response->numBytes > std::numeric_limits<py::ssize_t>::max())
+        const auto response = WebContent::http_get(url.c_str());
+        if(response.bytes.size() > std::numeric_limits<py::ssize_t>::max())
             throw SoftException("Browser download exceeds the Python buffer size for ", url);
-        return py::make_tuple(response->status, py::bytes(response->data ? response->data : "", static_cast<py::ssize_t>(response->numBytes)));
+        return py::make_tuple(response.status, py::bytes(response.bytes.empty() ? "" : response.bytes.data(), static_cast<py::ssize_t>(response.bytes.size())));
     });
 }
 #endif
