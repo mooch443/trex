@@ -17,4 +17,4 @@ track_max_individuals = 8
 track_max_speed = 500
 track_size_filter = [[80,500]]
 track_threshold = 35
-visual_identification_version = vit_s8_dino
+visual_identification_version = v118_3

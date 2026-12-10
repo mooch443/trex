@@ -104,6 +104,7 @@ has_step_outputs() {
         requests-*) local packages_dir=${artifact%/requests/__init__.py}
             [[ -f "$packages_dir/urllib3/__init__.py" && -f "$packages_dir/charset_normalizer/__init__.py" &&
                -f "$packages_dir/idna/__init__.py" && -f "$packages_dir/certifi/cacert.pem" ]] ;;
+        python-extras-*) [[ -s "${artifact%/dill/__init__.py}/tqdm/__init__.py" ]] ;;
         torch-*) [[ -s "$work/install/python/lib/python3.11/site-packages/torchgen/__init__.py" ]] ;;
         numpy-*) [[ -s "$work/install/python/lib/python3.11/site-packages/numpy/core/include/numpy/arrayobject.h" ]] ;;
         trex-*) [[ -s "$build/web/trex.wasm" && -s "$build/web/trex.data" ]] ;;
@@ -176,6 +177,10 @@ if [[ "$profile" == python ]]; then
         "$work/tools/bin/python" -m pip install --target "$packages" --no-compile --only-binary=:all: \
         --platform any --python-version 3.11 --implementation py --abi none \
         'requests==2.32.5' 'urllib3==2.6.3' 'charset-normalizer==3.4.4' 'idna==3.11' 'certifi==2026.1.4'
+    step python-extras-dill-0.4.0-tqdm-4.67.1 "Install dill and tqdm for embedded Python" "$packages/dill/__init__.py" \
+        "$work/tools/bin/python" -m pip install --target "$packages" --no-deps --no-compile --only-binary=:all: \
+        --platform any --python-version 3.11 --implementation py --abi none \
+        'dill==0.4.0' 'tqdm==4.67.1'
     for patchfile in Application/web/patches/{urllib3-wasm,model-download}.patch; do
         if ! patch -sfR --dry-run -d "$packages" -p1 < "$patchfile"; then
             patch -sf -d "$packages" -p1 < "$patchfile"

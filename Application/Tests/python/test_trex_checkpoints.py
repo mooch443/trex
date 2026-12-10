@@ -80,6 +80,37 @@ class CheckpointTests(unittest.TestCase):
         for key in expected:
             torch.testing.assert_close(actual[key], expected[key])
 
+    def test_only_dino_requires_timm(self):
+        from visual_identification_network_torch import ModelFetcher
+
+        with mock.patch.dict(sys.modules, {"timm": None}):
+            fetcher = ModelFetcher()
+            model = fetcher.get_model("v118_3", 3, 3, 48, 48, "cpu").eval()
+            with torch.no_grad():
+                self.assertEqual(model(torch.rand(2, 48, 48, 3)).shape, (2, 3))
+
+            with self.assertRaisesRegex(RuntimeError, r"vit_s8_dino requires timm"):
+                fetcher.get_model("vit_s8_dino", 3, 3, 48, 48, "cpu")
+
+    def test_v118_training_without_torchmetrics(self):
+        crops = torch.rand(3, 16, 24, 1)
+        labels = torch.tensor([0, 1, 2])
+        batches = [(crops, labels)]
+        optimizer = torch.optim.Adam(self.model.parameters())
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer)
+        callback = mock.Mock(stop_training=False)
+        settings = {"classes": [0, 1, 2], "epochs": 1, "image_height": 16,
+                    "image_width": 24, "image_channels": 1}
+
+        with (mock.patch.dict(sys.modules, {"torchmetrics": None}),
+              mock.patch.object(self.recognition, "get_abort_training", return_value=False, create=True),
+              mock.patch.object(self.recognition.TRex, "tqdm", side_effect=lambda batches, **_: batches, create=True)):
+            self.recognition.train(self.model, batches, batches, torch.nn.CrossEntropyLoss(),
+                                   optimizer, callback, scheduler, settings, "cpu")
+
+        callback.on_batch_end.assert_called_once()
+        callback.on_epoch_end.assert_called_once()
+
     def test_single_crop_trains_the_classifier_using_saved_batch_statistics(self):
         from visual_identification_network_torch import ModelFetcher
 

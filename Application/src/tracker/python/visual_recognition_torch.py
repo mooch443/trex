@@ -1060,14 +1060,8 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
     CrossEntropy over logits; periodically evaluates on `val_loader`; reports
     progress via `callback` and respects its early-stopping signal.
     """
-    import torchmetrics
-
     global get_abort_training
     num_classes = len(settings["classes"])
-
-    # Initialize metric placeholders (precision/recall currently disabled)
-    precision = torchmetrics.Precision(task='multiclass', num_classes=num_classes, average='macro').to(device)
-    recall = torchmetrics.Recall(task='multiclass', num_classes=num_classes, average='macro').to(device)
 
     best_val_acc = 0.0
     # No softmax for training metrics; argmax on logits is identical.
@@ -1233,10 +1227,6 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
                     total += static_targets.size(0)
                     correct += predicted.eq(static_targets).sum().item()
 
-                    # Update precision and recall
-                    #precision.update(predicted, static_targets.argmax(dim=1))
-                    #recall.update(predicted, static_targets.argmax(dim=1))
-
                     del outputs
                     del loss
                     del predicted
@@ -1249,8 +1239,8 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
             val_acc = correct / total
             
             # Precision/recall placeholders (computation disabled)
-            val_precision = 0#precision.compute().item()
-            val_recall = 0#recall.compute().item()
+            val_precision = 0
+            val_recall = 0
 
             # Save best model
             if val_acc > best_val_acc:
@@ -1296,9 +1286,6 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
         
         #gc.collect()
     
-    del precision
-    del recall
-
     #tracemalloc.stop()
 
     clear_caches()
