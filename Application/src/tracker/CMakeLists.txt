@@ -614,7 +614,7 @@ endif()
 message("TRACKER PATH ${TRACKER_PATH}")
 
 if(NOT APPLE)
-    if(NOT COMMONS_NO_PYTHON)
+    if(TARGET trex_check_python)
         set_target_properties(trex_check_python PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${TRACKER_PATH}")
     endif()
 

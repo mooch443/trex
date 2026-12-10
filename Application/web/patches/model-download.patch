@@ -1,0 +1,12 @@
+--- a/ultralytics/utils/downloads.py
++++ b/ultralytics/utils/downloads.py
+@@ -326,7 +326,8 @@
+     if "://" not in url and Path(url).is_file():  # local file path ('://' check required in Windows Python<3.10)
+         f = Path(url)
+     else:
+-        import requests  # scoped as slow import
++        from browser_packages import model_session
++        requests = model_session()
+ 
+         gdrive = url.startswith("https://drive.google.com/")  # check if the URL is a Google Drive link
+         if gdrive:

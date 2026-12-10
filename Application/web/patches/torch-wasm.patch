@@ -1,0 +1,127 @@
+--- a/c10/macros/Macros.h
++++ b/c10/macros/Macros.h
+@@ -324,7 +324,7 @@
+ // CUDA_KERNEL_ASSERT checks the assertion
+ // even when NDEBUG is defined. This is useful for important assertions in CUDA
+ // code that would otherwise be suppressed when building Release.
+-#if defined(__ANDROID__) || defined(__APPLE__) || defined(__FreeBSD__)
++#if defined(__ANDROID__) || defined(__APPLE__) || defined(__FreeBSD__) || defined(__EMSCRIPTEN__)
+ // Those platforms do not support assert()
+ #define CUDA_KERNEL_ASSERT(cond)
+ #define CUDA_KERNEL_ASSERT_MSG(cond, msg)
+--- a/c10/util/WaitCounter.h
++++ b/c10/util/WaitCounter.h
+@@ -3,6 +3,7 @@
+ #include <chrono>
+ #include <memory>
+ #include <string_view>
++#include <vector>
+ 
+ #include <c10/macros/Macros.h>
+ #include <c10/util/ScopeExit.h>
+--- a/c10/core/SymInt.h
++++ b/c10/core/SymInt.h
+@@ -356,7 +356,7 @@
+ 
+ // On OSX size_t is different than uint64_t so we have to
+ // define it separately
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__EMSCRIPTEN__)
+ DECLARE_SYMINT_OP_INTONLY(size_t, SymInt)
+ DECLARE_SYMINT_OP(size_t, SymInt)
+ #endif
+--- a/c10/core/SymInt.cpp
++++ b/c10/core/SymInt.cpp
+@@ -274,7 +274,7 @@
+ DEFINE_SYMINT_OP(double, SymFloat)
+ DEFINE_SYMINT_OP(float, SymFloat) // just for completeness
+ 
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__EMSCRIPTEN__)
+ DEFINE_SYMINT_OP_INTONLY(size_t, SymInt) // needed for osx
+ DEFINE_SYMINT_OP(size_t, SymInt) // needed for osx
+ #endif
+--- a/c10/util/strong_type.h
++++ b/c10/util/strong_type.h
+@@ -1604,12 +1604,20 @@
+     return hash<T>::operator()(value_of(tt));
+   }
+ };
++#ifdef __EMSCRIPTEN__
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Winvalid-specialization"
++#endif
+ template <typename T, typename Tag, typename ... M>
+ struct is_arithmetic<::strong::type<T, Tag, M...>>
+   : is_base_of<::strong::arithmetic::modifier<::strong::type<T, Tag, M...>>,
+                ::strong::type<T, Tag, M...>>
+ {
+ };
++
++#ifdef __EMSCRIPTEN__
++#pragma clang diagnostic pop
++#endif
+ 
+ #if STRONG_HAS_STD_FORMAT
+ template<typename T, typename Tag, typename... M, typename Char>
+--- a/torch/lib/libshm/CMakeLists.txt
++++ b/torch/lib/libshm/CMakeLists.txt
+@@ -7,7 +7,7 @@
+   set(LIBSHM_INSTALL_LIB_SUBDIR "lib" CACHE PATH "libshm install library directory")
+ endif()
+ 
+-add_library(shm SHARED core.cpp)
++add_library(shm core.cpp)
+ if(HAVE_SOVERSION)
+   set_target_properties(shm PROPERTIES
+       VERSION ${TORCH_VERSION} SOVERSION ${TORCH_SOVERSION})
+--- a/torch/CMakeLists.txt
++++ b/torch/CMakeLists.txt
+@@ -314,7 +314,7 @@
+ endif()
+ 
+ 
+-add_library(torch_python SHARED ${TORCH_PYTHON_SRCS})
++add_library(torch_python ${TORCH_PYTHON_SRCS})
+ torch_compile_options(torch_python)  # see cmake/public/utils.cmake
+ if(APPLE)
+   target_compile_options(torch_python PRIVATE
+--- a/torch/_utils_internal.py
++++ b/torch/_utils_internal.py
+@@ -245,7 +245,7 @@
+ TEST_MASTER_PORT = 29500
+ # USE_GLOBAL_DEPS controls whether __init__.py tries to load
+ # libtorch_global_deps, see Note [Global dependencies]
+-USE_GLOBAL_DEPS = True
++USE_GLOBAL_DEPS = sys.platform != "emscripten"
+ # USE_RTLD_GLOBAL_WITH_LIBTORCH controls whether __init__.py tries to load
+ # _C.so with RTLD_GLOBAL during the call to dlopen.
+ USE_RTLD_GLOBAL_WITH_LIBTORCH = False
+--- a/torch/__init__.py
++++ b/torch/__init__.py
+@@ -2052,7 +2052,7 @@
+ 
+ # Shared memory manager needs to know the exact location of manager executable
+ def _manager_path():
+-    if _running_with_deploy() or platform.system() == "Windows":
++    if sys.platform == "emscripten" or _running_with_deploy() or platform.system() == "Windows":
+         return b""
+     path = get_file_path("torch", "bin", "torch_shm_manager")
+     prepare_multiprocessing_environment(get_file_path("torch"))
+--- a/torch/csrc/profiler/standalone/execution_trace_observer.cpp
++++ b/torch/csrc/profiler/standalone/execution_trace_observer.cpp
+@@ -9,6 +9,7 @@
+ #include <unistd.h>
+ #endif // _WIN32
+ 
++#include <cstdlib>
+ #include <fmt/format.h>
+ #include <fmt/ranges.h>
+ #include <chrono>
+--- a/torch/csrc/utils.cpp
++++ b/torch/csrc/utils.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include <fmt/core.h>
+ #include <torch/csrc/DynamicTypes.h>
+ #include <torch/csrc/THP.h>

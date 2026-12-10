@@ -1,0 +1,2 @@
+detect_type = yolo
+detect_model = "yolo26n.pt"

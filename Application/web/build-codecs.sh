@@ -15,7 +15,7 @@ fi
     cd "$work/x264"
     emconfigure ./configure --host=wasm32-unknown-linux --prefix="$prefix" \
         --enable-static --disable-thread --disable-cli --disable-asm --disable-opencl \
-        --extra-cflags=-pthread --extra-ldflags=-pthread
+        --extra-cflags="-pthread -fPIC" --extra-ldflags=-pthread
     emmake make -j4 install
 )
 (
@@ -26,6 +26,6 @@ fi
         --enable-static --disable-shared --disable-programs --disable-doc --disable-debug \
         --disable-autodetect --disable-network --disable-asm --disable-avdevice --disable-avfilter \
         --enable-pthreads --enable-gpl --enable-libx264 --pkg-config-flags=--static \
-        --extra-cflags=-pthread --extra-ldflags=-pthread
+        --extra-cflags="-pthread -fPIC" --extra-ldflags=-pthread
     emmake make -j4 install
 )

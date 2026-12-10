@@ -279,7 +279,11 @@ void prepare_python_environment() {
 #endif
 
     std::call_once(python_environment_once(), []() {
-#ifdef COMMONS_PYTHON_EXECUTABLE
+#ifdef __EMSCRIPTEN__
+        setenv("PYTHONHOME", "/python", 1);
+        setenv("TORCH_USE_RTLD_GLOBAL", "1", 1);
+        setenv("YOLO_CONFIG_DIR", "/app", 0);
+#elif defined(COMMONS_PYTHON_EXECUTABLE)
         auto home = ::default_config::conda_environment_path().str();
         if (home.empty())
             home = READ_SETTING(python_path, file::Path).str();
@@ -1406,6 +1410,10 @@ std::future<void> deinit() {
 
 #if !COMMONS_NO_PYTHON
 bool can_initialize_python() {
+#ifdef __EMSCRIPTEN__
+    // Interpreter startup and imports run on the Python worker.
+    const bool available = file::Path("/python/lib/python3.11/encodings/__init__.py").is_regular();
+#else
 #ifdef WIN32
     const file::Path name("trex_check_python.exe");
 #else
@@ -1456,6 +1464,7 @@ bool can_initialize_python() {
 #endif
         break;
     }
+#endif
     Data::last_python_try(available ? 1 : -1);
     return available;
 }

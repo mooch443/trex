@@ -143,6 +143,11 @@ else()
     target_link_libraries(trex_python PUBLIC ${PYTHON_LIBRARIES})
 endif()
 
+if(EMSCRIPTEN)
+    include("${CMAKE_SOURCE_DIR}/web/PythonCV.cmake")
+    return()
+endif()
+
 # On Unix, staging should also link the heavy implementation so RPATH resolution works
 add_executable(trex_check_python check_python.cpp)
 target_link_libraries(trex_check_python PUBLIC Commons::All)

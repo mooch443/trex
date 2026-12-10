@@ -6,13 +6,25 @@
     <title>TRex</title>
     <style>
         html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; }
-        body { background: black; color: white; }
+        body {
+            background: black;
+            color: white;
+            display: grid;
+            grid-template-rows: minmax(0, 1fr) auto;
+        }
         #status { position: absolute; margin: 1em; font-family: sans-serif; }
+        #source-link {
+            justify-self: end;
+            padding: 0.35em 0.75em;
+            color: #d3dded;
+            font: 0.875rem sans-serif;
+        }
     </style>
 </head>
 <body>
     <div id="status" role="status">Loading TRex…</div>
     <canvas id="canvas"></canvas>
+    <a id="source-link" href="@web_source_url@" target="_blank" rel="noopener" @web_source_hidden@>Source code and licenses</a>
     <script>
         const canvas = document.getElementById('canvas');
         const statusText = document.getElementById('status');
@@ -27,10 +39,25 @@
         new ResizeObserver(resize).observe(canvas);
         new MutationObserver(resize).observe(canvas, {attributes: true, attributeFilter: ['width', 'height']});
         resize();
+        // WebKit can reload a failed tab before its worker stack is inspected.
+        const errorKey = 'trex-last-browser-error';
+        function rememberError(error) {
+            try {
+                sessionStorage.setItem(errorKey, String(error?.stack || error).slice(0, 16384));
+            } catch {}
+        }
+        try {
+            const previousError = sessionStorage.getItem(errorKey);
+            if (previousError) console.error('Previous TRex page error', previousError);
+            sessionStorage.removeItem(errorKey);
+        } catch {}
+        window.addEventListener('error', event => rememberError(event.error || event.message));
+        window.addEventListener('unhandledrejection', event => rememberError(event.reason));
         var Module = {
             canvas,
             onRuntimeInitialized() { statusText.hidden = true; },
             onAbort(reason) {
+                rememberError(reason);
                 statusText.hidden = false;
                 statusText.textContent = 'TRex stopped. ' + reason;
             }

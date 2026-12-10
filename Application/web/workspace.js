@@ -12,14 +12,7 @@ Module.preRun.push(function () {
         }
         const recent = '/app/.trex_recent_files';
         if (!FS.analyzePath(recent).exists) {
-            FS.writeFile(recent, JSON.stringify({
-                modified: 0,
-                entries: [{
-                    name: '/videos/test', filename: 'test', output_dir: '/videos',
-                    output_prefix: '', created: 0, modified: 0,
-                    settings: {source: '/videos/test.pv', settings_file: '/videos/test.settings'}
-                }]
-            }));
+            FS.writeFile(recent, FS.readFile('/assets/recent-samples.json'));
         }
         FS.chdir('/app');
         removeRunDependency('trex-workspace');

@@ -548,6 +548,28 @@ py::tuple tile_affine_arrays(const std::vector<track::TileGeometry>& geometries)
 
 using namespace track::detect;
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/fetch.h>
+extern "C" PyObject* PyInit_cv2();
+
+PYBIND11_EMBEDDED_MODULE(_trex_web, m) {
+    m.def("http_get", [](const std::string& url) {
+        emscripten_fetch_attr_t attr;
+        emscripten_fetch_attr_init(&attr);
+        strcpy(attr.requestMethod, "GET");
+        attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY | EMSCRIPTEN_FETCH_SYNCHRONOUS | EMSCRIPTEN_FETCH_REPLACE;
+        std::unique_ptr<emscripten_fetch_t, decltype(&emscripten_fetch_close)> response{
+            emscripten_fetch(&attr, url.c_str()), emscripten_fetch_close
+        };
+        if(not response)
+            throw SoftException("Could not start browser download of ", url);
+        if(response->numBytes > std::numeric_limits<py::ssize_t>::max())
+            throw SoftException("Browser download exceeds the Python buffer size for ", url);
+        return py::make_tuple(response->status, py::bytes(response->data ? response->data : "", static_cast<py::ssize_t>(response->numBytes)));
+    });
+}
+#endif
+
 PYBIND11_EMBEDDED_MODULE(TRex, m) {
     namespace py = pybind11;
     using namespace track::detect;
@@ -1218,7 +1240,16 @@ void PythonIntegration::init() {
         sighandler_t old_sigint_handler = signal(SIGINT, SIG_DFL);
 #endif
         
+#ifdef __EMSCRIPTEN__
+        static std::once_flag register_cv2;
+        std::call_once(register_cv2, []{
+            if(PyImport_AppendInittab("cv2", PyInit_cv2) == -1)
+                throw SoftException("Cannot register the embedded OpenCV Python module.");
+        });
+        _interpreter = std::make_unique<py::scoped_interpreter>(false);
+#else
         _interpreter = std::make_unique<py::scoped_interpreter>();
+#endif
 #if !defined(WIN32)
         // Restore the old SIGINT handler
         signal(SIGINT, old_sigint_handler);
@@ -1226,6 +1257,12 @@ void PythonIntegration::init() {
         
         _main = py::module::import("__main__");
         py::module_::import("sys").attr("path").attr("insert")(0, trex_init.remove_filename().str());
+#ifdef __EMSCRIPTEN__
+        static std::once_flag install_packages;
+        std::call_once(install_packages, [] {
+            py::module_::import("browser_packages").attr("install")();
+        });
+#endif
         _main.def("set_version", [](std::string x, bool has_gpu, std::string physical_name) {
 #ifndef NDEBUG
             Print("set_version called with ",x," and ",physical_name," - ",has_gpu?"gpu":"no gpu");

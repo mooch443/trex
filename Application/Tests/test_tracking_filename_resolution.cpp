@@ -16,6 +16,7 @@
 #include <misc/cnpy_wrapper.h>
 #include <misc/CommandLine.h>
 #include <misc/GlobalSettings.h>
+#include <misc/Image.h>
 #include <misc/ranges.h>
 #include <ml/VisualIdentification.h>
 #include <pv.h>
@@ -296,6 +297,19 @@ TEST(VideoSourceResolution, CameraTokensIdentifyTheDeviceWithoutOpeningIt) {
         ASSERT_TRUE(resolved.has_value()) << resolved.error();
         EXPECT_EQ(*resolved, camera);
     }
+}
+
+TEST_F(VideoSourceResolutionTest, ColorPngSuppliesRgbPixelsAndPreservesAlpha) {
+    const auto path = input_dir / "red.png";
+    ASSERT_TRUE(cv::imwrite(path.str(), cv::Mat(1, 1, CV_8UC4, cv::Scalar(10, 20, 230, 128))));
+
+    cv::Mat preview(1, 1, CV_8UC4);
+    load_image_to_format(ImageMode::RGBA, path.str(), preview);
+    EXPECT_EQ(preview.at<cv::Vec4b>(0, 0), cv::Vec4b(230, 20, 10, 128));
+
+    cv::Mat detector(1, 1, CV_8UC3);
+    load_image_to_format(ImageMode::RGB, path.str(), detector);
+    EXPECT_EQ(detector.at<cv::Vec3b>(0, 0), cv::Vec3b(230, 20, 10));
 }
 
 TEST_F(VideoSourceResolutionTest, DirectMovieSuppliesItsOwnOriginal) {

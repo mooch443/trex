@@ -23,8 +23,17 @@ message("-- USER environment variable is set to: " $ENV{USER})
 
 project(TRex LANGUAGES CXX C)
 if(EMSCRIPTEN)
+    set(TREX_WEB_PYTHON_ROOT "" CACHE PATH "Target CPython installation for the browser build")
+    if(TREX_WEB_PYTHON_ROOT)
+        string(APPEND CMAKE_C_FLAGS " -fPIC")
+        string(APPEND CMAKE_CXX_FLAGS " -fPIC")
+        set(COMMONS_NO_PYTHON OFF CACHE BOOL "" FORCE)
+        set(TREX_NO_PYTHON OFF CACHE BOOL "" FORCE)
+    else()
+        set(COMMONS_NO_PYTHON ON CACHE BOOL "" FORCE)
+    endif()
     foreach(option COMMONS_FOR_JS COMMONS_BUILD_EXAMPLES COMMONS_BUILD_LAYOUT_PREVIEW
-                   COMMONS_NO_PYTHON TREX_BUILD_TOOLS WITH_FFMPEG)
+                   TREX_BUILD_TOOLS WITH_FFMPEG)
         set(${option} ON CACHE BOOL "" FORCE)
     endforeach()
     foreach(option TREX_WITH_TESTS TREX_WITH_BENCHMARKS TREX_ENABLE_PROTOTYPES

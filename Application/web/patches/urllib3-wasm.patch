@@ -1,0 +1,11 @@
+--- a/urllib3/__init__.py
++++ b/urllib3/__init__.py
+@@ -205,7 +205,7 @@
+     )
+ 
+ 
+-if sys.platform == "emscripten":
++if sys.platform == "emscripten" and __import__("importlib.util").util.find_spec("pyodide") is not None:
+     from .contrib.emscripten import inject_into_urllib3  # noqa: 401
+ 
+     inject_into_urllib3()
