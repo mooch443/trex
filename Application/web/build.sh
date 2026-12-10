@@ -100,6 +100,9 @@ check_edition() {
 install_edition() {
     local build=$1 destination=$2 edition=$3
     cmake --install "$build" --component trex-web --prefix "$destination"
+    if [[ "$edition" == python ]] && grep -Fxq 'TREX_WEB_YOLO_SAMPLE:FILEPATH=' "$build/CMakeCache.txt"; then
+        cmake -E rm -f "$destination/assets/videos/clip-0000.mp4" "$destination/assets/videos/clip-0000.settings"
+    fi
     if [[ ! -s "$destination/index.html" ]]; then
         echo "Rebuild $edition to generate its web install rules." >&2
         return 1
