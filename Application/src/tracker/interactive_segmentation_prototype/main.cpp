@@ -32,7 +32,7 @@ static void (*windowsEarlyEnvSetup)(void) = []() {
 #include <misc/GlobalSettings.h>
 #include <gui/DynamicGUI.h>
 #include <ui/Scene.h>
-#include <ui/AnnotationScene.h>
+#include <ui/DetectAnnotationScene.h>
 #include <ui/Bowl.h>
 #include <core/TileBuffers.h>
 #include "LiveSegmentation.h"
@@ -41,6 +41,7 @@ static void (*windowsEarlyEnvSetup)(void) = []() {
 using namespace cmn;
 
 int main(int argc, char** argv) {
+    CommandLine::use_utf8_process_arguments(argc, argv);
     GlobalSettings::create();
     file::DataLocation::create();
     buffers::TileBuffers::create();
@@ -56,7 +57,6 @@ int main(int argc, char** argv) {
     
     cmn::CommandLine::init(argc, argv);
     auto& cmd = cmn::CommandLine::instance();
-    cmd.cd_home();
     cmd.load_settings();
 
     SETTING(app_name) = std::string("TRex");
@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
     try {
         py::configure_runtime(
             GlobalSettings::instance(),
-            file::DataLocation::instance(),
+            file::DataLocation::instance_or_throw(),
             Python::get_instance(),
             &buffers::TileBuffers::get(),
             [](auto& name, auto& mat) {
@@ -139,20 +139,18 @@ int main(int argc, char** argv) {
         }
     });
     
-    file::cd(file::DataLocation::parse("app"));
-    
-    //SETTING(source) = file::PathArray{"/Users/tristan/Downloads/test_videos/cam1/GX010004_recut.MP4"};
-    //SETTING(source) = file::PathArray{"/Users/tristan/Downloads/20230320_115142188_blue_DJI_0357.MP4"};
+    //SETTING(source) = file::PathArray::from_input("/Users/tristan/Downloads/test_videos/cam1/GX010004_recut.MP4");
+    //SETTING(source) = file::PathArray::from_input("/Users/tristan/Downloads/20230320_115142188_blue_DJI_0357.MP4");
     LiveSegmentation live_scene(base);
-    AnnotationScene annotation_scene(base);
-    manager.register_scene(&annotation_scene);
+    DetectAnnotationScene detect_annotation_scene(base);
+    manager.register_scene(&detect_annotation_scene);
     manager.register_scene(&live_scene);
-    //manager.set_active(&annotation_scene);
+    //manager.set_active(&detect_annotation_scene);
     manager.set_active(&live_scene);
     
     gui::SFLoop loop(*base.graph(), &base, [&](gui::SFLoop&, LoopStatus) {
         if(f.valid()
-           && f.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
+           && cmn::is_future_ready(f))
         {
             try {
                 f.get();

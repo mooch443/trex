@@ -1,4 +1,5 @@
 #include "VisualIdentDialog.h"
+#include <tracking/LockGuard.h>
 #include <python/PythonWrapper.h>
 #include <core/TrackingSettings.h>
 #include <ui/WorkProgress.h>
@@ -6,12 +7,16 @@
 #include <ui/Accumulation.h>
 #include <tracking/Output.h>
 #include <tracking/Tracker.h>
-#include <ui/SettingsInitializer.h>
 #include <ui/Export.h>
 #include <tracking/ConnectedTasks.h>
 #include <core/IdentifiedTag.h>
 #include <ui/Scene.h>
 #include <misc/default_settings.h>
+#include <ui/GuiSettings.h>
+#include <gui/types/Checkbox.h>
+#include <gui/types/StaticText.h>
+#include <gui/types/Combobox.h>
+#include <gui/LabeledField.h>
 
 namespace cmn::gui::vident {
 namespace py = Python;
@@ -23,12 +28,7 @@ concept AccumulateController = requires (T t) {
     { t.auto_correct((GUITaskQueue_t*)nullptr, false) };
 };
 
-template<typename OkayFn, typename ErrorFn>
-void check_global_tracklets_available(GUITaskQueue_t* gui,
-                                      std::vector<Range<Frame_t>> global_tracklet_order,
-                                      OkayFn if_okay,
-                                      ErrorFn if_not_okay)
-{
+static bool check_global_tracklets_available(GUITaskQueue_t* gui, const std::vector<Range<Frame_t>>& global_tracklet_order) {
     auto display_error = [gui](auto message) {
         /// we have probably not set the number of individuals
         if(BOOL_SETTING(auto_train_on_startup)) {
@@ -36,7 +36,7 @@ void check_global_tracklets_available(GUITaskQueue_t* gui,
             
         } else if(gui) {
             gui->enqueue([message = std::string(message)](IMGUIBase*, DrawStructure& graph){
-                graph.dialog("Initialization of the training process failed.\n\n"+settings::htmlify(message), "<sym>☣</sym> Error");
+                graph.dialog("Initialization of the training process failed.\n\n<red>"+settings::htmlify(message)+"</red>", "<sym>☣</sym> Error");
             });
             
         } else {
@@ -57,73 +57,254 @@ void check_global_tracklets_available(GUITaskQueue_t* gui,
             display_error(message_concern);
         }
         
-        if_not_okay();
-        return;
+        return false;
     }
     
-    if_okay();
+    return true;
+}
+
+static bool tracking_setting(const std::string& key) {
+    return key == "midline_invert" || key == "track_threshold";
+}
+
+static std::string weight_settings_summary(const vi::VIWeights& weights) {
+    const auto& settings = weights._training_settings;
+    std::string summary;
+    
+    if(weights.status() == vi::VIWeights::FINISHED
+       && (   not settings.contains("individual_image_scale") 
+           || not settings.contains("individual_image_normalization"))
+      )
+    {
+        summary += "\n<c><orange>(legacy checkpoint)</orange></c>\n";
+    } else
+        summary += "\n";
+
+    summary += "<small>";
+    
+    bool empty = true;
+    if(auto size = weights.resolution();
+       size && not settings.contains("individual_image_size"))
+    {
+        summary += "<c>individual_image_size" + settings::htmlify(Meta::toStr(Vec2(*size))) + "</c>";
+        empty = false;
+    }
+
+    for(const auto& [key, value] : settings) {
+        if(not empty)
+            summary += " <sym>∙</sym> ";
+        else empty = false;
+        
+        if(key == "individual_image_scale"
+           && value == "null")
+        {
+            summary += "<c>individual_image_scale[<gray>fill</gray>]</c>";
+        } else
+            summary += "<c>"+key + "[" + settings::htmlify(value) + "]</c>";
+    }
+    summary += "</small>";
+    return summary;
+}
+
+static void show_weight_settings(GUITaskQueue_t*,
+                                 DrawStructure& graph,
+                                 const py::VINetwork::WeightReview& review,
+                                 bool has_tracks,
+                                 std::function<void(const std::set<std::string>&)> load)
+{
+    const auto summary = weight_settings_summary(review.weights);
+    auto selected = std::make_shared<std::set<std::string>>();
+    auto dialog = graph.dialog([=](Dialog::Result r) {
+        if(r == Dialog::OKAY)
+            load(*selected);
+    }, "Model (<c>"+escape_html(utils::ShortenText((std::string)review.weights.path(), 100))+"</c>) settings:\n" + summary + "\n\nListed below are relevant settings that differed when VI was trained last from what they are set to now. Clicking <c>Okay</c> accepts all selected parameters to be changed to model compatible values.",
+       "Review VI model settings", "Apply", "Cancel");
+    if(not dialog)
+        return;
+
+    std::vector<Layout::Ptr> rows;
+    for(const auto& [key, value] : review.changes) {
+        const bool tracking = tracking_setting(key);
+        if(not tracking)
+            selected->insert(key);
+        
+        auto line = key + " <red>" + escape_html(value) + "</red> <sym>🡲</sym> <green>" + escape_html(review.saved_value(key)) + "</green>";
+        
+        if(key == "individual_image_size" || key == "visual_identification_version") {
+            rows.emplace_back(new StaticText(Str{"<b>(required)</b> " + line}, attr::Font_t{0.7, Style::Monospace}));
+        } else {
+            if(tracking && has_tracks)
+                line += " (requires retracking)";
+            auto box = derived_ptr<Checkbox>(new Checkbox(Str{line}, Checked{not tracking}, attr::Font_t{0.7, Style::Monospace}, FillClr{30,30,30,100}, attr::Size{100,35}));
+            
+            box->on_change([key = key, box = box.get(), selected, dialog = std::weak_ptr(*dialog), has_tracks]() {
+                if(box->checked())
+                    selected->insert(key);
+                else
+                    selected->erase(key);
+                if(auto d = dialog.lock();
+                   d)
+                {
+                    const bool retrack = has_tracks && std::ranges::any_of(*selected, tracking_setting);
+                    d->set_okay_text(retrack ? "Apply and retrack" : "Apply");
+                }
+            });
+            rows.push_back(box);
+        }
+        if(key == "individual_image_normalization" && not BOOL_SETTING(calculate_posture))
+            rows.emplace_back(new StaticText(Str{"Posture normalization uses moments while posture calculation is disabled."}));
+    }
+    dialog.value()->set_custom_element(derived_ptr<VerticalLayout>(new VerticalLayout(std::move(rows), attr::Margins{5,5,5,5})));
+}
+
+static void queue_vi_action(GUITaskQueue_t* gui, const std::string& title, std::function<void()> action) {
+    WorkProgress::add_queue(title, [gui, action = std::move(action)]() {
+        try {
+            action();
+        } catch(const std::exception& error) {
+            FormatError("VI initialization failed. Please check whether you are in the right python environment and check previous error messages: ", error.what());
+            gui->enqueue([message = std::string(error.what())](auto, DrawStructure& graph) {
+                graph.dialog("VI initialization failed. Please check the Python environment and previous errors.\n\n<red><i>"
+                             + escape_html(message) + "</i></red>", "<sym>☣</sym> Error");
+            });
+        }
+    });
+}
+
+static void load_reviewed_weights(const py::VINetwork::WeightReview& review, const std::set<std::string>& selected,
+                                  const std::shared_ptr<VIController>& controller, const std::function<void()>& apply)
+{
+    auto tracker = controller->_tracker.lock();
+    auto analysis = controller->_analysis.lock();
+    if(not tracker || not analysis)
+        return;
+
+    review.load(selected);
+    if(not std::ranges::any_of(selected, tracking_setting) || not tracker->frames().start_frame().valid()) {
+        if(apply)
+            apply();
+        return;
+    }
+
+    analysis->set_paused(true).get();
+    // A previous end-of-tracking task can already be queued when the video is paused.
+    // Register the continuation when this reanalysis starts, after those tasks have finished.
+    WorkProgress::add_queue("Reanalysing tracking", [controller, apply]() {
+        auto tracker = controller->_tracker.lock();
+        auto analysis = controller->_analysis.lock();
+        if(not tracker || not analysis)
+            return;
+        tracker->_remove_frames(0_f);
+        if(apply)
+            controller->on_tracking_ended([apply]() {
+                WorkProgress::add_queue("Applying VI", apply);
+            });
+        analysis->set_paused(false).get();
+    });
+}
+
+static void review_weights(GUITaskQueue_t* gui, const std::shared_ptr<VIController>& controller,
+                           std::shared_ptr<const py::VINetwork::WeightReview> review, std::function<void()> apply)
+{
+    using Lookup = py::VINetwork::WeightLookup;
+    if(review->weights.loaded() || py::VINetwork::status().has_weights()) {
+        auto result = py::VINetwork::get_available_weights(apply ? Lookup::Review : Lookup::ReviewFromDisk);
+        if(not result)
+            throw SoftException(result.error());
+        review = std::make_shared<const py::VINetwork::WeightReview>(std::move(*result));
+    }
+
+    if(apply && review->weights.valid()) {
+        apply();
+        return;
+    }
+    if(review->weights.path().empty())
+        throw SoftException("No VI model available to load.");
+
+    auto load = [gui, controller, review, apply](const std::set<std::string>& selected) {
+        queue_vi_action(gui, "Loading VI weights", [controller, review, apply, selected]() {
+            load_reviewed_weights(*review, selected, controller, apply);
+        });
+    };
+    if(review->changes.empty())
+        load({});
+    else
+        gui->enqueue([controller, review, load, gui](auto, DrawStructure& graph) {
+            if(auto tracker = controller->_tracker.lock())
+                show_weight_settings(gui, graph, *review, tracker->frames().start_frame().valid(), load);
+        });
+}
+
+static bool run_training(GUITaskQueue_t* gui, const std::shared_ptr<VIController>& controller,
+                         TrainingMode::Class load, IMGUIBase* window = nullptr)
+{
+    WorkProgress::set_progress("Initializing VI...", 0);
+    WorkProgress::set_item_abortable(true);
+
+    try {
+        auto video = controller->_video.lock();
+        if(not video)
+            throw SoftException("There was no video open.");
+        auto tracker = controller->_tracker.lock();
+        if(not tracker)
+            throw SoftException("No tracker available.");
+
+        auto global_tracklet_order = tracker->global_tracklet_order();
+        if(gui && is_in(load, TrainingMode::Restart, TrainingMode::Continue)
+           && not check_global_tracklets_available(gui, global_tracklet_order))
+        {
+            return false;
+        }
+        Accumulation::register_apply_callback(cmn::source_location::current(), CallbackType_t::AutoCorrect, [controller, gui](){
+            Print("Finished. Auto correcting...");
+            controller->on_apply_done();
+            VIController::auto_correct(controller, gui, true);
+        });
+        Accumulation::register_apply_callback(cmn::source_location::current(), CallbackType_t::ProgressTracking, [controller](double percent){
+            controller->on_apply_update(percent);
+        });
+        Accumulation acc(gui, std::move(tracker), std::move(video), std::move(global_tracklet_order), window, load);
+        //if(current.valid())
+        //    current.get();
+
+        auto ret = acc.start();
+        if (ret && BOOL_SETTING(auto_train_dont_apply)) {
+            controller->auto_quit(gui);
+        }
+
+        //auto objects = acc.move_gui_objects();
+        //assert(not acc._textarea.get());
+        //assert(objects.textarea.get() != nullptr);
+
+        SceneManager::enqueue(SceneManager::AlwaysAsync{}, acc.move_objects());
+        SceneManager::enqueue(SceneManager::AlwaysAsync{}, [](){
+            Print("Trying to give MPS another chance...");
+            Python::VINetwork::clear_caches().get();
+        });
+
+        //assert(not objects.textarea.get());
+
+        return ret;
+
+    }
+    catch (const SoftExceptionImpl& error) {
+        if (BOOL_SETTING(auto_train_on_startup))
+            throw U_EXCEPTION("VI training failed. ", no_quotes(error.what()));
+
+        if(gui)
+            gui->enqueue([message = std::string(error.what())](auto, DrawStructure& graph) {
+                graph.dialog("VI training failed.\n\n<red><i>" + escape_html(message) + "</i></red>", "<sym>☣</sym> Error");
+            });
+        FormatError("VI training failed. See previous errors.");
+        return false;
+    }
 }
 
 void generate_training_data(GUITaskQueue_t* gui, bool force_load, std::shared_ptr<VIController> controller) {
-    /*-------------------------/
-     SAVE METADATA
-     -------------------------*/
-    //static std::future<void> current;
-    //current = std::move(initialized);
-    //! TODO: Dont do this.
-    
     auto tracker = controller->_tracker.lock();
     if(not tracker)
-        return; /// called on deleted tracker
-    
-    auto global_tracklet_order = tracker->global_tracklet_order();
+        return;
 
-    auto fn = [gui, controller](TrainingMode::Class load, IMGUIBase* window, DrawStructure* graph, std::vector<Range<Frame_t>> global_tracklet_order) -> bool {
-        std::vector<Rangel> trained;
-
-        WorkProgress::set_progress("Initializing VI...", 0);
-        WorkProgress::set_item_abortable(true);
-
-        try {
-            auto video = controller->_video.lock();
-            if(not video)
-                throw SoftException("There was no video open.");
-            
-            Accumulation acc(gui, std::move(video), std::move(global_tracklet_order), window, load);
-            //if(current.valid())
-            //    current.get();
-
-            auto ret = acc.start();
-            if (ret && BOOL_SETTING(auto_train_dont_apply)) {
-                controller->auto_quit(gui);
-            }
-
-            //auto objects = acc.move_gui_objects();
-            //assert(not acc._textarea.get());
-            //assert(objects.textarea.get() != nullptr);
-            
-            SceneManager::enqueue(SceneManager::AlwaysAsync{}, acc.move_objects());
-            SceneManager::enqueue(SceneManager::AlwaysAsync{}, [](){
-                Print("Trying to give MPS another chance...");
-                Python::VINetwork::clear_caches().get();
-            });
-            
-            //assert(not objects.textarea.get());
-            
-            return ret;
-
-        }
-        catch (const SoftExceptionImpl& error) {
-            if (BOOL_SETTING(auto_train_on_startup))
-                throw U_EXCEPTION("The training process failed. Please check whether you are in the right python environment and check previous error messages.");
-
-            if (graph)
-                graph->dialog("The training process failed. Please check whether you are in the right python environment and check out this error message:\n\n<i>" + escape_html(error.what()) + "</i>", "<sym>☣</sym> Error");
-            FormatError("The training process failed. Please check whether you are in the right python environment and check previous error messages.");
-            return false;
-        }
-    };
-    
     static constexpr const char message_concern[] =
         "Note that once visual identification (VI) training succeeds, the entire video will be retracked and any previous <i>manual_matches</i> overwritten. "
         "Save your configuration via <i>save config</i> (in the main menu) before proceeding. See <i>trex.run/docs</i> for details.\n\n"
@@ -140,177 +321,59 @@ void generate_training_data(GUITaskQueue_t* gui, bool force_load, std::shared_pt
         "\n\nYou can <i><sym>💻</sym> Apply VI</i> to use an existing VI network for ID calculation and auto-correction, <i><sym>🗘</sym> Retrain VI</i> to train a new network (and apply it), or <i><sym>🖪</sym> Load VI</i> to load a different VI model from disk (for transfer learning). "
         "If you previously applied a VI, saved the results, and loaded them here, you may also use <i><sym>👽</sym> Auto Correct</i> to fix identification errors based on prior predictions. This is useful if predictions were already made but the process was interrupted or tracklets changed after retracking.";
     
-    const auto available_weights = py::VINetwork::get_available_weights();
-    const auto avail = available_weights.has_value() && not available_weights->empty();
-    const auto weights = py::VINetwork::status().weights.loaded()
-                            ? py::VINetwork::status().weights
-                            : (avail ? *available_weights->begin() : track::vi::VIWeights{});
+    using Lookup = py::VINetwork::WeightLookup;
+
+    auto available_weights = py::VINetwork::get_available_weights(gui ? Lookup::Review : Lookup::Compatible);
+    const auto review = std::make_shared<const py::VINetwork::WeightReview>(
+        available_weights ? std::move(*available_weights) : py::VINetwork::WeightReview{});
+    const auto& weights = review->weights;
+    const auto avail = weights.loaded() || not weights.path().empty();
+    const auto summary = weight_settings_summary(weights);
     const std::string message = (avail ?
                                  std::string(preamble)
                                     + (not weights.path().empty()
-                                       ? "\n<i><str>\""+weights.path().str()+"\"</str></i>"
+                                       ? "\n<i><str>\""+escape_html(weights.path().str())+"\"</str></i>"
                                        : (weights.loaded() ? "\n<i>From memory</i>" : ""))
-                                    + (weights.loaded() ? "<c>(loaded)</c>" : "")
+                                    + " (<c>" + (weights._model_type.empty() ? "unknown model type" : weights._model_type) + "</c>)"
+                                    + (weights.loaded() ? " <c>(loaded)</c>" : "")
                                     + (weights.uniqueness().has_value() && weights.uniqueness().value() >= 0
                                        ? " with <nr>" + dec<1>(weights.uniqueness().value() * 100).toStr() + "</nr><i>%</i> uniqueness."
                                        : "")
+                                 + (summary.empty() ? "" : "\n" + summary)
                                  + std::string(message_weights_available)
                                  : std::string(message_no_weights))
+        + (available_weights ? "" : "\n\n<red>" + escape_html(available_weights.error()) + "</red>")
         + "\n\n" + std::string(message_concern);
     
     if(gui) {
-        // Define a new enum that includes the original training modes plus additional targets.
-        enum class DialogAction {
-            None,
-            Start,
-            Apply,
-            Continue,
-            LoadWeights,
-            AutoCorrect
-        };
-
-        // In your dialog code, change the mapping to use DialogAction.
-        gui->enqueue([global_tracklet_order, fn, avail, message, controller, gui](IMGUIBase* window, DrawStructure& graph) mutable {
-            // Build an array of button-action pairs.
-            using ButtonAction = std::pair<std::string_view, DialogAction>;
-            std::vector<ButtonAction> buttonActions;
-            
-            if(Tracker::instance()->has_vi_predictions())
-                buttonActions.push_back({"<sym>👽</sym> Auto Correct", DialogAction::AutoCorrect});
-            
-            if (avail) {
-                // When weights are available, map to some of the standard actions.
-                buttonActions.push_back({"<sym>💻</sym> Apply VI", DialogAction::Apply});
-                buttonActions.push_back({"<sym>🗘</sym> Retrain VI", DialogAction::Start});
-                buttonActions.push_back({"<sym>🖪</sym> Load VI", DialogAction::LoadWeights});
-            } else {
-                buttonActions.push_back({"<sym>🎭</sym> Train VI", DialogAction::Start});
-            }
-            // Always add a Cancel option.
-            if(buttonActions.size() > 0) {
-                buttonActions.insert(buttonActions.begin() + 1, {"<sym>⮿</sym> Close", DialogAction::None});
+        gui->enqueue([gui, controller, avail, message, review, has_predictions = tracker->has_vi_predictions()](IMGUIBase* window, DrawStructure& graph) {
+            using ButtonAction = std::pair<std::string, std::function<void()>>;
+            std::vector<ButtonAction> buttons;
+            auto fields = std::shared_ptr(std::make_unique<std::vector<std::unique_ptr<dyn::LabeledField>>>());
+            auto train = [=]() { run_training(gui, controller, TrainingMode::Restart, window); };
+            auto apply = [=]() { run_training(gui, controller, TrainingMode::Apply, window); };
+            if(has_predictions)
+                buttons.emplace_back("<sym>👽</sym> Auto Correct", [=]() { VIController::auto_correct(controller, gui, true); });
+            if(avail) {
+                buttons.emplace_back("<sym>💻</sym> Apply VI", [=]() mutable { review_weights(gui, controller, review, apply); });
+                buttons.emplace_back("<sym>🗘</sym> Retrain VI", train);
+                buttons.emplace_back("<sym>🖪</sym> Load VI", [=]() mutable { review_weights(gui, controller, review, {}); });
             } else
-                buttonActions.push_back({"<sym>⮿</sym> Close", DialogAction::None});
+                buttons.emplace_back("<sym>🎭</sym> Train VI", train);
+            buttons.emplace(buttons.begin() + 1, "<sym>⮿</sym> Close", nullptr);
 
-            // Prepare up to five button texts.
-            std::string btn1 = buttonActions.size() > 0 ? (std::string)buttonActions[0].first : "";
-            std::string btn2 = buttonActions.size() > 1 ? (std::string)buttonActions[1].first : "";
-            std::string btn3 = buttonActions.size() > 2 ? (std::string)buttonActions[2].first : "";
-            std::string btn4 = buttonActions.size() > 3 ? (std::string)buttonActions[3].first : "";
-            std::string btn5 = buttonActions.size() > 4 ? (std::string)buttonActions[4].first : "";
-            
-            graph.dialog(
-                [global_tracklet_order, fn, window, graph = &graph, controller, gui, buttonActions](Dialog::Result result) mutable {
-                    WorkProgress::add_queue("training network", [global_tracklet_order, fn, result, window, graph = graph, controller, gui, buttonActions]() mutable {
-                        try {
-                            int index = static_cast<int>(result);
-                            if(index < 0 || index >= static_cast<int>(buttonActions.size()))
-                            {
-                                FormatWarning("Index ", index, " out of bounds for available button actions.");
-                                return;
-                            }
-                            
-                            // Get the selected action from our new enum.
-                            DialogAction action = buttonActions[index].second;
-                            if(action == DialogAction::None)
-                                return;
-                            
-                            if(action == DialogAction::AutoCorrect) {
-                                VIController::auto_correct(controller, gui, true);
-                                return;
-                            }
-
-                            auto run_task = [&]() {
-                                // For the original actions, you may want to register callbacks.
-                                if(action == DialogAction::Continue
-                                   || action == DialogAction::Start
-                                   || action == DialogAction::Apply)
-                                {
-                                    Accumulation::register_apply_callback(cmn::source_location::current(), CallbackType_t::AutoCorrect, [controller, gui](){
-                                        Print("Finished. Auto correcting...");
-                                        controller->on_apply_done();
-                                        VIController::auto_correct(controller, gui, true);
-                                    });
-                                    Accumulation::register_apply_callback(cmn::source_location::current(), CallbackType_t::ProgressTracking, [controller](double percent){
-                                        controller->on_apply_update(percent);
-                                    });
-                                }
-                                // Call fn with an appropriate conversion if needed.
-                                // For example, if fn originally expects a TrainingMode::Class, you might create a mapping:
-                                TrainingMode::Class mode = TrainingMode::None;
-                                switch(action) {
-                                    case DialogAction::Start:
-                                        mode = TrainingMode::Restart;
-                                        break;
-                                    case DialogAction::Apply:
-                                        mode = TrainingMode::Apply;
-                                        break;
-                                    case DialogAction::LoadWeights:
-                                        mode = TrainingMode::LoadWeights;
-                                        break;
-                                    case DialogAction::Continue:
-                                        mode = TrainingMode::Continue;
-                                        break;
-                                    // For custom targets, either handle them separately here or map them to an existing TrainingMode.
-                                    default:
-                                        FormatWarning("Unimplemented action.");
-                                        return;
-                                }
-                                fn(mode, window, graph, global_tracklet_order);
-                            };
-
-                            // If the action requires global tracklets, perform the check.
-                            if(action == DialogAction::Start
-                               || action == DialogAction::Continue)
-                            {
-                                /// this is only possible if we have global tracklets.
-                                /// check this first so that the Accumulation does not have to crash.
-                                check_global_tracklets_available(gui, global_tracklet_order, [run_task]() {
-                                    run_task();
-                                }, [](){
-                                    /// error already handled
-                                });
-                                
-                            } else {
-                                run_task();
-                            }
-                        } catch(const SoftExceptionImpl& error) {
-                            if(graph)
-                                graph->dialog("VI initialization failed. Please check whether you are in the right python environment and check out this error message:\n\n<i>"
-                                              + escape_html(error.what()) + "</i>", "<sym>☣</sym> Error");
-                            FormatError("VI initialization failed. Please check whether you are in the right python environment and check previous error messages: ", error.what());
-                        }
-                    });
-                },
-                message, "Training mode",
-                btn1, btn2, btn3, btn4, btn5
-            );
+            auto label = [&](size_t i) { return i < buttons.size() ? buttons[i].first : std::string(); };
+            graph.dialog([gui, buttons, fields](Dialog::Result result) mutable {
+                const auto index = static_cast<size_t>(result);
+                if(index >= buttons.size() || not buttons[index].second)
+                    return;
+                queue_vi_action(gui, "training network", buttons[index].second);
+            }, message, "Training mode", label(0), label(1), label(2), label(3), label(4));
         });
-        
-            
     } else {
-        auto mode = TrainingMode::Restart;
-        if(force_load)
-            mode = TrainingMode::Apply;
-        
-        if(is_in(mode, TrainingMode::Continue, TrainingMode::Restart, TrainingMode::Apply))
-        {
-            Print("Registering auto correct callback.");
-            
-            Accumulation::register_apply_callback(cmn::source_location::current(), CallbackType_t::AutoCorrect, [controller, gui](){
-                Print("Finished. Auto correcting...");
-                controller->on_apply_done();
-                VIController::auto_correct(controller, gui, true);
-            });
-            Accumulation::register_apply_callback(cmn::source_location::current(), CallbackType_t::ProgressTracking, [controller](double percent){
-                controller->on_apply_update(percent);
-            });
-        }
-        
-        if(!fn(mode, nullptr, nullptr, global_tracklet_order)) {
-            if(BOOL_SETTING(auto_train_on_startup))
-                throw U_EXCEPTION("Using the network returned a bad code (false). See previous errors.");
-        }
+        const auto mode = force_load ? TrainingMode::Apply : TrainingMode::Restart;
+        if(not run_training(nullptr, controller, mode) && BOOL_SETTING(auto_train_on_startup))
+            throw U_EXCEPTION("Using the network returned a bad code (false). See previous errors.");
         if(!force_load)
             FormatWarning("Weights will not be loaded. In order to load weights add 'load' keyword after the command.");
     }
@@ -397,11 +460,11 @@ void training_data_dialog(GUITaskQueue_t* gui, bool force_load, std::function<vo
         bool before = analysis->is_paused();
         analysis->set_paused(true).get();
         
-        DatasetQuality::update();
-        
         auto tracker = controller->_tracker.lock();
         if(not tracker)
             return; /// deleted tracker
+        
+        DatasetQuality::update(*tracker);
         tracker->global_tracklet_order();
         
         try {
@@ -412,7 +475,7 @@ void training_data_dialog(GUITaskQueue_t* gui, bool force_load, std::function<vo
             } else {
                 if(gui) {
                     gui->enqueue([text = std::string(ex.what())](auto, DrawStructure& base) {
-                        base.dialog("A Python exception occurred while opening the Visual Identification dialog:\n\n<i>" + settings::htmlify(text) + "</i>", "Python Exception");
+                        base.dialog("A Python exception occurred while opening the Visual Identification dialog:\n\n<red><i>" + escape_html(text) + "</i></red>", "Python Exception");
                     });
                 }
                 Print("Aborting training data because an exception was thrown (",std::string(ex.what()),").");
@@ -550,7 +613,7 @@ void VIController::auto_quit(GUITaskQueue_t* gui) {
         if(!BOOL_SETTING(auto_no_results)) {
             auto tracker = _tracker.lock();
             if(tracker) {
-                Output::TrackingResults results(*tracker);
+                Output::TrackingResults results(tracker);
                 results.save();
             }
         } else {
@@ -559,11 +622,10 @@ void VIController::auto_quit(GUITaskQueue_t* gui) {
             
             Print("Writing ",path.str()," meta file instead of .results");
             
-            auto f = fopen(path.str().c_str(), "wb");
+            auto f = path.fopen("wb");
             if(f) {
                 auto str = READ_SETTING(cmd_line, std::string)+"\n";
-                fwrite(str.data(), sizeof(uchar), str.length(), f);
-                fclose(f);
+                f.write(str.data(), str.size());
             } else
                 Print("Cannot write ",path.str()," meta file.");
         }

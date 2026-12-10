@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from torchvision import transforms
+from trex_utils import resolve_model_name
 import os
 
 # Normalize layer (currently a no-op passthrough)
@@ -24,6 +25,43 @@ class Normalize(nn.Module):
         return x  # passthrough; normalization disabled
         #return (x / 127.5) - 1.0
         #return x
+
+class ImageNetCropNormalize(nn.Module):
+    """ImageNet channel statistics stored with the trained recognition weights."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("mean", torch.tensor([.485, .456, .406]).reshape(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor([.229, .224, .225]).reshape(1, 3, 1, 1))
+
+    def forward(self, x):
+        # Broadcasting replicates grayscale crops across the three pretrained channels.
+        return (x / 255. - self.mean) / self.std
+
+
+def _batch_norm(layer, x):
+    # With one value per channel there is no sample variance. The crop still
+    # contributes gradients to both the affine parameters and the classifier.
+    if layer.training and x.numel() == x.shape[1] and isinstance(layer, (nn.BatchNorm1d, nn.BatchNorm2d)):
+        return nn.functional.batch_norm(x, layer.running_mean, layer.running_var,
+                                        layer.weight, layer.bias, training=False, eps=layer.eps)
+    return layer(x)
+
+
+class SingletonSafeBatchNorm2d(nn.BatchNorm2d):
+    def forward(self, x):
+        # A single value per channel can train the affine parameters, but
+        # cannot provide a variance estimate for the running statistics.
+        if self.training and self.track_running_stats and x.numel() == x.shape[1]:
+            return nn.functional.batch_norm(x, self.running_mean, self.running_var,
+                                            self.weight, self.bias, training=False, eps=self.eps)
+        return super().forward(x)
+
+
+def _contiguous_mps_batchnorm_input(layer, args):
+    if layer.training and args[0].device.type == "mps":
+        return (args[0].contiguous(),)
+
 
 # %%
 # Define v200 model
@@ -95,7 +133,7 @@ class V200(nn.Module):
             # Use reshape to handle potential non-contiguous inputs safely
             x = x.reshape(x.size(0), -1)  # Flatten
 
-            x = self.relu6(self.bn6(self.fc1(x)))
+            x = self.relu6(_batch_norm(self.bn6, self.fc1(x)))
             x = self.dropout4(x)
             x = self.fc2(x)
         
@@ -174,7 +212,7 @@ class V119(nn.Module):
 
         x = self.flatten(x)
         x = self.fc1(x)
-        x = self.bn5(x)
+        x = _batch_norm(self.bn5, x)
         x = self.relu5(x)
         x = self.fc2(x)
         return x
@@ -311,13 +349,13 @@ class V110(nn.Module):
 
         x = self.conv3(x)
         x = self.pool3(x)
-        x = self.bn3(x)
+        x = _batch_norm(self.bn3, x)
         x = self.relu3(x)
         x = self.dropout3(x)
 
         x = self.flatten(x)
         x = self.fc1(x)
-        x = self.bn4(x)
+        x = _batch_norm(self.bn4, x)
         x = self.relu4(x)
         x = self.dropout4(x)
         x = self.fc2(x)
@@ -386,12 +424,59 @@ import torch
 import torch.nn as nn
 import torchvision.models as models
 
+class ViTS8DINO(nn.Module):
+    """Fine-tune the first six DINO ViT-S/8 blocks on native-resolution NHWC crops."""
+
+    def __init__(self, num_classes, channels, image_width, image_height, *, pretrained):
+        super().__init__()
+        import timm
+        from timm.layers import resample_abs_pos_embed
+
+        if channels not in (1, 3):
+            raise ValueError(f"vit_s8_dino expects grayscale or RGB crops, got {channels} channels")
+        padded_size = tuple((size + 7) // 8 * 8 for size in (image_height, image_width))
+        self.encoder = timm.create_model("vit_small_patch8_224.dino", pretrained=False,
+                                         img_size=padded_size, num_classes=0)
+        if pretrained:
+            import hashlib
+            from pathlib import Path
+
+            filename = "dino_deitsmall8_pretrain.pth"
+            url = f"https://dl.fbaipublicfiles.com/dino/dino_deitsmall8_pretrain/{filename}"
+            sha256 = "55c8b267f479b614ec20858947ce361ba804846c193e20be74263a096bb6d75e"
+            path = Path(torch.hub.get_dir()) / "checkpoints" / filename
+            if not path.is_file():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                torch.hub.download_url_to_file(url, str(path), hash_prefix=sha256)
+            with path.open("rb") as stream:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                if digest.hexdigest() != sha256:
+                    raise ValueError(f"DINO checkpoint checksum mismatch: {path}")
+                stream.seek(0)
+                state = torch.load(stream, map_location="cpu", weights_only=True)
+            state["pos_embed"] = resample_abs_pos_embed(state["pos_embed"], self.encoder.patch_embed.grid_size)
+            self.encoder.load_state_dict(state, strict=True)
+        self.encoder.blocks = self.encoder.blocks[:6]
+        self.head = nn.Linear(self.encoder.num_features, num_classes)
+        self.register_buffer("mean", torch.tensor([.485, .456, .406]).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor([.229, .224, .225]).view(1, 3, 1, 1))
+
+    def forward(self, crops):
+        x = crops.permute(0, 3, 1, 2).expand(-1, 3, -1, -1) / 255.
+        x = (x - self.mean) / self.std
+        height, width = x.shape[-2:]
+        x = nn.functional.pad(x, (0, -width % 8, 0, -height % 8))
+        return self.head(self.encoder(x))
+
+
 class ModelFetcher:
     """Factory/registry for official and custom backbones, wrapped for NHWC input.
 
     - Official torchvision models have their first conv adapted to input channels.
-    - All returned models are wrapped in PermuteAxesWrapper (NHWC -> NCHW) and
-      moved to the requested device. Optional torch.compile may be applied.
+    - Returned models accept NHWC crops on the requested device. CNNs use
+      PermuteAxesWrapper for the NHWC -> NCHW conversion.
     """
     def __init__(self):
         self.versions = {}
@@ -400,7 +485,16 @@ class ModelFetcher:
 
     def add_official_models(self):
         def top_for(model, num_classes, resize=None):
-            # Freeze the pretrained weights
+            for name, layer in list(model.named_modules()):
+                if isinstance(layer, nn.BatchNorm2d):
+                    norm = SingletonSafeBatchNorm2d(layer.num_features, eps=layer.eps, momentum=layer.momentum,
+                                                    affine=layer.affine, track_running_stats=layer.track_running_stats)
+                    norm.load_state_dict(layer.state_dict())
+                    norm.train(layer.training)
+                    parent, _, child = name.rpartition(".")
+                    setattr(model.get_submodule(parent), child, norm)
+
+            # Fine-tune the complete pretrained backbone.
             for param in model.parameters():
                 param.requires_grad = True
 
@@ -465,12 +559,26 @@ class ModelFetcher:
                         bias=False)
             return model
 
-        def convnext_base(num_classes, channels):
-            model = models.convnext_base(weights=models.ConvNeXt_Base_Weights.DEFAULT)
-            model = modify_first_layer(model, channels)
-            return top_for(model, num_classes)
+        # These backbones consume ImageNet-normalized RGB, including replicated grayscale.
+        pretrained_backbones = {
+            "convnext_base": (models.convnext_base, models.ConvNeXt_Base_Weights.DEFAULT),
+            "vgg_16": (models.vgg16, models.VGG16_Weights.DEFAULT),
+            "vgg_19": (models.vgg19, models.VGG19_Weights.DEFAULT),
+            "mobilenet_v3_small": (models.mobilenet_v3_small, models.MobileNet_V3_Small_Weights.DEFAULT),
+            "resnet_50_v2": (models.resnet50, models.ResNet50_Weights.DEFAULT),
+            "efficientnet_b0": (models.efficientnet_b0, models.EfficientNet_B0_Weights.DEFAULT),
+            "resnet_18": (models.resnet18, models.ResNet18_Weights.DEFAULT),
+        }
 
-        self.versions["convnext_base"] = convnext_base
+        self.pretrained_backbones = set(pretrained_backbones)
+
+        def pretrained_factory(builder, weights):
+            def create(num_classes, channels, *, pretrained=True):
+                return top_for(builder(weights=weights if pretrained else None), num_classes)
+            return create
+
+        for name, (builder, weights) in pretrained_backbones.items():
+            self.versions[name] = pretrained_factory(builder, weights)
 
         def inception_v3(num_classes, channels):
             model = models.inception_v3(#weights=models.Inception_V3_Weights.DEFAULT, 
@@ -479,27 +587,6 @@ class ModelFetcher:
             return top_for(model, num_classes, resize=(299,299))
 
         self.versions["inception_v3"] = inception_v3
-
-        def vgg_16(num_classes, channels):
-            model = models.vgg16(weights=models.VGG16_Weights.DEFAULT)
-            model = modify_first_layer(model, channels)
-            return top_for(model, num_classes)
-
-        self.versions["vgg_16"] = vgg_16
-
-        def vgg_19(num_classes, channels):
-            model = models.vgg19(weights=models.VGG19_Weights.DEFAULT)
-            model = modify_first_layer(model, channels)
-            return top_for(model, num_classes)
-
-        self.versions["vgg_19"] = vgg_19
-
-        def mobilenet_v3_small(num_classes, channels):
-            model = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.DEFAULT)
-            model = modify_first_layer(model, channels)
-            return top_for(model, num_classes)
-
-        self.versions["mobilenet_v3_small"] = mobilenet_v3_small
 
         def mobilenet_v3_large(num_classes, channels):
             model = models.mobilenet_v3_large(
@@ -510,33 +597,14 @@ class ModelFetcher:
 
         self.versions["mobilenet_v3_large"] = mobilenet_v3_large
 
-        def resnet_50_v2(num_classes, channels):
-            model = models.resnet50(weights=models.ResNet50_Weights.DEFAULT)
-            model = modify_first_layer(model, channels)
-            return top_for(model, num_classes)
-
-        self.versions["resnet_50_v2"] = resnet_50_v2
-
-        def efficientnet_b0(num_classes, channels):
-            model = models.efficientnet_b0(weights=models.EfficientNet_B0_Weights.DEFAULT)
-            model = modify_first_layer(model, channels)
-            return top_for(model, num_classes)
-
-        self.versions["efficientnet_b0"] = efficientnet_b0
-
-        def resnet_18(num_classes, channels):
-            model = models.resnet18(weights=models.ResNet18_Weights.DEFAULT)
-            model = modify_first_layer(model, channels)
-            return top_for(model, num_classes)
-        
-        self.versions["resnet_18"] = resnet_18
-
         self.array_of_all_official_models = [
             "convnext_base", "vgg_16", "vgg_19", "mobilenet_v3_small", "mobilenet_v3_large", 
             "resnet_50_v2", "efficientnet_b0", "inception_v3", "resnet_18"
         ]
 
     def add_custom_models(self):
+        self.versions["vit_s8_dino"] = ViTS8DINO
+
         def v200(num_classes, channels, image_width, image_height):
             return V200(image_width=image_width, image_height=image_height, num_classes=num_classes, channels=channels)
         
@@ -563,32 +631,36 @@ class ModelFetcher:
         self.versions["v110"] = v110
 
         self.array_of_custom_models = [
-            "v119", "v118_3", "v100", "v110"
+            "v119", "v118_3", "v100", "v110", "vit_s8_dino"
         ]
 
-    def get_model(self, model_name, num_classes, channels, image_width=None, image_height=None, device=None):
-        """Return a configured model by name, moved to `device` and wrapped for NHWC.
+    def get_model(self, model_name, num_classes, channels, image_width=None, image_height=None, device=None,
+                  *, initialize_dino=True, for_checkpoint=False):
+        """Return a configured model by name, moved to `device` and accepting NHWC.
 
         Custom models use `image_width`/`image_height`; official models ignore them.
         """
+        model_name = self.resolve_name(model_name)
+        if model_name == "vit_s8_dino":
+            return self.versions[model_name](num_classes, channels, image_width, image_height,
+                                             pretrained=initialize_dino and not for_checkpoint).to(device)
         if model_name in self.versions:
-            if model_name in self.array_of_all_official_models:
+            if model_name in self.pretrained_backbones:
+                model = self.versions[model_name](num_classes, channels, pretrained=not for_checkpoint)
+            elif model_name in self.array_of_all_official_models:
                 model = self.versions[model_name](num_classes, channels)
             else:
                 model = self.versions[model_name](num_classes, channels, image_width, image_height)
             
-            # MPS BatchNorm2d backward can fail on recent PyTorch builds with
-            # non-viewable strides, so use GroupNorm there and keep CUDA/CPU unchanged.
-            try:
-                if str(device).startswith('mps'):
-                    model = replace_batchnorm2d_with_groupnorm(model)
-                    model = model.to(device, memory_format=torch.channels_last)
-                else:
-                    model = model.to(device)
-            except Exception:
-                pass
-            
+            # ResNet convolution backward on MPS can reject channels-last
+            # weights when a single crop reaches a 1 x 1 feature map.
+            if str(device).startswith('mps') and model_name not in ("resnet_18", "resnet_50_v2"):
+                model = model.to(device, memory_format=torch.channels_last)
+            else:
+                model = model.to(device)
             wrapper = PermuteAxesWrapper(channels, model, device=device)
+            if model_name in self.pretrained_backbones:
+                wrapper.normalize = ImageNetCropNormalize().to(device)
             # Optional: compile for speed. On MPS, skip Inductor to avoid stride-guard issues.
             '''try:
                 if hasattr(torch, 'compile') and callable(getattr(torch, 'compile')):
@@ -604,27 +676,80 @@ class ModelFetcher:
         else:
             raise ValueError(f"Model {model_name} not found. Available models are: {list(self.versions.keys())}")
 
+    resolve_name = staticmethod(resolve_model_name)
+
     @staticmethod
     def save_model(model, filepath):
         torch.save(model.state_dict(), filepath)
 
     @staticmethod
     def load_model(model, filepath):
-        model.load_state_dict(torch.load(filepath, weights_only=True))
+        model.load_state_dict(torch.load(filepath, map_location="cpu", weights_only=True))
         model.eval()
         return model
 
 class PermuteAxesWrapper(nn.Module):
     """Adapter that converts NHWC inputs to NCHW and preserves channels_last layout.
 
-    Also hosts an optional Normalize layer (currently disabled) to avoid clutter
-    in the underlying model definitions.
+    The input adapter belongs to the trained model. Legacy CNNs take raw pixel
+    values, while ImageNet-pretrained CNNs can carry RGB normalization buffers.
     """
     def __init__(self, channels, model, device):
         super(PermuteAxesWrapper, self).__init__()
         self.model = model
         self.normalize = Normalize(device=device, channels=channels)
         self._is_mps = str(device).startswith('mps')
+        if self._is_mps:
+            for layer in self.model.modules():
+                if isinstance(layer, nn.BatchNorm2d):
+                    layer.register_forward_pre_hook(_contiguous_mps_batchnorm_input)
+
+    def load_state_dict(self, state_dict, strict=True, assign=False):
+        # Older torchvision checkpoints consumed raw crops and stored a convolution
+        # with the original input channel count. New checkpoints store RGB statistics.
+        imagenet = "normalize.mean" in state_dict or "normalize.std" in state_dict
+        if imagenet != isinstance(self.normalize, ImageNetCropNormalize):
+            name, stem = next((name, layer) for name, layer in self.model.named_modules()
+                              if isinstance(layer, nn.Conv2d))
+            key = f"model.{name}"
+            channels = state_dict[key + ".weight"].shape[1]
+            bias = key + ".bias" in state_dict
+            if channels != stem.in_channels or bias != (stem.bias is not None):
+                restored = nn.Conv2d(channels, stem.out_channels, stem.kernel_size, stem.stride,
+                                     stem.padding, stem.dilation, stem.groups, bias, stem.padding_mode,
+                                     device=stem.weight.device, dtype=stem.weight.dtype)
+                parent, _, child = name.rpartition(".")
+                setattr(self.model.get_submodule(parent), child, restored)
+            self.normalize = (ImageNetCropNormalize() if imagenet else Normalize(stem.weight.device, channels))
+            self.normalize.to(stem.weight.device)
+
+        # BatchNorm2d checkpoints carry running statistics. The historical MPS
+        # GroupNorm replacements store only affine weights, including on RGB backbones.
+        for name, layer in list(self.model.named_modules()):
+            batch_norm = isinstance(layer, nn.BatchNorm2d)
+            converted_group_norm = isinstance(layer, nn.GroupNorm) and hasattr(layer, "num_features")
+            if not (batch_norm or converted_group_norm):
+                continue
+            key = f"model.{name}."
+            if key + "weight" not in state_dict:
+                continue
+            has_stats = any(key + suffix in state_dict for suffix in
+                            ("running_mean", "running_var", "num_batches_tracked"))
+            if batch_norm == has_stats:
+                continue
+            channels = layer.num_features
+            if has_stats:
+                restored = SingletonSafeBatchNorm2d(channels, eps=layer.eps)
+                if layer.weight.device.type == "mps":
+                    restored.register_forward_pre_hook(_contiguous_mps_batchnorm_input)
+            else:
+                restored = nn.GroupNorm(_largest_divisor_leq(channels), channels, eps=layer.eps)
+                restored.num_features = channels
+            restored.to(device=layer.weight.device, dtype=layer.weight.dtype).train(layer.training)
+            parent, _, child = name.rpartition(".")
+            setattr(self.model.get_submodule(parent), child, restored)
+
+        return super().load_state_dict(state_dict, strict=strict, assign=assign)
 
     def forward(self, x):
         # Permute to channels first (N, H, W, C) -> (N, C, H, W)
@@ -653,7 +778,7 @@ def _largest_divisor_leq(n: int, cap: int = 32) -> int:
 def replace_batchnorm2d_with_groupnorm(module: nn.Module) -> nn.Module:
     """Recursively replace nn.BatchNorm2d with nn.GroupNorm using a sensible group count.
 
-    Keeps affine behavior. Only applied on MPS to avoid BN backward issues.
+    Copies affine parameters using the group counts used by legacy MPS checkpoints.
     """
     for name, child in module.named_children():
         if isinstance(child, nn.BatchNorm2d):

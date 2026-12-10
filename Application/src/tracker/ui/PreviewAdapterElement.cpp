@@ -1,9 +1,12 @@
 #include "PreviewAdapterElement.h"
+#include <misc/Image.h>
+#include <processing/Background.h>
 #include <gui/dyn/ParseText.h>
 #include <gui/ParseLayoutTypes.h>
 #include <core/idx_t.h>
 #include <tracking/FilterCache.h>
 #include <tracking/Outline.h>
+#include <ml/VisualIdentification.h>
 #include <ui/DrawPreviewImage.h>
 #include <tracking/PPFrame.h>
 #include <tracking/Tracker.h>
@@ -18,41 +21,37 @@ class IndividualImage : public Entangled {
     GETTER(Frame_t, frame);
     ExternalImage _display;
 
-    static constexpr inline std::array<std::string_view, 10> _setting_names {
-        "individual_image_normalization",
-        "individual_image_size",
-        "individual_image_scale",
-        
+    Image _raw_buffer;
+
+    static constexpr inline std::array<std::string_view, 6> _setting_names {
         "track_background_subtraction",
         "meta_encoding",
-        "track_threshold",
         "track_posture_threshold",
         "track_size_filter",
         "track_include", "track_ignore"
     };
     std::unordered_map<std::string_view, std::string> _settings;
+    std::optional<Python::VINetwork::Settings> _vi_settings;
     
 public:
     using Entangled::set;
     void set_data(Idx_t fdx, Frame_t frame, pv::BlobWeakPtr blob, const track::Background* background, const constraints::FilterCache* filters, const Midline* midline) {
-        // already set
-        if(fdx == _fdx && _frame == frame && not settings_changed())
+        static thread_local cv::Mat mask_buffer, image_buffer;
+
+        auto pos = DrawPreviewImage::make_image_cached(blob, midline, filters, background, _raw_buffer, mask_buffer, image_buffer, _display.unsafe_get_source());
+        if(not pos)
             return;
         
         this->_fdx = fdx;
         this->_frame = frame;
-        
-        auto pos = DrawPreviewImage::make_image(blob, midline, filters, background, _display.unsafe_get_source());
-        if(pos) {
-            _display.updated_source();
-        }
+        _display.updated_source();
         //_display.set_source(std::move(image));
         update_settings();
         update();
     }
 
     bool settings_changed() const {
-        if(_settings.empty())
+        if(_vi_settings != Python::VINetwork::settings())
             return true;
         for(auto&[key, value] : _settings) {
             if(GlobalSettings::get(key).get().valueString() != value) {
@@ -62,6 +61,7 @@ public:
         return false;
     }
     void update_settings() {
+        _vi_settings = Python::VINetwork::settings();
         for(auto key : _setting_names) {
             _settings[key] = GlobalSettings::get(key).get().valueString();
         }
@@ -78,8 +78,12 @@ public:
 
 using namespace dyn;
 
-PreviewAdapterElement::PreviewAdapterElement(decltype(get_current_frame)&& fn, decltype(get_filter_cache)&& fc)
-    : get_current_frame(std::move(fn)), get_filter_cache(std::move(fc))
+PreviewAdapterElement::PreviewAdapterElement(decltype(get_tracker)&& tracker,
+                                             decltype(get_current_frame)&& fn,
+                                             decltype(get_filter_cache)&& fc)
+    : get_tracker(std::move(tracker)),
+      get_current_frame(std::move(fn)),
+      get_filter_cache(std::move(fc))
 {
     name = "preview";
     
@@ -101,7 +105,7 @@ PreviewAdapterElement::~PreviewAdapterElement() {
 
 Layout::Ptr PreviewAdapterElement::_create(LayoutContext& context) {
     [[maybe_unused]] auto fdx = context.get(Idx_t(), "fdx");
-    return Layout::Make<IndividualImage>();
+    return Layout::Make<IndividualImage>{};
 }
 
 bool PreviewAdapterElement::_update(Layout::Ptr& o,
@@ -111,6 +115,10 @@ bool PreviewAdapterElement::_update(Layout::Ptr& o,
 {
     auto ptr = o.to<IndividualImage>();
     //auto &cache = GUICache::instance();
+    auto tracker = get_tracker();
+    if(not tracker || not tracker->background())
+        return false;
+    const auto background = tracker->background();
     
     Idx_t fdx;
     const PPFrame* ppframe = get_current_frame();
@@ -144,15 +152,16 @@ bool PreviewAdapterElement::_update(Layout::Ptr& o,
             
             if(blob_ptr) {
                 if(blob_ptr->encoding() == Background::meta_encoding())
-                    ptr->set_data(fdx, frame, blob_ptr, track::Tracker::background(), filters, bdxnpred->midline.get());
+                    ptr->set_data(fdx, frame, blob_ptr, background, filters, bdxnpred->midline.get());
 #ifndef NDEBUG
                 else
                     FormatWarning("Not displaying image yet because of the wrong encoding: ", blob_ptr->encoding(), " vs. ", Background::meta_encoding());
 #endif
             }
 #ifndef NDEBUG
-              else
-                 throw InvalidArgumentException("Cannot find pixels for ", fdx, " and ", bdxnpred->bdx);
+            else {
+                throw RuntimeError("Cannot find pixels for ", fdx, " and ", bdxnpred->bdx);
+            }
 #endif
         }//else
          //  throw InvalidArgumentException("Cannot find individual ", fdx, " in cache.");

@@ -1,10 +1,15 @@
 #include "VisualIdentification.h"
+#include <core/SettingsPaths.h>
 #include <ml/AccumulationRuntime.h>
 #include <python/PythonWrapper.h>
+#include <misc/Image.h>
+#include <misc/Path.h>
 #include <misc/frame_t.h>
+#include <processing/Background.h>
 #include <processing/PVBlob.h>
+#include <tracking/Stuffs.h>
+#include <tracking/LockGuard.h>
 #include <tracking/Tracker.h>
-#include <misc/create_struct.h>
 #include <misc/cnpy_wrapper.h>
 #include <file/DataLocation.h>
 #include <tracking/IndividualManager.h>
@@ -20,12 +25,55 @@ using namespace track;
 using namespace track::vi;
 
 static constexpr auto module_name = "visual_recognition_torch";
+static std::mutex image_size_mutex;
+static std::weak_ptr<const Size2> held_image_size;
 
-CREATE_STRUCT(Settings,
-    (Size2, individual_image_size)
-)
+static std::shared_ptr<const Size2> active_image_size() {
+    std::lock_guard guard(image_size_mutex);
+    return held_image_size.lock();
+}
 
-#define PSetting(NAME) Settings :: get<Settings::Variables:: NAME>()
+static bool has_held_image_size() {
+    std::lock_guard guard(image_size_mutex);
+    return not held_image_size.expired();
+}
+
+static Size2 network_image_size(const VINetwork::Settings& settings) {
+    if(auto size = active_image_size())
+        return *size;
+    return settings.image_size;
+}
+
+VINetwork::Settings VINetwork::settings() {
+    return GlobalSettings::read([](const Configuration&) {
+        return Settings{
+            .image_size = READ_SETTING(individual_image_size, Size2),
+            .normalization = default_config::valid_individual_image_normalization(),
+            .image_scale = READ_SETTING(individual_image_scale, std::optional<double>),
+            .model_version = READ_SETTING(visual_identification_version, default_config::visual_identification_version_t::Class),
+            .midline_invert = BOOL_SETTING(midline_invert),
+            .track_threshold = READ_SETTING(track_threshold, int)
+        };
+    });
+}
+
+glz::generic VINetwork::Settings::to_json() const {
+    return glz::generic::object_t{
+        {"individual_image_size", cvt2json(image_size)},
+        {"individual_image_scale", cvt2json(image_scale)},
+        {"individual_image_normalization", cvt2json(normalization)},
+        {"midline_invert", midline_invert},
+        {"track_threshold", track_threshold},
+        {"visual_identification_version", cvt2json(model_version)}
+    };
+}
+
+static glz::generic::object_t review_request(const file::Path& path) {
+    auto fields = VINetwork::settings().to_json();
+    return {{"path", path.str()}, {"current", std::move(fields)},
+            {"channels", int(required_image_channels(Background::meta_encoding()))},
+            {"num_classes", std::max(1u, FAST_SETTING(track_max_individuals))}};
+}
 
 std::string VINetwork::Average::toStr() const {
     return "<s:"+Meta::toStr(samples)+" v:"+Meta::toStr(values)+">";
@@ -48,7 +96,14 @@ VINetwork::~VINetwork() {
 VINetwork::VINetwork()
     : _network("VINetwork")
 {
-    Settings::init();
+    _settings_callback = GlobalSettings::register_callbacks<sprite::RegisterInit::DONT_TRIGGER>({
+        "individual_image_size", "individual_image_normalization", "individual_image_scale",
+        "calculate_posture", "visual_identification_version", "midline_invert", "track_threshold"
+    }, [this](std::string_view key) {
+        invalidate_predictions();
+        if(is_in(key, "individual_image_size", "visual_identification_version", "individual_image_scale"))
+            settings_changed();
+    });
     
     _network.setup = [this](){
         py::check_correct_thread_id();
@@ -68,20 +123,49 @@ bool VINetwork::is_good(const track::BasicStuff *basic,
 }
 
 VINetwork::Status VINetwork::status(){
-    return instance()->_status;
+    auto ptr = instance();
+    const bool processing = has_held_image_size() || accumulation_runtime::current();
+    std::lock_guard guard(ptr->_data_mutex);
+    auto status = ptr->_status;
+    status.busy |= processing;
+    return status;
 }
 
-file::Path VINetwork::network_path() {
-    file::Path filename = READ_SETTING(filename, file::Path).filename();
-    filename = filename.has_extension("pv")
-                    ? filename.remove_extension()
-                    : filename;
-    filename = file::DataLocation::parse("output", filename.str() + "_weights");
-    return filename;
+file::Path VINetwork::network_path(std::string_view suffix, const Configuration* config) {
+    if(not config) {
+        return GlobalSettings::read([&](const Configuration& current) {
+            return network_path(suffix, &current);
+        });
+    }
+
+    const auto filename = cmn::settings::choose_output_name(*config).path().remove_extension();
+    return file::DataLocation::parse("output", file::Path("vi") / (filename.str() + std::string(suffix)), config);
+}
+
+file::Path VINetwork::prepare_output_path() {
+    auto path = network_path();
+    const auto directory = path.remove_filename();
+    if(not directory.is_folder()) {
+        directory.create_folder();
+        // Check the filesystem again after creating the directory.
+        if(not file::Path(directory.str()).is_folder())
+            throw SoftException("Cannot create VI output directory ", directory,
+                                ". Check that the output location is writable and that no file has the same name.");
+        Print("Created folder ", directory);
+    }
+    return path;
+}
+
+void VINetwork::invalidate_predictions() {
+    std::lock_guard guard(_data_mutex);
+    ++_status.revision;
 }
 
 void VINetwork::set_status(Status status) {
-    instance()->_status = status;
+    auto ptr = instance();
+    std::lock_guard guard(ptr->_data_mutex);
+    status.revision = ptr->_status.revision + 1;
+    ptr->_status = std::move(status);
 }
 
 void VINetwork::add_percent_callback(
@@ -117,36 +201,28 @@ void VINetwork::setup(bool force) {
         else
             batch_size = 128;
         
-        auto version = READ_SETTING(visual_identification_version, default_config::visual_identification_version_t::Class);
+        const auto current = settings();
+        const auto version = current.model_version;
         Print("network version: ", version);
     
         py::set_variable("accumulation_step", (long_t)-1, module_name);
         py::set_variable("network_version", version.toStr(), module_name);
         py::set_variable("classes", ids, module_name);
-        py::set_variable("image_width", int(PSetting(individual_image_size).width), module_name);
-        py::set_variable("image_height", int(PSetting(individual_image_size).height), module_name);
+        const auto size = network_image_size(current);
+        py::set_variable("image_width", int(size.width), module_name);
+        py::set_variable("image_height", int(size.height), module_name);
         py::set_variable("learning_rate", READ_SETTING(gpu_learning_rate, float), module_name);
         py::set_variable("batch_size", (long_t)batch_size, module_name);
         py::set_variable("video_length", narrow_cast<long_t>(READ_SETTING(video_length, uint64_t)), module_name);
-        py::set_variable("verbosity", int(READ_SETTING(gpu_verbosity, default_config::gpu_verbosity_t::Class).value()));
+        py::set_variable("verbosity", uint32_t(READ_SETTING(gpu_verbosity, default_config::gpu_verbosity_t::Class)));
         
-        auto filename = VINetwork::network_path();
-        try {
-            if(!filename.remove_filename().exists()) {
-                if(filename.remove_filename().create_folder())
-                    Print("Created folder ",filename.remove_filename().str());
-                else
-                    Print("Error creating folder for ",filename.str());
-            }
-        } catch(...) {
-            Print("Error creating folder for ",filename.str());
-        }
+        const auto filename = network_path();
         
         auto image_mode = Background::meta_encoding();
         py::set_variable("image_channels", (long_t)required_image_channels(image_mode), module_name);
         py::set_variable("output_path", filename.str(), module_name);
-        py::set_variable("output_prefix", READ_SETTING(output_prefix, std::string), module_name);
-        py::set_variable("filename", (std::string)READ_SETTING(filename, file::Path).filename(), module_name);
+        py::set_variable("output_prefix", READ_SETTING(output_prefix, file::RelativePath).str(), module_name);
+        py::set_variable("filename", READ_SETTING(filename, file::Filename).str(), module_name);
         
         if(!py::valid("model", module_name)) {
             FormatWarning("No model set in ", module_name,".");
@@ -263,178 +339,256 @@ void VINetwork::reinitialize_internal() {
     weights._loaded = true;
     weights._path = {};
     weights._uniqueness.reset();
-    _status.weights = std::move(weights);
-    _status.busy = false;
+    set_status(Status{ .weights = std::make_shared<const VIWeights>(std::move(weights)) });
 }
 
-std::optional<VIWeights> VINetwork::load_weights_internal(VIWeights&& weights) {
-    //reinitialize_internal();
-    
-    if(weights.path().empty()) {
-        auto visual_identification_model_path = READ_SETTING(visual_identification_model_path, std::optional<file::Path>);
-        if(visual_identification_model_path.has_value()
-           && not visual_identification_model_path->empty())
-        {
-            weights._path = visual_identification_model_path.value();
-            
-        } else {
-            weights._path = network_path();
-        }
+static bool weights_available_at(const file::Path& path) {
+    // Selecting a dictionary also accepts its sibling inference graph.
+    constexpr std::string_view suffix = "_dict.pth";
+    if(path.str().ends_with(suffix)) {
+        const auto base = path.str().substr(0, path.str().size() - suffix.size());
+        return path.is_regular()
+            || file::Path(base + "_model.pt2").is_regular()
+            || file::Path(base + "_model.pth").is_regular();
     }
-    
+    if(path.str().ends_with(".pt2") || path.str().ends_with(".pt") || path.str().ends_with(".pth"))
+        return path.is_regular();
+
+    for(auto suffix : {"_dict.pth", ".pth", "_model.pt2", "_model.pth"}) {
+        if(file::Path(path.str() + suffix).is_regular())
+            return true;
+    }
+    return false;
+}
+
+file::Path VINetwork::default_weights_path(const Configuration* config) {
+    const auto path = network_path("_weights", config);
+    if(weights_available_at(path))
+        return path;
+
+    const auto legacy = file::DataLocation::parse("output", path.filename(), config);
+    return weights_available_at(legacy) ? legacy : path;
+}
+
+static file::Path find_weights(file::Path requested = {}) {
+    if(requested.empty())
+        requested = READ_SETTING(visual_identification_model_path, std::optional<file::Path>).value_or(file::Path{});
+    if(requested.empty())
+        return VINetwork::default_weights_path();
+
+    return GlobalSettings::read([&](const Configuration& config) {
+        const auto input = file::DataLocation::parse("input", requested, &config);
+        if(requested.is_absolute() || weights_available_at(input))
+            return input;
+        const auto output = file::DataLocation::parse("output", requested, &config);
+        if(weights_available_at(output))
+            return output;
+        if(not requested.remove_filename().empty())
+            return requested;
+        const auto vi_output = file::DataLocation::parse("output", file::Path("vi") / requested, &config);
+        return weights_available_at(vi_output) ? vi_output : requested;
+    });
+}
+
+void VINetwork::load_weights_internal(const file::Path& path) {
+    refresh_settings();
     try {
-        auto json = py::run(module_name, "load_weights", weights.path().str());
-        auto str = glz::write_json(json).value();
-        str = glz::prettify_json(str);
+        const auto json = py::run(module_name, "load_weights", find_weights(path).str());
+        const auto str = glz::prettify_json(glz::write_json(json).value());
         Print("\tReloaded weights: ", no_quotes(str));
         
-        set_status(Status{
-            .busy = false,
-            .weights = VIWeights::fromStr(str)
-        });
-        
-        return _status.weights;
-        
+        auto weights = VIWeights::fromStr(str);
+        if(not weights._model_type.empty())
+            SETTING(visual_identification_version) = default_config::visual_identification_version_t::get(weights._model_type);
+        set_status(Status{.weights = std::make_shared<const VIWeights>(std::move(weights))});
     } catch(...) {
         set_status(Status{});
         throw;
     }
-    
-    return std::nullopt;
 }
 
-VIWeights VINetwork::load_weights(VIWeights&& weights) {
-    std::optional<VIWeights> rweights;
-    
+void VINetwork::refresh_settings() {
+    const auto current = settings();
+    const auto size = network_image_size(current);
+    auto loaded = py::run(module_name, "refresh_settings", glz::generic::object_t{
+        {"width", int(size.width)}, {"height", int(size.height)},
+        {"model_version", current.model_version.toStr()}
+    });
+    if(loaded && not loaded->get_boolean()) {
+        std::lock_guard guard(_data_mutex);
+        if(_status.weights && _status.weights->loaded()) {
+            _status.weights.reset();
+            ++_status.revision;
+        }
+    }
+}
+
+std::shared_ptr<const Size2> VINetwork::hold_image_size() {
+    struct HeldSize : Size2 {
+        default_config::visual_identification_version_t::Class model_version;
+
+        explicit HeldSize(const Settings& settings)
+            : Size2(settings.image_size), model_version(settings.model_version) {}
+
+        ~HeldSize() {
+            try {
+                const auto current = VINetwork::settings();
+                if(*this != current.image_size || model_version != current.model_version)
+                    VINetwork::settings_changed();
+            } catch(const std::exception& e) {
+                FormatExcept("Could not refresh VI settings: ", e.what());
+            }
+        }
+    };
+
+    const auto requested = settings();
+    std::lock_guard guard(image_size_mutex);
+    if(auto size = held_image_size.lock())
+        return size;
+    auto size = std::make_shared<HeldSize>(requested);
+    held_image_size = size;
+    return size;
+}
+
+void VINetwork::settings_changed() {
+    if(not py::python_initialized() || has_held_image_size())
+        return;
+
+    (void)py::schedule(py::pack([](){
+        if(not has_held_image_size() && py::has_loaded_module(module_name))
+            instance()->refresh_settings();
+    }), py::Flag::FORCE_ASYNC);
+}
+
+void VINetwork::load_weights(file::Path path) {
     py::schedule(PackagedTask{
         ._network = &_network,
-        ._task = PromisedTask([this, w = std::move(weights), &rweights]() mutable
-        {
-            rweights = load_weights_internal(std::move(w));
-        }),
+        ._task = PromisedTask([this, path = std::move(path)]() { load_weights_internal(path); }),
         ._can_run_before_init = true
     }).get();
-    
-    return rweights.value();
 }
 
 
 bool VINetwork::weights_available() {
-    auto base = network_path();
-    // New canonical weights file
-    if (file::Path(base.str() + "_dict.pth").exists())
-        return true;
-    // Legacy weights file
-    if (base.add_extension("pth").exists())
-        return true;
-    // Serialized model bundle (less ideal, but indicates presence of a checkpoint)
-    if (file::Path(base.str() + "_model.pth").exists())
-        return true;
-    return false;
+    return weights_available_at(default_weights_path());
 }
 
-std::optional<std::set<track::vi::VIWeights>> VINetwork::get_available_weights()
+std::expected<VINetwork::WeightReview, std::string> VINetwork::get_available_weights(WeightLookup lookup)
 {
     auto ptr = instance();
     if(not ptr)
         throw SoftException("No instance of a VINetwork could be fetched.");
-    
-    if(std::unique_lock guard{ptr->_weights_mutex};
-       ptr->_available_weights.has_value())
-    {
-        return ptr->_available_weights.value();
-        
-    } else if(ptr->_loading_available_weights.has_value()) {
-        auto future = ptr->_loading_available_weights.value();
-        if(not future.valid()) {
-            throw SoftException("Could not retrieve available weights due to an unknown error.");
+
+    std::expected<WeightReview, std::string> weights;
+    py::schedule(py::pack([&]() {
+        auto current = status();
+        if(not current.busy && current.has_weights()) {
+            ptr->refresh_settings();
+            current = status();
         }
-        ptr->_loading_available_weights.reset();
         
-        guard.unlock();
-        return future.get();
-    } else {
-        /// not started looking for available weights yet
-        auto promise = std::make_shared<std::promise<weights_list_t>>();
-        ptr->_loading_available_weights = promise->get_future().share();
-        auto future = ptr->_loading_available_weights.value();
+        if(current.busy && lookup == WeightLookup::ReviewFromDisk) {
+            weights = std::unexpected("VI is busy.");
+            return;
+        }
         
-        guard.unlock();
+        if(current.busy || (current.has_weights() && lookup != WeightLookup::ReviewFromDisk)) {
+            if(current.weights)
+                weights->weights = *current.weights;
+            return;
+        }
+
+        ptr->setup(not current.has_weights());
         
-        try {
-            py::schedule(PackagedTask{
-                ._network = &ptr->_network,
-                ._task = PromisedTask([promise]() mutable {
-                    try {
-                        ModuleProxy m(module_name, [](ModuleProxy&){
-                            instance()->setup(false);
-                        });
-                        std::optional<glz::json_t> array;
-                        
-                        auto visual_identification_model_path = READ_SETTING(visual_identification_model_path, std::optional<file::Path>);
-                        if(visual_identification_model_path.has_value()
-                           && not visual_identification_model_path->empty())
-                        {
-                            array = m.run("find_available_weights", visual_identification_model_path->str());
-                            
-                        } else {
-                            array = m.run("find_available_weights");
-                        }
-                        
-                        weights_list_t::value_type weights;
-                        if(array.has_value()) {
-                            auto str = glz::write_json(array.value()).value();
-                            auto error = glz::read_json(weights, str);
-                            if(error != glz::error_code::none) {
-                                std::string descriptive_error = glz::format_error(error, str);
-                                throw SoftException("Error loading JSON response:\n", no_quotes(descriptive_error));
-                            }
-                        }
-                        
-                        /*if(array.has_value() && array->is_array()) {
-                            for(auto& json : array->get_array()) {
-                                auto str = glz::write_json(json).value();
-                                auto w = VIWeights::fromStr(str);
-                                if(not weights.has_value())
-                                    weights = weights_list_t::value_type{};
-                                weights->emplace(std::move(w));
-                            }
-                        } else if(array.has_value() && array->is_object()) {
-                            auto str = glz::write_json(array).value();
-                            auto w = VIWeights::fromStr(str);
-                            weights = weights_list_t::value_type{};
-                            weights->emplace(std::move(w));
-                        } else {
-                            auto str = glz::write_json(array).value();
-                            throw SoftException("Cannot parse results from find_available_weights: ", no_quotes(str));
-                        }*/
-                        
-                        promise->set_value(weights);
-                        
-                    } catch(...) {
-                        promise->set_exception(std::current_exception());
-                    }
-                }),
-                    ._can_run_before_init = false
-            }).get();
+        const auto candidate = find_weights();
+        const bool review = lookup != WeightLookup::Compatible;
+        
+        auto result =
+            review
+                ? py::run(module_name, "review_weights", review_request(candidate))
+                : py::run(module_name, "find_available_weights", candidate.str());
+        
+        if(result && result->is_string()) {
+            weights = std::unexpected(result->get_string());
             
-        } catch(...) {
-            try {
-                promise->set_exception(std::current_exception());
-            } catch(const std::future_error& ex) {
-                /// ignore future errors...
-                FormatExcept("Caught future error: ", ex.what());
-            }
+        } else if(result && result->is_object()) {
+            const auto json = glz::write_json(*result).value();
+            if(review)
+                weights = glz::read_json<WeightReview>(json).value();
+            else
+                weights->weights = VIWeights::fromStr(json);
         }
         
-        if(not future.valid()) {
-            throw SoftException("Could not retrieve available weights due to an unknown error.");
-        }
-        
-        return future.get();
-    }
+    }, &ptr->_network)).get();
     
-    return std::nullopt;
+    return weights;
+}
+
+std::string VINetwork::WeightReview::saved_value(const std::string& key) const {
+    if(not weights._training_settings.contains(key)) {
+        if(key == "individual_image_size") {
+            if(weights.resolution().has_value()) {
+                return Meta::toStr(Vec2(*weights.resolution()));
+            }
+            return "null";
+        }
+        if(key == "visual_identification_version")
+            return weights._model_type;
+    } else if(key == "individual_image_size") {
+        return Meta::toStr(Meta::fromStr<Vec2>(weights._training_settings.at(key)));
+    }
+    return weights._training_settings.at(key);
+}
+
+void VINetwork::WeightReview::load(const std::set<std::string>& selected) const {
+    auto ptr = instance();
+    py::schedule(py::pack([&]() {
+        if(status().busy)
+            throw SoftException("VI is busy.");
+
+        // Parse selected values into detached properties before replacing the active model.
+        sprite::Map accepted;
+        
+        for(const auto& key : selected) {
+            GlobalSettings::get(key).get().copy_to(accepted);
+            accepted[key].get().set_value_from_string(saved_value(key));
+        }
+        
+        auto request = review_request(weights.path());
+        request["expected"] = glz::generic::object_t{
+            {"weights", weights.to_json()}, {"changes", cvt2json(changes)}
+        };
+        
+        auto result = py::run(module_name, "review_weights", request);
+        if(result && result->is_string())
+            throw SoftException(result->get_string());
+        
+        auto loaded = VIWeights::fromStr(glz::write_json(result.value()).value());
+        GlobalSettings::write([&](Configuration& config) {
+            for(const auto& key : selected)
+                accepted[key].get().copy_to(config.values);
+        });
+        
+        set_status(Status{.weights = std::make_shared<const VIWeights>(std::move(loaded))});
+        
+    }, &ptr->_network)).get();
+}
+
+void VINetwork::weights_moved(const std::map<std::string, std::string>& paths) {
+    py::schedule([&paths](){
+        auto ptr = instance();
+        const auto current = status();
+        if(auto it = current.weights ? paths.find(current.weights->path().str()) : paths.end();
+           it != paths.end())
+        {
+            py::run(module_name, "set_weights_path", it->second);
+            auto moved = std::make_shared<VIWeights>(*current.weights);
+            moved->_path = it->second;
+            std::lock_guard guard(ptr->_data_mutex);
+            ptr->_status.weights = std::move(moved);
+            ++ptr->_status.revision;
+        }
+    }).get();
 }
 
 std::future<void> VINetwork::probabilities(std::vector<cmn::Image::Ptr>&& images, callback_t&& callback) {
@@ -592,16 +746,12 @@ bool VINetwork::train(std::shared_ptr<TrainingData> data,
                 }
                 
                 //! decide whether to reload the network
-                if(is_in(load_results, TrainingMode::LoadWeights, TrainingMode::Apply)) {
-                    if(load_results == TrainingMode::Apply) {
-                        if(not VINetwork::status().weights.loaded()) {
-                            load_weights_internal(VIWeights{});
-                        }
-                        
-                    } else {
-                        load_weights_internal(VIWeights{});
-                    }
-                    
+                if(load_results == TrainingMode::Apply)
+                    refresh_settings();
+                if(load_results == TrainingMode::LoadWeights
+                   || (load_results == TrainingMode::Apply && not VINetwork::status().has_weights()))
+                {
+                    load_weights_internal({});
                 } else if(load_results == TrainingMode::Restart)
                     reinitialize_internal();
                 
@@ -627,29 +777,20 @@ bool VINetwork::train(std::shared_ptr<TrainingData> data,
                 //py::set_variable("save_weights_after", false, module_name);
                 //load_results != TrainingMode::Accumulate, module_name);
                 
-                Print("Pushing ", (joined_data.validation_images.size() + joined_data.training_images.size())," images (",FileSize((joined_data.validation_images.size() + joined_data.training_images.size()) * PSetting(individual_image_size).width * PSetting(individual_image_size).height * 4),") to python...");
+                auto current = settings();
+                current.normalization = data->normalized();
+                const auto image_size = network_image_size(current);
+                Print("Pushing ", (joined_data.validation_images.size() + joined_data.training_images.size())," images (",FileSize((joined_data.validation_images.size() + joined_data.training_images.size()) * image_size.width * image_size.height * 4),") to python...");
                 
                 uchar setting_max_epochs = int(READ_SETTING(gpu_max_epochs, uchar));
                 py::set_variable("max_epochs", uint64_t(gpu_max_epochs != 0 ? min(setting_max_epochs, gpu_max_epochs) : setting_max_epochs), module_name);
                 py::set_variable("min_iterations", long_t(READ_SETTING(gpu_min_iterations, uchar)), module_name);
-                py::set_variable("verbosity", int(READ_SETTING(gpu_verbosity, default_config::gpu_verbosity_t::Class).value()), module_name);
+                py::set_variable("verbosity", uint32_t(READ_SETTING(gpu_verbosity, default_config::gpu_verbosity_t::Class)), module_name);
                 
-                auto filename = network_path();
-                try {
-                    if(!filename.remove_filename().exists()) {
-                        if(filename.remove_filename().create_folder())
-                            Print("Created folder ",filename.remove_filename().str());
-                        else
-                            Print("Error creating folder for ",filename.str());
-                    }
-                } catch(...) {
-                    Print("Error creating folder for ",filename.str());
-                }
-                
-                py::set_variable("run_training",
-                                 load_results == TrainingMode::Restart
-                                 || load_results == TrainingMode::Continue
-                                 || load_results == TrainingMode::Accumulate, module_name);
+                const bool run_training = is_in(load_results, TrainingMode::Restart, TrainingMode::Continue, TrainingMode::Accumulate);
+                const auto filename = run_training ? prepare_output_path() : network_path();
+                py::set_variable("output_path", filename.str(), module_name);
+                py::set_variable("run_training", run_training, module_name);
                 py::set_variable("best_accuracy_worst_class", (float)best_accuracy_worst_class, module_name);
                 best_accuracy_worst_class = -1;
                 
@@ -658,8 +799,11 @@ bool VINetwork::train(std::shared_ptr<TrainingData> data,
                 }, module_name);
                 
                 try {
-                    _status.busy = true;
-                    auto json = py::run(module_name, "start_learning");
+                    {
+                        std::lock_guard guard(_data_mutex);
+                        _status.busy = true;
+                    }
+                    auto json = py::run(module_name, "start_learning", cvt2json(current));
                     VIWeights weights;
 
                     try {
@@ -680,11 +824,16 @@ bool VINetwork::train(std::shared_ptr<TrainingData> data,
                        && weights.uniqueness().value() > 0)
                     {
                         best_accuracy_worst_class = weights.uniqueness().value();
-                        //_status.weights = weights;
                     }
                     
-                    _status.weights._loaded = true;
-                    _status.busy = false;
+                    {
+                        std::lock_guard guard(_data_mutex);
+                        if(run_training && weights.valid()) {
+                            _status.weights = std::make_shared<const VIWeights>(std::move(weights));
+                            ++_status.revision;
+                        }
+                        _status.busy = false;
+                    }
                     
                     if(worst_accuracy_per_class && best_accuracy_worst_class > 0)
                         *worst_accuracy_per_class = best_accuracy_worst_class;
@@ -762,8 +911,12 @@ bool VINetwork::train(std::shared_ptr<TrainingData> data,
                         cmn::npz_save(ranges_path.str(), "images", images.data(), { ids.size(), (size_t)resolution.height, (size_t)resolution.width }, "a");
                     }
                     
-                } catch(const SoftExceptionImpl& e) {
-                    Print("Runtime error: ", e.what());
+                } catch(...) {
+                    std::lock_guard guard(_data_mutex);
+                    if(_status.busy) {
+                        _status.busy = false;
+                        ++_status.revision;
+                    }
                     throw;
                 }
                 
@@ -846,10 +999,7 @@ std::future<void> VINetwork::unload_weights() {
             Python::ModuleProxy m(module_name, nullptr);
             m.run("unload_weights");
             
-            VINetwork::set_status(Status{
-                .busy = false,
-                .weights = {}
-            });
+            VINetwork::set_status(Status{});
             
             unset_work_variables();
         })

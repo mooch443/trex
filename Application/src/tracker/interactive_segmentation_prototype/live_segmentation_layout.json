@@ -1,4 +1,13 @@
 {
+    "preview_settings": {
+        "gui_frame": {"type":"number","default":96}
+    },
+    "preview_variables": {
+        "frame": 96,
+        "frame_requested": 96,
+        "detect_annotations": [],
+        "data": []
+    },
     "defaults":{
         "vars":{
             "mouse_in_bowl": "{2bowl:{mouse}}"
@@ -122,7 +131,7 @@
 
         {
             "type": "each",
-            "var": "{annotations}",
+            "var": "{detect_annotations}",
             "do": {
                 "type":"collection",
                 "children":[
@@ -155,7 +164,7 @@
 
                     {
                         "type":"button",
-                        "action":"remove_annotation:{i.id}",
+                        "action":"remove_detect_annotation:{i.id}",
                         "text":"<sym>⮾</sym>",
                         "size":[18,18],
                         "origin":[1,0],
@@ -217,7 +226,9 @@
                 "color":[255,255,255] 
             },
             "list":{
-                "size":[300,100]
+                "size":[300,100],
+                "fill":[50,50,50,200],
+                "line":[200,200,200,200]
             }
         }
     ]

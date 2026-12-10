@@ -15,21 +15,34 @@ The following sections, however, address directly providing parameters using the
 
 	trex [...] -PARAMETER VALUE
 
-For example, in order to set the number of individuals to 5 and prefix all individuals names/files with "termite" instead of "fish", just change the values of ``track_max_individuals`` and ``individual_prefix`` when launching the application like so (we are also opening a file called "example.mp4" and use a specific settings file)::
+For example, in order to set the number of individuals to 5 and prefix all individual names/files with "termite" instead of the current default "id", change ``track_max_individuals`` and ``individual_prefix`` when launching the application like so (we are also opening a file called "example.mp4" and using a specific settings file)::
 
 	trex -i example.mp4 -s tmp.settings -track_max_individuals 5 -individual_prefix "termite"
 
-If you've never run the program before on that specific video file, it'll first convert the mp4 file to a pv file and save an ``example.settings`` file. Conversion might take a bit - especially if its a particularly long video. Next time, however, it will open any existing pv files in tracking mode directly - if you want to generate the pv file again, you'd have to add force the task to ``convert`` like this::
+In automatic mode, |trex| tracks the existing PV at the configured output path or converts the selected raw video if that PV is missing. Conversion can take a while for long videos. To request conversion explicitly, set the task to ``convert``::
 
 	trex -i example.mp4 [...] -task convert
 
-This will overwrite an existing ``example.pv`` (and ``example.settings``) file in that same folder.
+For a compatible partial PV with the same conversion-range start, this continues at the next source frame and updates the stored inclusive end rather than unconditionally overwriting the file. Use the configuration dialog's start-over/overwrite option when you intentionally need to replace the PV, such as after changing destructive detection settings.
 
 Most parameters (except system-variables) can be adjusted after loading a video. A full reference of them is at :doc:`parameters_trex`.
 
 .. NOTE::
 
 	There is the possibility of starting it directly using a desktop short-cut (or double-clicking the executable itself), but this requires either a manual compile or changes to your environment variables (see :ref:`run-by-clicking`) which are not officially supported at the moment. 
+
+.. _command-line-paths:
+
+Input and output paths
+----------------------
+
+``-i`` selects the input path. ``-d`` sets the output directory, and ``-p`` appends a subdirectory to it. Relative input paths and relative ``-d`` paths start in the directory from which you launched |trex|. For a single file input, the output directory defaults to that file's directory.
+
+For example, if you launch from ``/work`` and run::
+
+	trex -i rel/clip.mov -d /exports -p run
+
+Preview and Convert use ``/work/rel/clip.mov``. Track looks for ``/exports/run/clip.pv``, including when the raw movie is missing. If you select a PV directly with ``-i``, |trex| opens it at that path. The output options place settings, results and exports, and |trex| can recover the original movie for playback and reconversion.
 
 Basic principles & Good practices
 ---------------------------------
@@ -40,7 +53,7 @@ Basic principles & Good practices
 	
 Otherwise, if your problem cannot be solved by repeatedly mashing the same sequence of buttons (but with an increasingly stern expression on your face), please consider the list of things that happen frequently in (:doc:`faq`).
 
-Parameters are either changed directly as part of the command-line (using ``-PARAMETER VALUE``), in settings files or from within the graphical user interface (or magically). Settings files are called [VIDEONAME].settings, and located either in the same folder as the video, or in the output folder (``~/Videos`` by default, or set using the command-line option ``-d /folder/path``). These settings files are automatically loaded along with the video. Settings that were changed by command-line parameters can be saved by pressing ``menu -> save config``.
+Set parameters on the command line with ``-PARAMETER VALUE``, in a settings file, or in the GUI. By default, |trex| looks for ``[VIDEONAME].settings`` in the :ref:`configured output directory <command-line-paths>`, including its prefix. Use ``-s`` to select a specific settings file. To save settings you changed on the command line, choose **Menu → Save config**.
 
 Command-line parameters always override settings files.
 

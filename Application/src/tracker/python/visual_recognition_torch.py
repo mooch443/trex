@@ -5,7 +5,7 @@ This module provides:
 - Thread-backed prefetching for DataLoader iteration
 - Training loop with AMP, validation callback, and early stopping via a
   project-specific "uniqueness" metric
-- Checkpoint save/load helpers supporting both state_dict and TorchScript
+- Checkpoint save/load helpers supporting state_dict, torch.export and legacy TorchScript
 
 External callers generally pass images as NumPy arrays (HxWxC), while models
 internally consume NCHW tensors via a wrapper defined in
@@ -17,7 +17,9 @@ import gc
 import torch
 import json
 import os
+import tempfile
 import threading
+import traceback
 from queue import Queue
 
 # Third-party imports
@@ -25,13 +27,10 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torchvision import transforms
 from torch.utils.data import Dataset, DataLoader
-import torchmetrics
-from tqdm import tqdm
 from typing import Optional
 
-from trex_utils import UserCancelException, UserSkipException, save_pytorch_model_as_jit
+from trex_utils import UserCancelException, UserSkipException, resolve_model_name, save_pytorch_model_as_export
 
 # Local imports
 import os
@@ -48,9 +47,12 @@ except Exception:
         def choose_device(): return os.environ.get("TREX_DEFAULT_DEVICE", "cpu")
         @staticmethod
         def setting(_name, _default=None): return _default
+        @staticmethod
+        def tqdm(*args, **kwargs):
+            from tqdm import tqdm as _tqdm
+            return _tqdm(*args, **kwargs)
     TRex = _TRexStub()
 
-from visual_identification_network_torch import ModelFetcher
 import trex_utils
 from trex_utils import _first_shape, _as_batched_np, load_checkpoint_from_file, check_checkpoint_compatibility, ConfigurationError
 
@@ -90,11 +92,11 @@ def _dbg_model(name: str, model: nn.Module | None):
     except Exception as e:
         TRex.warn(f"[DBG] failed to inspect {name}: {e}")
 
-def save_model_files(model, output_path, accuracy, suffix='', epoch=None):
+def save_model_files(model, output_path, accuracy, suffix='', epoch=None, training_settings=None):
     """Persist the model in two forms and attach training metadata.
 
     - Writes `<output_path><suffix>_dict.pth`: Python checkpoint with `state_dict` and `metadata`.
-    - Writes `<output_path><suffix>_model.pth`: TorchScript export via `save_pytorch_model_as_jit`.
+    - Writes `<output_path><suffix>_model.pt2`: inference graph via `torch.export`.
 
     Metadata includes input_shape (W,H,C), num_classes, video_name, epoch,
     uniqueness (float), and model_type.
@@ -103,29 +105,38 @@ def save_model_files(model, output_path, accuracy, suffix='', epoch=None):
         'model': None,
         'state_dict': None,
         'metadata': {
+            **(training_settings or {}),
             'input_shape': (image_width, image_height, image_channels),
             'num_classes': len(classes),
             'video_name': TRex.setting("source"),
             'epoch': epoch,
             'uniqueness': accuracy,
-            'model_type': str(network_version),
+            'model_type': resolve_model_name(str(network_version)),
         }
     }
-    TRex.log(f"# [saving] saving model state dict to {output_path+suffix}_dict.pth")
-    try:
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(output_path) or ".") as directory:
+        checkpoint_path = os.path.join(directory, "weights.pth")
+        export_path = os.path.join(directory, "model.pt2")
+        TRex.log(f"# [saving] saving model state dict to {output_path+suffix}_dict.pth")
         checkpoint['state_dict'] = model.state_dict()
-        torch.save(checkpoint, output_path+suffix+"_dict.pth")
-    except Exception as e:
-        TRex.warn("Error saving model: " + str(e))
+        torch.save(checkpoint, checkpoint_path)
 
-    TRex.log(f"# [saving] saving complete model to {output_path+suffix}_model.pth")
-    try:
-        #checkpoint['model'] = model
-        #checkpoint['state_dict'] = model.state_dict()
-        # save as a jit model
-        save_pytorch_model_as_jit(model, output_path+suffix+"_model.pth", checkpoint['metadata'])
-    except Exception as e:
-        TRex.warn("Error saving complete model: " + str(e))
+        TRex.log(f"# [saving] saving complete model to {output_path+suffix}_model.pt2")
+        try:
+            save_pytorch_model_as_export(model, export_path, checkpoint['metadata'])
+        except Exception as e:
+            TRex.warn("Error saving complete model: " + str(e))
+            export_path = None
+
+        # No older graph may take precedence over the newly saved weights.
+        for model_suffix in ("_model.pt2", "_model.pth"):
+            try:
+                os.remove(output_path + suffix + model_suffix)
+            except FileNotFoundError:
+                pass
+        os.replace(checkpoint_path, output_path + suffix + "_dict.pth")
+        if export_path is not None:
+            os.replace(export_path, output_path + suffix + "_model.pt2")
         
     TRex.log("# [saving] saved states to "+output_path+suffix+" with accuracy of "+str(accuracy))
 
@@ -161,7 +172,7 @@ class TRexImageDataset(Dataset):
     - Accepts X as np.ndarray (N,H,W,C) or list of HxWxC ndarrays
     - Applies transforms on CHW float in [0,1], then converts back to NHWC [0,255]
     """
-    def __init__(self, X, Y, transform: transforms.Compose | None = None, device = None):
+    def __init__(self, X, Y, transform: "transforms.Compose | None" = None, device = None):
         self.X = X
         self.Y = Y if isinstance(Y, np.ndarray) else np.asarray(Y, dtype=np.int64)
         self.transform = transform
@@ -488,7 +499,7 @@ class ValidationCallback:
         description = f"[TRAIN] {description}"
 
         if print_out:
-            TRex.log(f"{description} {str(logs)}")
+            TRex.log(f"{description} {str(logs)}", strip_markup=True)
 
     def evaluate(self, epoch, save=True, logs={}):
         """Evaluate on the validation split, update metrics/history, and maybe save.
@@ -562,7 +573,8 @@ class ValidationCallback:
             global output_path
             self.best_result["weights"] = model.state_dict()
             try:
-                save_model_files(model=model, output_path=output_path, accuracy=unique, suffix=f"_progress", epoch=epoch)
+                save_model_files(model=model, output_path=output_path, accuracy=unique, suffix="_progress", epoch=epoch,
+                                 training_settings=self.settings["training_settings"])
             except Exception as e:
                 TRex.warn(str(e))
         else:
@@ -688,17 +700,23 @@ class ValidationCallback:
         #TRex.log(f"Epoch: {epoch}: {self.batches} / {self.settings['per_epoch']}")
         update_work_percent(epoch / self.epochs)
 
-def get_default_network():
+def network_inputs():
+    return image_width, image_height, image_channels, classes
+
+
+def get_default_network(*, initialize_dino=True, for_checkpoint=False, version=None, inputs=None):
     """Instantiate and return the selected model via ModelFetcher on the active device."""
-    global image_channels
-    global image_width, image_height, classes, learning_rate, network_version
+    from visual_identification_network_torch import ModelFetcher
 
     # if no device is specified, use cuda if available, otherwise use mps/cpu
     device = TRex.choose_device()
     assert device is not None, "No device specified"
 
-    loaded_model = ModelFetcher().get_model(network_version, len(classes), image_channels, image_width, image_height, device=device)
-    TRex.log(f"Reinitialized network with an empty network version {network_version} @ {image_channels}.")
+    version = version or network_version
+    width, height, channels, identities = inputs or network_inputs()
+    loaded_model = ModelFetcher().get_model(version, len(identities), channels, width, height,
+                                           device=device, initialize_dino=initialize_dino, for_checkpoint=for_checkpoint)
+    TRex.log(f"Initialized recognition network {version} with {channels} input channels.")
     TRex.log(f"Trainable parameters: {sum(p.numel() for p in loaded_model.parameters() if p.requires_grad)}")
     TRex.log(f"Device: {device}")
 
@@ -717,7 +735,7 @@ def get_loaded_weights():
     return loaded_weights.to_string()
 
 
-def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint):
+def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint, *, strict=False, inputs=None):
     """
     Applies weights from the checkpoint to the given target_model,
     checking compatibility based on metadata if available.
@@ -729,21 +747,27 @@ def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint):
     Compatibility is verified against the current training configuration
     (image size, channels, classes) using checkpoint metadata when available.
     """
-    global image_width, image_height, image_channels, classes
-
+    inputs = inputs or network_inputs()
     state_dict = None
+    version = network_version
 
     if isinstance(checkpoint, dict):
         if "metadata" in checkpoint:
             metadata = checkpoint["metadata"]
+            strict = strict or bool(metadata and metadata.get("model_type") == "vit_s8_dino")
             check_checkpoint_compatibility(
-                image_width=image_width,
-                image_height=image_height,
-                image_channels=image_channels,
-                classes=classes,
+                *inputs,
                 metadata=metadata,
                 context="target model"
             )
+            saved_type = resolve_model_name(metadata.get("model_type") or None) if metadata else None
+            if target_model is None and saved_type:
+                version = saved_type
+            elif (strict or network_version == "vit_s8_dino") and saved_type not in (None, resolve_model_name(str(network_version))):
+                raise ConfigurationError(
+                    f"Cannot load model {metadata['model_type']} with architecture {network_version}. "
+                    "Select the matching visual_identification_version."
+                )
         # Prefer an explicit state_dict over a serialized model
         if "state_dict" in checkpoint and checkpoint["state_dict"] is not None:
             TRex.log("The checkpoint has a state_dict...")
@@ -762,10 +786,10 @@ def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint):
 
     try:
         if target_model is None:
-            target_model = get_default_network()
+            target_model = get_default_network(for_checkpoint=True, version=version, inputs=inputs)
         
-        # Load in relaxed mode to tolerate BN↔GN or minor head changes
-        missing, unexpected = target_model.load_state_dict(state_dict, strict=False)
+        # Training requires matching weights; legacy inference accepts partial state dictionaries.
+        missing, unexpected = target_model.load_state_dict(state_dict, strict=strict or version == "vit_s8_dino")
         if missing or unexpected:
             TRex.warn(f"load_state_dict(strict=False): missing={missing}, unexpected={unexpected}")
         TRex.log("Checkpoint weights applied successfully to target model.")
@@ -773,59 +797,55 @@ def apply_checkpoint_to_model(target_model: torch.nn.Module, checkpoint):
     except Exception as e:
         raise Exception("Failed to load state dict into target model: " + str(e))
 
-def load_model_from_file(file_path: str, device: str, new_model: torch.nn.Module = None) -> tuple[torch.nn.Module, dict]:
-    """Load a checkpoint and return a trainable model when possible.
+def load_model_from_file(file_path: str, device: str, new_model: torch.nn.Module = None, *, for_training=False, inputs=None) -> tuple[torch.nn.Module, dict]:
+    """Use the saved graph for inference, or reconstruct a model for training.
 
-    Preferred path: instantiate the current-code model and apply the checkpoint's
-    `state_dict` (after compatibility checks). Fallback: use a serialized model
-    from the checkpoint or sibling `*_model.pth` (may be inference-only).
+    Weights-only checkpoints require the Python architecture even for inference.
+    Training reconstruction failures are reported instead of returning an inference graph.
 
     Returns: (model, checkpoint_dict).
     """
-    global image_width, image_height, image_channels, classes
-
     cp = load_checkpoint_from_file(file_path, device=device)
 
-    # Preferred path: apply state_dict into a fresh model (trainable)
+    metadata = (cp.get("metadata") or {}) if isinstance(cp, dict) else {}
+    if inputs and "input_shape" in metadata:
+        inputs = (*metadata["input_shape"][:2], *inputs[2:])
+    inputs = inputs or network_inputs()
+    model_type = metadata.get("model_type")
+    if model_type and model_type not in TRex.visual_identification_versions:
+        raise ConfigurationError(f"Unknown visual identification model_type: {model_type}.")
+    type_label = f" ({model_type})" if model_type else ""
+
+    if not for_training and isinstance(cp, dict) and cp.get("model") is not None:
+        check_checkpoint_compatibility(
+            *inputs,
+            cp.get("metadata"), context="inference model" + type_label
+        )
+        TRex.log("Using saved model directly for inference.")
+        return cp["model"].to(device).eval(), cp
+
     try:
-        if new_model is None:
-            TRex.log("Instantiating new model...")
-            new_model = get_default_network()
-        TRex.log("Applying checkpoint weights to new model (state_dict-first)...")
-        new_model = apply_checkpoint_to_model(new_model, cp)
-        TRex.log("Loaded model from checkpoint state dict.")
+        new_model = apply_checkpoint_to_model(new_model, cp, strict=for_training, inputs=inputs)
         return new_model, cp
-    except ConfigurationError as e:
-        TRex.warn("Compatibility check failed for state_dict path: " + str(e))
     except Exception as e:
-        TRex.warn("State_dict application failed: " + str(e))
+        raise RuntimeError(f"Cannot reconstruct model{type_label} from checkpoint state dict: {e}") from e
 
-    # Fallback path: use serialized model if available
-    ts_cp = None
-    if isinstance(cp, dict) and cp.get("model", None) is not None:
-        ts_cp = cp
-    else:
-        # Try sibling "*_model.pth" path if provided file was weights-only
-        try:
-            if file_path.endswith(".pth") and not file_path.endswith("_model.pth"):
-                ts_path = file_path[:-4] + "_model.pth"
-                TRex.log(f"Trying serialized-model fallback from {ts_path}...")
-                ts_cp = load_checkpoint_from_file(ts_path, device=device)
-        except Exception as e2:
-            TRex.warn("Serialized-model fallback load failed: " + str(e2))
+def refresh_settings(settings):
+    """Update idle VI inputs and release weights incompatible with the crop or architecture."""
+    global image_width, image_height, network_version
+    width, height = int(settings["width"]), int(settings["height"])
+    version = settings["model_version"]
+    if loaded_weights is not None:
+        metadata = (loaded_checkpoint or {}).get("metadata") or {}
+        saved = metadata.get("input_shape") or (image_width, image_height)
+        saved_version = metadata.get("model_type") or network_version
+        if (tuple(saved[:2]) != (width, height)
+                or resolve_model_name(saved_version) != resolve_model_name(version)):
+            unload_weights()
+    image_width, image_height = width, height
+    network_version = version
+    return loaded_weights is not None
 
-    if isinstance(ts_cp, dict) and ts_cp.get("model", None) is not None:
-        ts_model = ts_cp["model"]
-        try:
-            # Ensure correct device; jit.load already mapped via device, but `.to` is safe.
-            ts_model = ts_model.to(device)
-        except Exception:
-            pass
-        TRex.warn("Using serialized model fallback (may be untrainable).")
-        return ts_model, ts_cp
-
-    # No viable fallback
-    raise Exception("Failed to load model: state_dict path failed and no serialized-model fallback available.")
 
 def unload_weights():
     """Clear the current model/weights and free caches."""
@@ -838,148 +858,148 @@ def unload_weights():
 
     clear_caches()
 
-def load_weights(path: Optional[str] = None) -> str:
+def checkpoint_paths(path):
+    """Prefer the exported graph, legacy TorchScript graph, then the weights-only checkpoint.
+    An explicit *_dict.pth path also prefers its sibling graph when available.
     """
-    Load weights with a simple ordered fallback:
-      1) <base>_dict.pth (preferred weights-only)
-      2) <base>.pth (legacy weights-only)
-      3) <base>_model.pth (serialized full model)
-    Tries to apply state_dict to a fresh Python model; otherwise adopts the serialized model.
-    """
-    global output_path, model, loaded_checkpoint, loaded_weights
+    if path.endswith("_dict.pth"):
+        base = path[:-9]
+        return [base + "_model.pt2", base + "_model.pth", path]
+    if path.endswith((".pth", ".pt2", ".pt")):
+        return [path]
+    return [path + suffix for suffix in ("_model.pt2", "_model.pth", "_dict.pth", ".pth")]
 
-    if path is None:
-        path = output_path
 
-    model = None
-    loaded_checkpoint = None
-    loaded_weights = None
+def read_weights(paths, *, inputs=None):
+    """Read the first usable candidate without changing the active model."""
     device = TRex.choose_device()
-
-    # Build candidate list
-    candidates: list[str]
-    if path.endswith(".pth"):
-        candidates = [path]
-    else:
-        candidates = [path + "_dict.pth", path + ".pth", path + "_model.pth"]
-
-    chosen_cp = None
-    chosen_path = None
-    last_error = None
-
-    for cand in candidates:
+    first_error = None
+    for path in paths:
+        TRex.log(f"Checking candidate file {path}...")
+        if not os.path.isfile(path):
+            TRex.log(f"\t- Checkpoint file not found at {path}")
+            continue
         try:
-            cp = load_checkpoint_from_file(cand, device=device)
-        except Exception as e:
-            TRex.log(f"Failed to load from {cand}: {e}")
-            last_error = e
+            candidate, checkpoint = load_model_from_file(path, device=device, inputs=inputs)
+            weights = weights_from_checkpoint(path, checkpoint)
+        except Exception as error:
+            TRex.log(f"Failed to load from {path}: {error}")
+            if first_error is None:
+                first_error = (path, error)
             continue
 
-        # Try state_dict application first
+        TRex.log(f"\t+ Selected checkpoint {path}")
+        return candidate, checkpoint, weights
+
+    if first_error:
+        path, error = first_error
+        raise RuntimeError(f"Cannot load {path}: {error}") from error
+    return None
+
+
+def setting_text(value):
+    print("setting_text called with value:", value)
+    return value if isinstance(value, str) else json.dumps(value, allow_nan=False)
+
+
+def weights_from_checkpoint(path, checkpoint):
+    metadata = checkpoint.get("metadata") or {}
+    modified = metadata.get("modified")
+    if modified is None:
         try:
-            model_candidate = apply_checkpoint_to_model(model, cp)
-            model = model_candidate
-            chosen_cp = cp
-            chosen_path = cand
-            break
-        except Exception as e_apply:
-            TRex.warn(f"State_dict application failed for {cand}: {e_apply}")
-            # If cp has a serialized model, adopt it as inference-only fallback
-            if isinstance(cp, dict) and cp.get("model", None) is not None:
-                try:
-                    model = cp["model"].to(device)
-                except Exception:
-                    model = cp["model"]
-                chosen_cp = cp
-                chosen_path = cand
-                TRex.warn("Using serialized model (inference-only).")
-                break
-            # else continue to next candidate
-
-    if chosen_cp is None or chosen_path is None or model is None:
-        raise Exception(f"No usable checkpoint found. Last error: {last_error}")
-
-    metadata = chosen_cp.get("metadata", None) if isinstance(chosen_cp, dict) else None
-
-    # Determine modified time
-    try:
-        modified = metadata.get("modified") if (metadata and "modified" in metadata) else int(os.path.getmtime(chosen_path))
-    except Exception:
-        modified = None
-
-    loaded_checkpoint = chosen_cp
-    loaded_weights = TRex.VIWeights(
-        path=chosen_path,
-        uniqueness=metadata["uniqueness"] if metadata is not None and "uniqueness" in metadata else None,
-        status="FINISHED",
-        modified=modified,
-        loaded=True,
-        resolution=TRex.DetectResolution(metadata["input_shape"][:2]) if metadata is not None and "input_shape" in metadata else None,
-        classes=metadata["num_classes"] if metadata is not None and "num_classes" in metadata else None
+            # get modified time as a unix timestamp
+            modified = int(os.path.getmtime(path))
+            TRex.log(f"\t+ Got modified time from file: {modified}")
+        except OSError as e:
+            TRex.warn(f"\t- Failed to get modified time for {path}: {str(e)}")
+    shape = metadata.get("input_shape")
+    training_settings = ("individual_image_size", "individual_image_scale", "individual_image_normalization", "midline_invert", "track_threshold")
+    return TRex.VIWeights(
+        path=path, model_type=metadata.get("model_type") or "", uniqueness=metadata.get("uniqueness"),
+        status="FINISHED", modified=modified, loaded=False,
+        resolution=TRex.DetectResolution(shape[:2]) if shape else None, classes=metadata.get("num_classes"),
+        training_settings={key: setting_text(metadata[key]) for key in training_settings if key in metadata},
     )
 
+
+def activate_weights(candidate):
+    global model, loaded_checkpoint, loaded_weights, network_version
+    model, loaded_checkpoint, loaded_weights = candidate
+    loaded_weights.loaded = True
+    metadata = loaded_checkpoint.get("metadata") or {}
+    if metadata.get("model_type"):
+        network_version = metadata["model_type"]
     return loaded_weights.to_string()
 
 
+def load_weights(path: Optional[str] = None) -> str:
+    global model, loaded_checkpoint, loaded_weights
+    model = loaded_checkpoint = loaded_weights = None
+    path = output_path if path is None else path
+    candidate = read_weights(checkpoint_paths(path))
+    if candidate is None:
+        raise RuntimeError(f"No checkpoint found for {path}.")
+    return activate_weights(candidate)
+
+
+def model_setting_changes(current, metadata):
+    """Compare only recorded settings. A missing scale and an explicitly null scale have different meanings."""
+    saved = dict(metadata)
+    if "input_shape" in metadata and "individual_image_size" not in saved:
+        print("metadata has inut shape", metadata["input_shape"][:2])
+        saved["individual_image_size"] = list([int(x) for x in metadata["input_shape"][:2]])
+    version = metadata.get("model_type")
+    if version and resolve_model_name(version) != resolve_model_name(current["visual_identification_version"]):
+        saved["visual_identification_version"] = version
+
+    return {key: setting_text(value) for key, value in current.items()
+            if key in saved and value != saved[key]}
+
+
+def review_weights(request):
+    """Inspect weights at their saved resolution. On confirmation, load exactly the reviewed file."""
+    global image_width, image_height, image_channels, classes
+    try:
+        path = request["path"]
+        current = request["current"]
+        expected = request.get("expected")
+        width, height = map(int, current["individual_image_size"])
+        inputs = width, height, int(request["channels"]), range(int(request["num_classes"]))
+        paths = checkpoint_paths(path) if expected is None else [path]
+        candidate = read_weights(paths, inputs=inputs)
+        if candidate is None:
+            if expected is None:
+                return json.dumps(None)
+            raise RuntimeError(f"No checkpoint found for {path}.")
+        _, checkpoint, weights = candidate
+        metadata = checkpoint.get("metadata") or {}
+        review = {"weights": weights.to_json(), "changes": model_setting_changes(current, metadata)}
+        if expected is None:
+            return review
+        if review != expected:
+            raise ConfigurationError("The model or recording settings changed during review. Open Load VI again.")
+        image_width, image_height = metadata.get("input_shape", inputs)[:2]
+        image_channels, classes = inputs[2], list(inputs[3])
+        return activate_weights(candidate)
+    except Exception as error:
+        # Keep the active Python module available when a candidate fails inspection or loading.
+        traceback.print_exc()
+        return json.dumps(str(error))
+
+
 def find_available_weights(path: str = None) -> str:
-    """List sibling weight files for a base path and return a JSON array of serialized TRex.VIWeights strings.
+    """Return the first usable checkpoint, or the first existing file's load error."""
+    path = output_path if path is None else path
+    try:
+        candidate = read_weights(checkpoint_paths(path))
+    except RuntimeError as error:
+        traceback.print_exc()
+        return json.dumps(str(error))
+    return candidate[2].to_string() if candidate else json.dumps(None)
 
-    Recognized (priority order): `<path>_dict.pth`, `<path>_model.pth`, `<path>.pth`.
-    Each array element is itself a JSON string; the `loaded` field is true for the currently loaded path.
-    Returns "[]" if nothing valid is found.
-    """
-    global output_path
-    device = TRex.choose_device()
-
-    if path is None:
-        path = output_path
-
-    # check the extension of this file and see whether it is a .pth file
-    if path.endswith(".pth"):
-        candidate_files = [path]
-    else:
-        candidate_files = [
-            path + "_dict.pth",
-            path + "_model.pth",
-            path + ".pth"
-        ]
-    
-    serialized_weights = []
-    
-    for file_path in candidate_files:
-        # Only process files that match the allowed regex.
-        #if not allowed_pattern.match(os.path.basename(file_path)):
-        #    continue
-        TRex.log(f"Checking candidate file {file_path}...")
-        
-        try:
-            cp = load_checkpoint_from_file(file_path, device=device)
-            #TRex.log(f"\t+ Loaded checkpoint.")
-        except Exception as e:
-            TRex.warn(f"\t- Failed to load model from {file_path}: {str(e)}")
-            continue
-
-        metadata = cp.get("metadata", None)
-        modified = None
-        try:
-            # get modified time as a unix timestamp
-            modified = int(os.path.getmtime(file_path))
-            TRex.log(f"\t+ Got modified time from file: {modified}")
-        except Exception as e:
-            TRex.warn(f"\t- Failed to get modified time for {file_path}: {str(e)}")
-
-        serialized_weights.append(TRex.VIWeights(
-            path=file_path,
-            uniqueness=metadata["uniqueness"] if metadata is not None and "uniqueness" in metadata else None,
-            status="FINISHED",
-            modified=modified,
-            loaded=loaded_weights.path.str() == file_path if loaded_weights is not None else False,
-            resolution=TRex.DetectResolution(metadata["input_shape"][:2]) if metadata is not None and "input_shape" in metadata else None,
-            classes=metadata["num_classes"] if metadata is not None and "num_classes" in metadata else None
-        ).to_json())
-
-    TRex.log(f"Found {len(serialized_weights)} available weights: {serialized_weights}")
-    return json.dumps(serialized_weights)
+def set_weights_path(path: str):
+    """Keep the loaded checkpoint's location current after its file is moved."""
+    loaded_weights.path = TRex.Path(path)
 
 def predict():
     """Predict class probabilities for global `images` and pass to `receive`.
@@ -1040,6 +1060,8 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
     CrossEntropy over logits; periodically evaluates on `val_loader`; reports
     progress via `callback` and respects its early-stopping signal.
     """
+    import torchmetrics
+
     global get_abort_training
     num_classes = len(settings["classes"])
 
@@ -1095,7 +1117,7 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
         # Wrap DataLoader with ThreadedLoader to prefetch in background
         it_loader = ThreadedLoader(train_loader, max_prefetch=int(os.environ.get("TREX_PREFETCH", "2")))
         
-        for batch, (inputs, targets) in tqdm(enumerate(it_loader), total=len(it_loader)):
+        for batch, (inputs, targets) in TRex.tqdm(enumerate(it_loader), total=len(it_loader)):
             #inputs = transform(inputs.permute(0, 3, 1, 2) / 255).permute(0, 2, 3, 1) * 255
             assert isinstance(inputs, torch.Tensor), f"Expected inputs to be a torch.Tensor, got {type(inputs)}"
             assert isinstance(targets, torch.Tensor), f"Expected targets to be a torch.Tensor, got {type(targets)}"
@@ -1282,7 +1304,7 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
     clear_caches()
     
 
-def start_learning():
+def start_learning(training_settings=None):
     """Prepare datasets/loaders, configure augmentation/scheduler, and run training or evaluation.
 
     Uses globals (X/Y/X_val/Y_val, classes, image size, etc.), optionally saves
@@ -1293,10 +1315,26 @@ def start_learning():
     global best_accuracy_worst_class, max_epochs, image_width, image_height, update_work_percent
     global output_path, classes, learning_rate, accumulation_step, global_tracklet, verbosity
     global batch_size, X_val, Y_val, X, Y, run_training, do_save_training_images, min_iterations
-    global get_abort_training, model, train, network_version, loaded_checkpoint, loaded_weights
+    global get_abort_training, model, train, network_version
+
+    assert training_settings is None or isinstance(training_settings, dict), "training_settings must be a dict or None"
+
+    if not run_training and loaded_weights is not None and len(X) == 0 and len(X_val) == 0:
+        check_checkpoint_compatibility(image_width, image_height, image_channels, classes,
+                                       (loaded_checkpoint or {}).get("metadata"), context="loaded model")
+        if update_work_percent is not None:
+            update_work_percent(1.0)
+        X = Y = X_val = Y_val = None
+        return loaded_weights.to_string()
 
     device = TRex.choose_device()
     assert device is not None
+
+    if run_training and loaded_checkpoint is not None:
+        try:
+            model = apply_checkpoint_to_model(None, loaded_checkpoint, strict=True)
+        except Exception as e:
+            raise RuntimeError("Cannot continue training from this checkpoint: " + str(e)) from e
 
     move_range = min(0.05, 2 / min(image_width, image_height))
     TRex.log("setting move_range as " + str(move_range))
@@ -1305,6 +1343,7 @@ def start_learning():
     abort_with_error = False
 
     settings = {
+        "training_settings": training_settings or {},
         "epochs": max_epochs,
         "batch_size": batch_size,
         "move_range": move_range,
@@ -1323,18 +1362,21 @@ def start_learning():
     }
 
     # Data augmentation setup
-    transform = transforms.Compose([
-        #transforms.RandomRotation(degrees=5),
-        transforms.RandomAffine(degrees=5, translate=(move_range, move_range)),
-        transforms.ColorJitter(brightness=(0.85, 1.15),
-                                contrast=(0.85, 1.15),
-                                saturation=(0.85, 1.15),
-                                hue=(-0.05, 0.05),
-                               ),
-        #transforms.RandomHorizontalFlip(),
-        #transforms.RandomVerticalFlip(),
-        #transforms.RandomResizedCrop((image_height, image_width), scale=(0.95, 1.05)),
-    ])
+    transform = None
+    if run_training:
+        from torchvision import transforms
+        transform = transforms.Compose([
+            #transforms.RandomRotation(degrees=5),
+            transforms.RandomAffine(degrees=5, translate=(move_range, move_range)),
+            transforms.ColorJitter(brightness=(0.85, 1.15),
+                                    contrast=(0.85, 1.15),
+                                    saturation=(0.85, 1.15),
+                                    hue=(-0.05, 0.05),
+                                   ),
+            #transforms.RandomHorizontalFlip(),
+            #transforms.RandomVerticalFlip(),
+            #transforms.RandomResizedCrop((image_height, image_width), scale=(0.95, 1.05)),
+        ])
 
     # Expect a list of per-image ndarrays (HxWxC)
     assert isinstance(X, list)
@@ -1417,12 +1459,16 @@ def start_learning():
 
     assert model is not None, "Model is not initialized."
 
-    criterion = nn.CrossEntropyLoss()
-    optimizer = optim.Adam(model.parameters(), lr=learning_rate)
-    #optimizer = optim.SGD(model.parameters(), lr=0.001, momentum=0.9)
+    if run_training:
+        criterion = nn.CrossEntropyLoss()
+        if network_version == "vit_s8_dino":
+            optimizer = optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.05)
+        else:
+            optimizer = optim.Adam(model.parameters(), lr=learning_rate)
+        #optimizer = optim.SGD(model.parameters(), lr=0.001, momentum=0.9)
 
-    #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.1, verbose=True)
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.1, patience=5)
+        #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.1, verbose=True)
+        scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode='min', factor=0.1, patience=5)
 
     mi = 0
     for i, c in zip(np.arange(len(classes)), classes):
@@ -1430,7 +1476,7 @@ def start_learning():
         mi = max(mi, int(np.sum(Y_train == c)))
 
     # Use DataLoader length (number of batches) for progress accounting
-    per_epoch = int(len(X_train) / batch_size + 0.5)
+    per_epoch = len(train_loader)
     settings["per_epoch"] = per_epoch
     TRex.log(str(settings))
 
@@ -1491,24 +1537,16 @@ def start_learning():
 
             # load best results from the current run
             try:
-                # Prefer new _dict.pth name; fall back to legacy .pth
+                # Prefer the weights dictionary and fall back to the legacy progress checkpoint.
+                path = output_path + "_progress_dict.pth"
                 try:
-                    TRex.log(f"Loading weights from {output_path+'_progress_dict.pth'} in step {accumulation_step}")
-                    model, cp = load_model_from_file(output_path+'_progress_dict.pth', device=device, new_model = model)
+                    TRex.log(f"Loading weights from {path} in step {accumulation_step}")
+                    model, _ = load_model_from_file(path, device=device, new_model=model, for_training=True)
                 except Exception as e_load_new:
                     TRex.warn(f"Failed to load _progress_dict.pth: {e_load_new}; trying legacy _progress.pth")
-                    TRex.log(f"Loading weights from {output_path+'_progress.pth'} in step {accumulation_step}")
-                    model, cp = load_model_from_file(output_path+'_progress.pth', device=device, new_model = model)
-                loaded_checkpoint = cp
-                loaded_weights = TRex.VIWeights(
-                    path = output_path+'_progress_dict.pth' if os.path.exists(output_path+'_progress_dict.pth') else output_path+'_progress.pth',
-                    uniqueness = cp["metadata"]["uniqueness"] if "uniqueness" in cp["metadata"] else None,
-                    status = "FINISHED",
-                    modified = cp["metadata"]["modified"] if "modified" in cp["metadata"] else None,
-                    loaded = True,
-                    resolution = TRex.DetectResolution(cp["metadata"]["input_shape"][:2]) if "input_shape" in cp["metadata"] else None,
-                    classes = cp["metadata"]["num_classes"] if "num_classes" in cp["metadata"] else None
-                )
+                    path = output_path + "_progress.pth"
+                    TRex.log(f"Loading weights from {path} in step {accumulation_step}")
+                    model, _ = load_model_from_file(path, device=device, new_model=model, for_training=True)
                 #apply_checkpoint_to_model(model, checkpoint)
             except Exception as e:
                 TRex.warn(str(e))
@@ -1529,6 +1567,8 @@ def start_learning():
                     TRex.log(f"Best uniqueness of step {accumulation_step}: {best_accuracy_worst_class}")
             except:
                 TRex.warn("loading weights failed")
+
+            load_weights(output_path + "_progress")
 
         elif settings["accumulation_step"] == -2:
             TRex.warn("could not improve upon previous steps.")

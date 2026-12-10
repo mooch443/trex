@@ -6,8 +6,14 @@ useMat_t& TileImage::resized_image() {
     return resized;
 }
 
-void TileImage::move_back(Image::Ptr&& ptr) {
-    buffers::TileBuffers::get().move_back(std::move(ptr));
+track::detect::YoloImage::~YoloImage() {
+    if(image) {
+        try {
+            buffers::TileBuffers::get().move_back(std::move(image));
+        } catch(...) {
+            // The image is freed if the pool cannot take it back.
+        }
+    }
 }
 
 TileImage::~TileImage() {
@@ -18,6 +24,21 @@ TileImage::~TileImage() {
             promise->set_exception(std::current_exception());
         }
     }
+}
+
+std::future<SegmentationData> TileImage::enqueue(PipelineManager<TileImage>& manager) && {
+    assert(not promise);
+    promise = std::make_unique<std::promise<SegmentationData>>();
+    auto future = promise->get_future();
+    try {
+        if(manager.enqueue(std::move(*this)))
+            return future;
+    } catch(...) {
+        promise.reset();
+        throw;
+    }
+    promise.reset();
+    return {};
 }
 
 std::pair<Size2, Size2> compute_tiling_dimensions(
@@ -105,16 +126,23 @@ std::vector<int> TileImage::compute_offsets(int extent, int tile_extent, int str
     return offsets;
 }
 
-std::vector<Bounds> TileImage::scaled_tile_bounds() const {
-    const Vec2 scale = original_size.div(source_size);
-    std::vector<Bounds> result;
-    result.reserve(_offsets.size());
-    for(auto& p : _offsets)
-        result.push_back(Bounds(p.x, p.y, tile_size.width, tile_size.height).mul(scale));
+std::vector<track::TileGeometry> TileImage::tile_geometries() const {
+    std::vector<track::TileGeometry> result;
+    result.reserve(images.size());
+    for(const auto& tile : images)
+        result.push_back(tile.geometry);
     return result;
 }
 
-std::vector<Bounds> compute_tile_bounds(
+std::vector<track::SourceCoord> TileImage::tile_origins() const {
+    std::vector<track::SourceCoord> result;
+    result.reserve(images.size());
+    for(const auto& tile : images)
+        result.emplace_back(tile.geometry.source_region.pos());
+    return result;
+}
+
+std::vector<track::SourceRect> compute_tile_bounds(
     Size2 video_size,
     Size2 detector_size,
     uint16_t detect_tile_target_width,
@@ -129,7 +157,7 @@ std::vector<Bounds> compute_tile_bounds(
         return {};
 
     // tile_size is the per-tile detector resolution; new_size is an internal
-    // square grid used only for aspect-ratio math — it is NOT the actual frame
+    // square grid used only for aspect-ratio math; it is NOT the actual frame
     // size.  TileImage always splits the source frame directly
     // (source.cols x source.rows == video_size in the prediction path), so
     // offsets must be computed against video_size, not new_size.
@@ -144,20 +172,28 @@ std::vector<Bounds> compute_tile_bounds(
     const auto x_offsets = TileImage::compute_offsets(video_size.width,  tile_size.width,  stride_x);
     const auto y_offsets = TileImage::compute_offsets(video_size.height, tile_size.height, stride_y);
 
-    std::vector<Bounds> tiles;
+    std::vector<track::SourceRect> tiles;
     tiles.reserve(x_offsets.size() * y_offsets.size());
-    for(int y : y_offsets)
-        for(int x : x_offsets)
-            tiles.push_back(Bounds(x, y, tile_size.width, tile_size.height));
+    const Bounds source_bounds(0, 0, video_size.width, video_size.height);
+    for(int y : y_offsets) {
+        for(int x : x_offsets) {
+            Bounds tile_bounds(x, y, tile_size.width, tile_size.height);
+            tile_bounds.restrict_to(source_bounds);
+            tiles.push_back(track::SourceRect(tile_bounds));
+        }
+    }
     return tiles;
 }
 
-TileImage::TileImage(const useMat_t& source, Image::Ptr&& original, Size2 tile_size, Size2 original_size, float overlap_ratio)
+TileImage::TileImage(const useMat_t& prepared, Image::Ptr&& source, Size2 tile_size, Size2 source_size, float overlap_ratio)
     : tile_size(tile_size),
-    source_size(source.cols, source.rows),
-    original_size(original_size)
+    source_size(source_size),
+    prepared_size(prepared.cols, prepared.rows)
 {
-    data.image = std::move(original);
+    data.image = std::move(source);
+    const uint32_t orig_id = data.image && data.image->index() >= 0
+        ? static_cast<uint32_t>(data.image->index())
+        : 0u;
 
     const float clamped_overlap = std::clamp(overlap_ratio, 0.f, 0.95f);
     const auto compute_stride = [](int tile_extent, float overlap) {
@@ -169,41 +205,51 @@ TileImage::TileImage(const useMat_t& source, Image::Ptr&& original, Size2 tile_s
     const int stride_x = compute_stride(tile_size.width,  clamped_overlap);
     const int stride_y = compute_stride(tile_size.height, clamped_overlap);
 
-    if (tile_size.width == source.cols
-        && tile_size.height == source.rows)
-    {
-        source_size = tile_size;
+    const bool upscale = tile_size.width > prepared.cols && tile_size.height > prepared.rows;
+    if (tile_size == prepared_size || upscale) {
         auto buffer = buffers::TileBuffers::get().get(tile_size, source_location::current());
-        buffer->create(source);
-        images.emplace_back(std::move(buffer));
-        _offsets = { Vec2() };
-    }
-    else if (tile_size.width > source.cols
-        || tile_size.height > source.rows)
-    {
-        source_size = tile_size;
-        cv::resize(source, resized_image(), tile_size);
+        if (upscale) {
+            cv::resize(prepared, resized_image(), tile_size);
+            buffer->create(resized_image());
+        } else {
+            buffer->create(prepared);
+        }
 
-        auto buffer = buffers::TileBuffers::get().get(tile_size, source_location::current());
-        buffer->create(resized_image());
-        images.emplace_back(std::move(buffer));
-        _offsets = { Vec2() };
+        auto geometry = track::TileGeometry{
+            .source_region = track::SourceRect(0, 0, source_size.width, source_size.height),
+            .tile_content = track::TileRect(0, 0, tile_size.width, tile_size.height),
+            .tile_size = tile_size
+        };
+        images.push_back(track::detect::YoloImage{
+            std::move(buffer),
+            orig_id,
+            geometry
+        });
     }
     else {
-        const auto x_offsets = compute_offsets(source.cols, tile_size.width,  stride_x);
-        const auto y_offsets = compute_offsets(source.rows, tile_size.height, stride_y);
+        const Vec2 prepared_to_source = source_size.div(prepared_size);
+        const auto x_offsets = compute_offsets(prepared.cols, tile_size.width,  stride_x);
+        const auto y_offsets = compute_offsets(prepared.rows, tile_size.height, stride_y);
 
-        useMat_t tile = useMat_t::zeros(tile_size.height, tile_size.width, CV_8UC(source.channels()));
+        useMat_t tile = useMat_t::zeros(tile_size.height, tile_size.width, CV_8UC(prepared.channels()));
         for (int y : y_offsets) {
             for (int x : x_offsets) {
                 Bounds bds = Bounds(x, y, tile_size.width, tile_size.height);
-                _offsets.push_back(Vec2(x, y));
-                bds.restrict_to(Bounds(0, 0, source.cols, source.rows));
-                source(bds).copyTo(tile(Bounds{ bds.size() }));
+                bds.restrict_to(Bounds(0, 0, prepared.cols, prepared.rows));
+                prepared(bds).copyTo(tile(Bounds{ bds.size() }));
 
                 auto buffer = buffers::TileBuffers::get().get(tile_size, source_location::current());
                 buffer->create(tile);
-                images.emplace_back(std::move(buffer));
+                auto geometry = track::TileGeometry{
+                    .source_region = track::SourceRect(bds.mul(prepared_to_source)),
+                    .tile_content = track::TileRect(0, 0, bds.width, bds.height),
+                    .tile_size = tile_size
+                };
+                images.push_back(track::detect::YoloImage{
+                    std::move(buffer),
+                    orig_id,
+                    geometry
+                });
                 tile.setTo(0);
             }
         }

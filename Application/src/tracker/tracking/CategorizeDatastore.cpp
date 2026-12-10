@@ -1,5 +1,11 @@
 #include "CategorizeDatastore.h"
+#include <misc/Path.h>
+#include <pv.h>
 #include <gui/Transform.h>
+#include <processing/Background.h>
+#include <tracking/LockGuard.h>
+#include <tracking/PPFrame.h>
+#include <tracking/Stuffs.h>
 #include <tracking/Tracker.h>
 #include <tracking/IndividualManager.h>
 #include <tracking/FilterCache.h>
@@ -73,23 +79,19 @@ std::unordered_map<Idx_t, std::unordered_map<const TrackletInformation*, Label::
 //std::unordered_map<Frame_t, std::vector<std::tuple<uint32_t, Label::Ptr>>> _probability_cache;
 std::vector<std::vector<BlobLabel>> _probability_cache; // frame - start_frame => index in this array
 
-Frame_t& DataStore::tracker_start_frame() {
-    static Frame_t start_frame = [](){
-        track::Settings::set_callback(track::Settings::Variables::analysis_range,
-        [](const std::string_view&, const sprite::PropertyType&){
-            auto start = Tracker::analysis_range().start();
-            if(std::unique_lock guard(DataStore::cache_mutex());
-               start != start_frame)
-            {
-                start_frame = start;
-                _probability_cache.clear();// since this breaks the datastore for probability cache
-            }
-        });
-        return Tracker::analysis_range().start();
-    }();
-    
-    assert(start_frame == (FAST_SETTING(analysis_range).start == -1 ? Frame_t(Frame_t::number_t(0)) : Frame_t(FAST_SETTING(analysis_range).start)));
-    return start_frame;
+static Frame_t _tracker_start_frame = 0_f;
+
+void DataStore::set_tracker_start_frame(Frame_t start) {
+    if(std::unique_lock guard(cache_mutex());
+       start != _tracker_start_frame)
+    {
+        _tracker_start_frame = start;
+        _probability_cache.clear(); // Cached indices use the previous start frame.
+    }
+}
+
+Frame_t DataStore::tracker_start_frame() {
+    return _tracker_start_frame;
 }
 
 inline size_t cache_frame_index(Frame_t frame) {
@@ -286,7 +288,7 @@ Label::Ptr DataStore::label(MaybeLabel ID) {
     return nullptr;
 }
 
-Sample::Ptr DataStore::random_sample(std::weak_ptr<pv::File> source, Idx_t fid) {
+Sample::Ptr DataStore::random_sample(const data::FrameRepository& repo, const Background& background, std::weak_ptr<pv::File> source, Idx_t fid) {
     static std::mutex rdmtx;
     static std::mt19937 mt{rd()};
     std::shared_ptr<TrackletInformation> tracklet;
@@ -310,14 +312,14 @@ Sample::Ptr DataStore::random_sample(std::weak_ptr<pv::File> source, Idx_t fid) 
             return Sample::Invalid();
         
         const auto min_len = FAST_SETTING(categories_train_min_tracklet_length);
-        return sample(source, tracklet, fish, 150u, min_len);
+        return sample(repo, background, source, tracklet, fish, 150u, min_len);
         
     }).or_else([](auto) -> std::expected<Sample::Ptr, const char*> {
         return Sample::Invalid();
     }).value();
 }
 
-Sample::Ptr DataStore::get_random(std::weak_ptr<pv::File> source) {
+Sample::Ptr DataStore::get_random(const data::FrameRepository& repo, const Background& background, std::weak_ptr<pv::File> source) {
     static std::mutex rdmtx;
     static std::mt19937 mt(rd());
     
@@ -332,7 +334,7 @@ Sample::Ptr DataStore::get_random(std::weak_ptr<pv::File> source) {
         std::lock_guard g(rdmtx);
         fid = Idx_t(individual_dist(mt));
     }
-    return DataStore::random_sample(source, fid);
+    return DataStore::random_sample(repo, background, source, fid);
 }
 
 DataStore::Composition DataStore::composition() {
@@ -795,9 +797,9 @@ static void log_event(const std::string& name, Frame_t frame, const Identity& id
         std::lock_guard g(log_lock);
         log_.push_back(text);
         
-        auto f = file::DataLocation::parse("output", file::Path((std::string)READ_SETTING(filename, file::Path).filename()+"_categorize.log")).fopen("ab");
+        auto f = file::DataLocation::parse("output", file::Path(READ_SETTING(filename, file::Filename).str()+"_categorize.log")).fopen("ab");
         text += "\n";
-        fwrite(text.c_str(), sizeof(char), text.length(), f.get());
+        f.write(text.c_str(), text.length());
     }
 }
 #endif
@@ -838,7 +840,7 @@ void DataStore::clear_cache() {
 }
 
 
-std::shared_ptr<PPFrame> cache_pp_frame(pv::File* video_source, const Frame_t& frame, const std::shared_ptr<TrackletInformation>&, std::atomic<size_t>& _delete, std::atomic<size_t>& _create, std::atomic<size_t>& _reuse) {
+std::shared_ptr<PPFrame> cache_pp_frame(const data::FrameRepository& repo, const Background& background, pv::File* video_source, const Frame_t& frame, const std::shared_ptr<TrackletInformation>&, std::atomic<size_t>& _delete, std::atomic<size_t>& _create, std::atomic<size_t>& _reuse) {
     //if(Work::terminate())
     //    return nullptr;
     
@@ -892,7 +894,8 @@ std::shared_ptr<PPFrame> cache_pp_frame(pv::File* video_source, const Frame_t& f
             auto& video_file = *video_source;
             video_file.read_with_encoding(video_frame, frame, Background::meta_encoding());
 
-            Tracker::preprocess_frame(std::move(video_frame), *ptr, NULL, PPFrame::NeedGrid::NoNeed, video_file.header().resolution);
+            Tracker::preprocess_frame(std::move(video_frame), *ptr, NULL, repo, background,
+                                      NeedGrid::NoNeed, HistorySplitPolicy::Apply);
             ptr->transform_blobs([](pv::Blob& b){
                 b.calculate_moments();
             });
@@ -1057,6 +1060,8 @@ std::mutex debug_mutex;
 ///#endif
 
 Sample::Ptr DataStore::temporary(
+     const data::FrameRepository& repo,
+     const Background& background,
      pv::File* video_source,
      const std::shared_ptr<TrackletInformation>& tracklet,
      Individual* fish,
@@ -1185,11 +1190,13 @@ Sample::Ptr DataStore::temporary(
     const auto normalize = default_config::valid_individual_image_normalization();
     const auto dims = FAST_SETTING(individual_image_size);
 
+    cv::Mat mask_buffer, image_buffer;
+
     for(auto &[index, frame, ptr] : stuff_indexes) {
 
         //if(!ptr || !Work::initialized())
 //        {
-            ptr = cache_pp_frame(video_source, frame, tracklet, _delete, _create, _reuse);
+            ptr = cache_pp_frame(repo, background, video_source, frame, tracklet, _delete, _create, _reuse);
 
 //#ifndef NDEBUG
 //            ++_create;
@@ -1227,7 +1234,8 @@ Sample::Ptr DataStore::temporary(
             auto posture = fish->posture_stuff(frame);
             midline = posture ? fish->calculate_midline_for(*posture) : nullptr;
             
-            custom_len = *constraints::local_midline_length(fish, range);
+            /// TODO: recognition border() essentially removed
+            custom_len = *constraints::local_midline_length(fish, range, nullptr);
         }
         
         if(basic->frame != frame) {
@@ -1239,18 +1247,22 @@ Sample::Ptr DataStore::temporary(
         if (blob) { //&& it != fish->tracklets().end()) {
             //LockGuard guard("Categorize::sample");
             
-            auto [image, pos] =
-                constraints::diff_image(normalize,
-                                        blob.get(),
-                                        midline ? midline->transform(normalize) : gui::Transform(),
-                                        custom_len.median_midline_length_px,
-                                        dims,
-                                        Tracker::background());
+            auto output = Image::Make();
+            auto pt =
+                constraints::diff_image_cached(mask_buffer,
+                                               image_buffer,
+                                               *output,
+                                               normalize,
+                                               blob.get(),
+                                               midline ? midline->transform(normalize) : gui::Transform(),
+                                               custom_len.median_midline_length_px,
+                                               dims,
+                                               &background);
             
-            if (image) {
-                images.emplace_back(std::move(image));
+            if (pt) {
+                images.emplace_back(std::move(output));
                 indexes.emplace_back(basic->frame);
-                positions.emplace_back(pos);
+                positions.emplace_back(*pt);
                 blob_ids.emplace_back(blob->blob_id());
             } else
                 FormatWarning("Image failed (Fish", fish->identity().ID(),", frame ",frame,")");
@@ -1281,6 +1293,8 @@ Sample::Ptr DataStore::temporary(
 }
 
 Sample::Ptr DataStore::sample(
+        const data::FrameRepository& repo,
+        const Background& background,
         const std::weak_ptr<pv::File>& source,
         const std::shared_ptr<TrackletInformation>& segment,
         Individual* fish,
@@ -1299,7 +1313,7 @@ Sample::Ptr DataStore::sample(
     if(not lock)
         return Sample::Invalid();
     
-    auto s = temporary(lock.get(), segment, fish, max_samples, min_samples);
+    auto s = temporary(repo, background, lock.get(), segment, fish, max_samples, min_samples);
     if(s == Sample::Invalid())
         return Sample::Invalid();
     
@@ -1372,7 +1386,6 @@ void DataStore::write(cmn::DataFormat& data, int /*version*/) {
 void DataStore::read(cmn::DataFormat& data, int /*version*/) {
     //clear();
 
-    const auto start_frame = tracker_start_frame();
     // assume wants_to_read has been called first...
 
     {
@@ -1403,6 +1416,7 @@ void DataStore::read(cmn::DataFormat& data, int /*version*/) {
     // read contents
     {
         std::unique_lock guard(cache_mutex());
+        const auto start_frame = tracker_start_frame();
         _probability_cache.clear();
 
         uint64_t N_frames;

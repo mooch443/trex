@@ -1,0 +1,133 @@
+html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    color: var(--vscode-editor-foreground);
+    background: var(--vscode-editor-background);
+    font: var(--vscode-font-size) var(--vscode-font-family);
+}
+
+#status, #diagnostics {
+    flex: none;
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+}
+
+#diagnostics {
+    max-height: 35%;
+    overflow: auto;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+#issues {
+    padding-left: 1.5rem;
+    overflow-wrap: anywhere;
+}
+
+#preview-tools {
+    flex: none;
+    padding: 0.35rem 0.75rem;
+    border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+#zoom {
+    margin-left: 0.35rem;
+    padding: 0.15rem 0.3rem;
+    font: inherit;
+    color: var(--vscode-dropdown-foreground);
+    background: var(--vscode-dropdown-background);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+}
+
+#zoom:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+}
+
+#viewport {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
+#surface {
+    flex: none;
+    margin: auto;
+}
+
+#canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+#preview-settings {
+    flex: none;
+    padding: 0.4rem 0.75rem;
+    max-height: 40%;
+    overflow: auto;
+    border-top: 1px solid var(--vscode-panel-border);
+}
+
+#setting-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.5rem;
+    margin-top: 0.4rem;
+}
+
+#setting-form label {
+    display: grid;
+    gap: 0.2rem;
+    max-width: 100%;
+}
+
+#setting-form label.setting-check {
+    display: flex;
+    align-items: center;
+}
+
+#setting-form label[hidden] {
+    display: none;
+}
+
+#setting-form :is(select, input, textarea, button) {
+    font: inherit;
+    padding: 0.15rem 0.3rem;
+}
+
+#setting-form select {
+    min-width: 0;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+}
+
+#setting-form :is(input, textarea) {
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, transparent);
+}
+
+#setting-form button {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    border: 1px solid transparent;
+}
+
+#setting-form button:disabled {
+    opacity: 0.6;
+}
+
+#setting-error {
+    color: var(--vscode-errorForeground);
+}

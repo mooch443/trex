@@ -29,7 +29,7 @@ void draw_boundary_selection(DrawStructure& base, Base* window, GUICache& cache,
 void set_clicked_blob_id(pv::bid v);
 void set_clicked_blob_frame(Frame_t v);
 
-void clicked_background(DrawStructure& base, GUICache& cache, const Vec2& pos, bool v, std::string key);
+void clicked_background(DrawStructure& base, GUICache& cache, Event e, std::string key);
 
 void blob_view_shutdown();
 

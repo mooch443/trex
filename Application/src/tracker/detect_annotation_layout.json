@@ -1,0 +1,15 @@
+{
+  "preview_variables": {
+    "status": 0,
+    "frame": 96,
+    "detect_annotations": [{"id":1,"x":320,"y":240,"w":90,"h":40}]
+  },
+    "objects":[
+        {
+            "type":"text",
+            "text":"Hello World! {status} {detect_annotations:{frame}}",
+            "color":[255,255,255]
+        }
+        
+    ]
+}

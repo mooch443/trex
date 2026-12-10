@@ -2,9 +2,9 @@
 #include <pv.h>
 #include <misc/create_struct.h>
 #include <core/default_config.h>
-#include <grabber/misc/default_config.h>
-#include <file/DataLocation.h>
+#include <core/SettingsPaths.h>
 #include <core/TimingStatsCollector.h>
+#include <ui/Scene.h>
 
 namespace cmn::gui {
 
@@ -15,7 +15,12 @@ AnimatedBackground::AnimatedBackground(Image::Ptr&& image, const pv::File* video
     _average(std::move(image)),
     _static_image(Image::Make(*_average)),
     _grey_image(Image::Make(*_average)),
-    preloader(std::move(stats), [this](Frame_t index) { return preload(index); }, nullptr, TimingMetric_t::BackgroundRequest, TimingMetric_t::BackgroundLoad)
+    preloader(std::move(stats),
+              [this](Frame_t index) { return preload(index); },
+              nullptr,
+              [this](Frame_t index){ pushed_frame(index); },
+              TimingMetric_t::BackgroundRequest,
+              TimingMetric_t::BackgroundLoad)
 {
     _static_image.set_clickable(true);
     _static_image.set_color(_tint);
@@ -23,57 +28,19 @@ AnimatedBackground::AnimatedBackground(Image::Ptr&& image, const pv::File* video
 
     _source_scale = -1;
 
-    std::string meta_source_path = READ_SETTING(meta_source_path, std::string);
-
-    if (video) {
-        if(video->header().source) {
-            meta_source_path = video->header().source.value();
-            _video_offset = video->header().conversion_range.start
-                                ? video->header().conversion_range.start.value()
-                                : 0;
-            
-        } else {
-            auto metadata = video->header().metadata;
-            Configuration combined;
-            
-            try {
-                grab::default_config::get(combined);
-                default_config::get(combined);
-                
-                if(metadata.has_value())
-                    sprite::parse_values(sprite::MapSource{video->filename()}, combined.values, metadata.value(), nullptr, {}, default_config::deprecations());
-                
-            }
-            catch (...) {
-                FormatExcept("Failed to load metadata from: ", metadata.has_value() ? metadata.value() : "");
-            }
-            
-            /*if ((meta_source_path.empty() || (not combined.map.has("meta_source_path") || meta_source_path == combined.map.at("meta_source_path").value<std::string>()))
-             && combined.map.has("meta_video_scale"))
-             {
-             _source_scale = combined.map.at("meta_video_scale").value<float>();
-             }*/
-            
-            if (meta_source_path.empty()
-                && combined.has("meta_source_path"))
-            {
-                meta_source_path = combined.at("meta_source_path").value<std::string>();
-            }
-            
-            _video_offset = 0;
-        }
+    auto result = configure_video_source(video);
+    {
+        std::unique_lock guard(_source_mutex);
+        _source = nullptr;
+        _file_opened = false;
+        _video_offset = 0;
     }
-
-    std::array<std::string, 4> tests {
-        READ_SETTING(meta_source_path, std::string),
-        meta_source_path,
-        file::DataLocation::parse("input", meta_source_path).str(),
-        file::DataLocation::parse("output", meta_source_path).str()
-    };
-    for(auto &test : tests) {
+    
+    if(not result.tests.empty()) {
+        const auto& [source, offset] = result.tests.front();
         std::unique_lock guard(_source_mutex);
         try {
-            _source = std::make_unique<VideoSource>(test);
+            _source = std::make_unique<VideoSource>(source);
             _source->set_colors(ImageMode::RGB);
             _source->set_lazy_loader(true);
             _file_opened = true;
@@ -82,13 +49,11 @@ AnimatedBackground::AnimatedBackground(Image::Ptr&& image, const pv::File* video
                 _source_scale = READ_SETTING(meta_video_scale, float);
             }*/
             
-            // found it, so we escape
-            break;
+            /// if we cant find the right offset, just assume 0
+            _video_offset = offset.value_or(0);
         }
         catch (const std::exception& e) {
             FormatError("Cannot load animated gui background: ", e.what());
-            _source = nullptr;
-            _file_opened = false;
         }
     }
 
@@ -104,6 +69,52 @@ AnimatedBackground::AnimatedBackground(Image::Ptr&& image, const pv::File* video
     });
     
     auto_size({});
+}
+
+void AnimatedBackground::pushed_frame(Frame_t) {
+    /// this is to keep the GUI trying to update
+    /// even though the actual image did not change
+    /// and the greyscale alpha also didnt
+    /// (we still want it to try to get the next
+    SceneManager::enqueue([this, ptr = _exists_weak](){
+        if(auto lock = ptr.lock();
+           lock)
+        {
+            set_dirty();
+        }
+    });
+}
+
+BackgroundVideoConfig AnimatedBackground::configure_video_source(const pv::File * video) {
+    BackgroundVideoConfig result;
+    
+    const auto video_conversion_range = READ_SETTING_WITH_DEFAULT(video_conversion_range, Range<long_t>(-1, -1));
+    std::optional<int> offset;
+    if(video_conversion_range.start > -1)
+        offset = video_conversion_range.start;
+
+    if(video && video->header().source) {
+        if(video->header().conversion_range.start)
+            offset = video->header().conversion_range.start.value();
+    } else if(video && video->header().metadata) {
+        try {
+            sprite::Map recorded;
+            pv::load_metadata_settings(recorded, video->filename(), *video->header().metadata);
+            auto range = recorded.value_with_default("video_conversion_range", Range<long_t>(-1, -1));
+            if(range.start > -1)
+                offset = range.start;
+        } catch(const std::exception& ex) {
+            FormatWarning("Cannot read the background conversion range from ", video->filename(), ": ", ex.what());
+        }
+    }
+
+    const auto values = GlobalSettings::read([](const Configuration& config) { return config; });
+    auto source = settings::resolve_video_source(values, video);
+    if(not source)
+        FormatWarning("Cannot load animated gui background: ", no_quotes(source.error()));
+    else if(not settings::is_camera_source(*source))
+        result.tests.emplace_back(std::move(*source), offset);
+    return result;
 }
 
 AnimatedBackground::AnimatedBackground(VideoSource&& source, std::shared_ptr<TimingStatsCollector> stats)
@@ -246,6 +257,10 @@ Image::Ptr AnimatedBackground::preload(Frame_t index) {
     }
 }
 
+AnimatedBackground::~AnimatedBackground() {
+    _exists = nullptr;
+}
+
 void AnimatedBackground::before_draw() {
     //bool is_recording{false}; // GUI::instance->is_recording
     bool value = PRELOAD_CACHE(gui_show_video_background);
@@ -275,16 +290,22 @@ void AnimatedBackground::before_draw() {
         set_content_changed(true);
     }
     
-    if(not _source or not PRELOAD_CACHE(gui_show_video_background)) {
+    /// exit early in case we dont have a proper video
+    /// or we dont wanna show it:
+    if(not _source
+       or not PRELOAD_CACHE(gui_show_video_background))
+    {
         if(content_changed()) {
             _static_image.set_color(_tint);
             _grey_image.set_color(_static_image.color().alpha(_grey_image.color().a));
             //set_content_changed(false);
         }
         Entangled::before_draw();
+        set_animating(false);
         return;
     }
     
+    bool image_is_set = false;
     auto frame = READ_SETTING(gui_source_video_frame, Frame_t);
     if(frame.valid()
        && frame != _current_frame
@@ -335,9 +356,18 @@ void AnimatedBackground::before_draw() {
             _displayed_frame = Frame_t((uint32_t)image->index());
             
             /// pre-cache a greyscale image in case we need it...
-            Image::Ptr grey = grey_buffers.get(image->dimensions(), source_location::current());
-            if(not grey
-               || grey->cols != image->cols
+            Image::Ptr grey;
+            try {
+                grey = grey_buffers.get(image->dimensions(), source_location::current());
+            } catch(...) {
+                /// no successfully loaded grey
+            }
+            
+            if(not grey) {
+                grey = Image::Make();
+            }
+            
+            if(   grey->cols != image->cols
                || grey->rows != image->rows
                || grey->channels() != 1)
             {
@@ -394,6 +424,8 @@ void AnimatedBackground::before_draw() {
             _target_fade = 1.0;
         }
     }
+    else
+        image_is_set = true;
     
     auto dt = saturate(_fade_timer.elapsed(), 0.01, 0.1);
     
@@ -410,14 +442,17 @@ void AnimatedBackground::before_draw() {
         //_fade = 1.0;
 
     // fade image to grayscale by _fade percent
-    if(not _static_image.empty()
-       //&& is_in(_static_image.source()->channels(), 3u, 4u)
-       && abs(_fade - _target_fade) > 0.01)
+    if(//(_source && not image_is_set)
+       //||
+       (not _static_image.empty()
+           //&& is_in(_static_image.source()->channels(), 3u, 4u)
+           && abs(_fade - _target_fade) > 0.01))
     {
         //Print("Animating... ", _fade, " with dt=",dt);
         set_animating(true);
         
     } else {
+        //Print("Not animating...");
         set_animating(false);
     }
 

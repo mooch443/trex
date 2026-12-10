@@ -1,4 +1,5 @@
 #include <commons.pc.h>
+#include <misc/CommandLine.h>
 #include <misc/stringutils.h>
 #include <misc/GlobalSettings.h>
 
@@ -231,7 +232,11 @@ bool load_corpus(const std::string& input_path,
     if (input_path == "-") {
         input = &std::cin;
     } else {
+#if defined(_WIN32)
+        file.open(std::filesystem::path(cmn::file::Path(input_path)));
+#else
         file.open(input_path);
+#endif
         if (!file.is_open()) {
             std::cerr << "Unable to open input file: " << input_path << "\n";
             return false;
@@ -331,9 +336,11 @@ void print_search_row(size_t display_rank,
 } // namespace
 
 int main(int argc, char** argv) {
+    CommandLine::use_utf8_process_arguments(argc, argv);
     const char* locale = "C";
     std::locale::global(std::locale(locale));
 
+    GlobalSettings::create();
     SETTING(quiet) = true;
     
     Options options;

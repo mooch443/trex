@@ -31,6 +31,7 @@
 *.out
 *.app
 Application/build/
+Application/build_js/
 Application/tmp/
 videos/tgrabs.log
 videos/trex.log
@@ -60,3 +61,19 @@ tmp-shared-split-osx-tests-nolto/
 Application/Resources/
 __pycache__
 website/
+graphify-out
+new-docs/
+Application/src/tracker/CMakeLists.txt
+*.trace
+tmp-pvinfo-validation-20260909-181202/
+tmp-precomputed-implementation-20260910/
+.empty-annotation-review-t6i9g3ux/
+tmp-parser-benchmark-*/
+benchmark-results/
+.recent-repro.XaUFfw/
+
+# Local reports and investigation notes
+/summary.md
+/docs/docs-audit-20260820-150853.md
+/dyngui_reload_crash_handoff.md
+/Application/src/tracker/compilation_cleanup.md

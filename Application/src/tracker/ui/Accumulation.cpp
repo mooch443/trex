@@ -2,7 +2,13 @@
 
 #if !COMMONS_NO_PYTHON
 #include <ml/AccumulationRuntime.h>
+#include <misc/Image.h>
 #include <tracking/DatasetQuality.h>
+#include <tracking/Individual.h>
+#include <tracking/PPFrame.h>
+#include <tracking/Stuffs.h>
+#include <tracking/TrackletInformation.h>
+#include <tracking/LockGuard.h>
 #include <tracking/TrainingData.h>
 #include <ui/WorkProgress.h>
 #include <misc/cnpy_wrapper.h>
@@ -59,8 +65,8 @@ const bool accumulation_runtime_registered = []() {
         Accumulation::unsetup();
     });
     accumulation_runtime::register_generate_discrimination_data(
-        [](pv::File& video, const std::shared_ptr<TrainingData>& source) {
-            return Accumulation::generate_discrimination_data(video, source);
+        [](const Tracker& tracker, pv::File& video, const std::shared_ptr<TrainingData>& source) {
+            return Accumulation::generate_discrimination_data(tracker, video, source);
         }
     );
     accumulation_runtime::register_calculate_uniqueness(
@@ -156,13 +162,13 @@ Accumulation::Status& Accumulation::status() {
     return status;
 }
 
-void apply_network(const std::shared_ptr<pv::File>& video_source) {
+void apply_network(std::shared_ptr<Tracker> tracker, const std::shared_ptr<pv::File>& video_source, Size2 image_size) {
     using namespace extract;
     uint8_t max_threads = 5u;
     extract::Settings settings{
         .flags = (uint32_t)Flag::RemoveSmallFrames,
         .max_size_bytes = uint64_t((double)READ_SETTING(gpu_max_cache, float) * 1000.0 * 1000.0 * 1000.0 / double(max_threads)),
-        .image_size = READ_SETTING(individual_image_size, Size2),
+        .image_size = image_size,
         .num_threads = max_threads,
         .normalization = default_config::valid_individual_image_normalization()
     };
@@ -180,10 +186,14 @@ void apply_network(const std::shared_ptr<pv::File>& video_source) {
     
     ImageExtractor e{
         std::shared_ptr{video_source},
-        [](const Query& q)->bool {
-            return !q.basic->blob.split();
+        *tracker,
+        [](const Query& q) -> std::unique_ptr<AcceptedQuery> {
+            if(!q.basic->blob.split()) {
+                return std::make_unique<AcceptedQuery>();
+            }
+            return nullptr;
         },
-        [&](std::vector<Result>&& results) {
+        [&, tracker](std::vector<Result>&& results) {
             // partial_apply
             std::vector<Image::Ptr> images;
             images.reserve(results.size());
@@ -213,7 +223,7 @@ void apply_network(const std::shared_ptr<pv::File>& video_source) {
                     auto end   = probabilities.begin() + (i + 1) * N;
                     
                     auto &r = results[i];
-                    Tracker::instance()->predicted(r.frame, r.bdx, std::span<float>(start, end));
+                    tracker->predicted(r.frame, r.bdx, std::span<float>(start, end));
                 }
                 
 #ifndef NDEBUG
@@ -434,7 +444,7 @@ std::map<Frame_t, std::set<Idx_t>> Accumulation::generate_individuals_per_frame(
         
         if(data) {
             for(auto &tracklet : used_tracklets) {
-                data->filters().set(id, *tracklet, *constraints::local_midline_length(fish, tracklet->range, false));
+                data->filters().set(id, *tracklet, *constraints::local_midline_length(fish, tracklet->range, nullptr, false));
             }
         }
         
@@ -491,7 +501,7 @@ std::tuple<bool, std::map<Idx_t, Idx_t>> Accumulation::check_additional_range(co
             }
         }
         
-        data.generate("acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(range), *_video, coverage, [](float percent) { gui::WorkProgress::set_progress("", percent); }, _generated_data.get());
+        data.generate("acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(range), *_tracker, *_video, coverage, [](float percent) { gui::WorkProgress::set_progress("", percent); }, _generated_data.get());
     } /*else {
         auto str = Meta::toStr(data);
         Print("Dont need to generate images for ",str,".");
@@ -645,25 +655,50 @@ void Accumulation::confirm_weights() {
     auto path = py::VINetwork::network_path();
     std::string progress_base = path.str() + "_progress";
 
-    if(auto progress_dict = file::Path(progress_base + "_dict.pth"),
-            final_path = file::Path(path.str() + "_dict.pth");
-       progress_dict.exists()) 
-    {
-        Print("Moving weights from ",progress_dict," to ",final_path,".");
-        if(not progress_dict.move_to(final_path))
-            FormatExcept("Cannot move ",progress_dict," to ",final_path,". Are your file permissions in order?");
-        
-    } else
+    auto progress_dict = file::Path(progress_base + "_dict.pth");
+    auto final_weights = file::Path(path.str() + "_dict.pth");
+    if(not progress_dict.is_regular()) {
         FormatExcept("Cannot find weights! No successful training so far? :(");
-
-    if(auto progress_model = file::Path(progress_base + "_model.pth"),
-            final_path = file::Path(path.str() + "_model.pth");
-       progress_model.exists()) 
-    {
-        Print("Moving model state from ",progress_model.str()," to ",final_path.str(),".");
-        if(not progress_model.move_to(final_path))
-            FormatExcept("Cannot move ",progress_model," to ",final_path,". Are your file permissions in order?");
+        return;
     }
+
+    // Inference graphs must belong to the weights being promoted.
+    for(const auto& suffix : {"_model.pt2", "_model.pth"}) {
+        auto final_model = file::Path(path.str() + suffix);
+        if(final_model.exists() && not final_model.delete_file())
+            throw U_EXCEPTION("Cannot remove stale model ",final_model," before replacing its weights.");
+    }
+    Print("Moving weights from ",progress_dict," to ",final_weights,".");
+    if(not progress_dict.move_to(final_weights)
+       || not final_weights.is_regular())
+    {
+        FormatExcept("Cannot move ",progress_dict," to ",final_weights,". Are your file permissions in order?");
+        return;
+    }
+
+    std::map<std::string, std::string> moved_paths{{progress_dict.str(), final_weights.str()}};
+    for(const auto& suffix : {"_model.pt2", "_model.pth"}) {
+        if(auto progress_model = file::Path(progress_base + suffix),
+                final_path = file::Path(path.str() + suffix);
+           progress_model.exists())
+        {
+            Print("Moving model state from ",progress_model," to ",final_path,".");
+            if(not progress_model.move_to(final_path))
+                FormatExcept("Cannot move ",progress_model," to ",final_path,". Are your file permissions in order?");
+            else {
+                moved_paths.emplace(progress_model.str(), final_path.str());
+                if(progress_model.is_regular() && not progress_model.delete_file())
+                    FormatWarning("Cannot remove committed progress model ",progress_model,".");
+            }
+        }
+    }
+
+    for(const auto& suffix : {"_dict.pth", ".pth", ".npz"}) {
+        auto progress_weights = file::Path(progress_base + suffix);
+        if(progress_weights.is_regular() && not progress_weights.delete_file())
+            FormatWarning("Cannot remove committed progress weights ",progress_weights,".");
+    }
+    py::VINetwork::weights_moved(moved_paths);
 }
 
 void Accumulation::update_coverage(const TrainingData &data) {
@@ -672,7 +707,7 @@ void Accumulation::update_coverage(const TrainingData &data) {
         tmp[k] = v;
     for(auto &[k,v] : temp_unique)
         temp_tmp[k] = v;
-    auto image = data.draw_coverage(tmp, _next_ranges, _added_ranges, temp_tmp, current_salt, assigned_unique_averages);
+    auto image = data.draw_coverage(*_tracker, tmp, _next_ranges, _added_ranges, temp_tmp, current_salt, assigned_unique_averages);
     
     //if(GUI::instance())
     //    GUI::work().set_image("coverage", image);
@@ -688,7 +723,7 @@ void Accumulation::update_coverage(const TrainingData &data) {
         cv::Mat copy;
         cv::cvtColor(image->get(), copy, cv::COLOR_BGRA2RGBA);
         
-        auto image_path = file::DataLocation::parse("output", "coverage_"+READ_SETTING(filename, file::Path).filename()+"_a"+Meta::toStr(_accumulation_step)+"_e"+Meta::toStr(_counted_steps)+".png");
+        auto image_path = file::DataLocation::parse("output", "coverage_"+READ_SETTING(filename, file::Filename).str()+"_a"+Meta::toStr(_accumulation_step)+"_e"+Meta::toStr(_counted_steps)+".png");
         _coverage_paths.push_back(image_path);
         cv::imwrite(image_path.str(), copy);
         //tf::imshow("coverage", copy);
@@ -709,7 +744,7 @@ void Accumulation::update_coverage(const TrainingData &data) {
         });
 }
 
-std::tuple<std::shared_ptr<TrainingData>, std::vector<Image::SPtr>, std::map<Frame_t, Range<size_t>>> Accumulation::generate_discrimination_data(pv::File& video, const std::shared_ptr<TrainingData>& source)
+std::tuple<std::shared_ptr<TrainingData>, std::vector<Image::SPtr>, std::map<Frame_t, Range<size_t>>> Accumulation::generate_discrimination_data(const track::Tracker& tracker, pv::File& video, const std::shared_ptr<TrainingData>& source)
 {
     auto data = std::make_shared<TrainingData>();
     
@@ -719,16 +754,16 @@ std::tuple<std::shared_ptr<TrainingData>, std::vector<Image::SPtr>, std::map<Fra
         
         Print("Generating discrimination data.");
         
-        auto analysis_range = Tracker::analysis_range();
+        auto analysis_range = tracker.frames().analysis_range();
         std::map<Frame_t, std::set<Idx_t>> disc_individuals_per_frame;
         
         for(Frame_t frame = analysis_range.start();
             frame <= analysis_range.end();
             frame += max(1_f, analysis_range.length() / 333_f))
         {
-            if(frame < Tracker::start_frame())
+            if(frame < tracker.frames().start_frame())
                 continue;
-            if(frame > Tracker::end_frame())
+            if(frame > tracker.frames().end_frame())
                 break;
             
             IndividualManager::transform_all([&](auto id, auto fish) {
@@ -737,12 +772,12 @@ std::tuple<std::shared_ptr<TrainingData>, std::vector<Image::SPtr>, std::map<Fra
                     return;
                 
                 auto bounds = blob->calculate_bounds();
-                if(Tracker::instance()->border().in_recognition_bounds(bounds.center()))
+                if(tracker.border().in_recognition_bounds(bounds.center()))
                 {
                     auto frange = fish->get_tracklet(frame);
                     if(frange.contains(frame)) {
                         if(!data->filters().has(Idx_t(id), frange)) {
-                            data->filters().set(Idx_t(id), frange,  *constraints::local_midline_length(fish, frame, false));
+                            data->filters().set(Idx_t(id), frange,  *constraints::local_midline_length(fish, frame, nullptr, false));
                         }
                         disc_individuals_per_frame[frame].insert(Idx_t(id));
                     }
@@ -750,7 +785,7 @@ std::tuple<std::shared_ptr<TrainingData>, std::vector<Image::SPtr>, std::map<Fra
             });
         }
         
-        if(!data->generate("generate_discrimination_data"+Meta::toStr((uint64_t)data.get()), video, disc_individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, source ? source.get() : nullptr))
+        if(!data->generate("generate_discrimination_data"+Meta::toStr((uint64_t)data.get()), tracker, video, disc_individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, source ? source.get() : nullptr))
         {
             FormatWarning("Couldnt generate proper training data (see previous warning messages).");
             return {nullptr, {}, {}};
@@ -886,7 +921,14 @@ float Accumulation::good_uniqueness() {
     return max(0.9, (float(FAST_SETTING(track_max_individuals)) - 0.5f) / float(FAST_SETTING(track_max_individuals)));
 }
 
-Accumulation::Accumulation(cmn::gui::GUITaskQueue_t* gui, std::shared_ptr<pv::File>&& video, std::vector<Range<Frame_t>>&& global_tracklet_order, gui::IMGUIBase* base, TrainingMode::Class mode) : _mode(mode), _accumulation_step(0), _counted_steps(0), _last_step(1337), _video(std::move(video)), _base(base), _global_tracklet_order(global_tracklet_order), _gui(gui)
+Accumulation::Accumulation(
+   cmn::gui::GUITaskQueue_t* gui,
+   std::shared_ptr<track::Tracker> tracker,
+   std::shared_ptr<pv::File>&& video,
+   std::vector<Range<Frame_t>>&& global_tracklet_order,
+   gui::IMGUIBase* base,
+   TrainingMode::Class mode)
+: _tracker(std::move(tracker)), _mode(mode), _accumulation_step(0), _counted_steps(0), _last_step(1337), _video(std::move(video)), _base(base), _global_tracklet_order(global_tracklet_order), _gui(gui)
 { }
 
 Accumulation::~Accumulation() {
@@ -915,6 +957,7 @@ bool Accumulation::start() {
     //! Will acquire and automatically free after return.
     /// Used for some utility functions (static callbacks from python).
     AccumulationLock lock(this);
+    auto image_size = py::VINetwork::hold_image_size();
     
     auto ranges = _global_tracklet_order;
     if(ranges.empty()) {
@@ -960,17 +1003,21 @@ bool Accumulation::start() {
             _network->train(_collected_data, FrameRange(), TrainingMode::Apply, 0, true, nullptr, -1);
         }
         
-        elevate_task([video = _video](){
-            auto tracker = Tracker::instance();
-            tracker->clear_tracklets_identities();
-            tracker->clear_vi_predictions();
+        elevate_task([video = _video, tracker = std::weak_ptr<Tracker>(_tracker), image_size](){
+            auto lock = tracker.lock();
+            if(not lock)
+                return;
+
+            lock->clear_tracklets_identities();
+            lock->clear_vi_predictions();
             
-            apply_network(video);
+            apply_network(std::move(lock), video, *image_size);
         });
         
         return true;
     }
     
+    py::VINetwork::prepare_output_path();
     const gui::WorkInstance training_begin("training ("+Meta::toStr(READ_SETTING(visual_identification_version, default_config::visual_identification_version_t::Class))+")");
     
     _collected_data = std::make_shared<TrainingData>();
@@ -992,7 +1039,7 @@ bool Accumulation::start() {
         
         individuals_per_frame = generate_individuals_per_frame(_initial_range, _collected_data.get(), nullptr);
         
-        if(!_collected_data->generate("initial_acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(_initial_range), *_video, individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, NULL)) {
+        if(!_collected_data->generate("initial_acc"+Meta::toStr(_accumulation_step)+" "+Meta::toStr(_initial_range), *_tracker, *_video, individuals_per_frame, [](float percent) { gui::WorkProgress::set_progress("", percent); }, NULL)) {
             
             const char* text = "Couldnt generate proper training data (see previous warning messages).";
             if(BOOL_SETTING(auto_train_on_startup)) {
@@ -1015,7 +1062,7 @@ bool Accumulation::start() {
     /// required channels for the images that are being generated
     const auto channels = required_image_channels(Background::meta_encoding());
     
-    auto && [disc, disc_images, disc_map] = generate_discrimination_data(*_video, _collected_data);
+    auto && [disc, disc_images, disc_map] = generate_discrimination_data(*_tracker, *_video, _collected_data);
     _discrimination_data = disc;
     _disc_images = disc_images;
     _disc_frame_map = disc_map;
@@ -1079,9 +1126,9 @@ bool Accumulation::start() {
         {
             try {
                 auto data = _collected_data->join_split_data();
-                auto ranges_path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Path).filename()+"_validation_data.npz"));
+                auto ranges_path = py::VINetwork::network_path("_validation_data.npz");
                 
-                const Size2 dims = SETTING(individual_image_size);
+                const Size2 dims = SETTING(individual_image_size).value<Size2>();
                 FileSize size((max(data.validation_images.size(), data.training_images.size())) * size_t(dims.width * dims.height) * size_t(channels));
                 std::vector<uchar> all_images;
                 all_images.resize(size.bytes);
@@ -1194,7 +1241,7 @@ bool Accumulation::start() {
         ranges.erase(it);
     
     const float good_uniqueness = READ_SETTING(accumulation_sufficient_uniqueness, float);//this->good_uniqueness();
-    auto analysis_range = Tracker::analysis_range();
+    auto analysis_range = _tracker ? _tracker->frames().analysis_range() : FrameRange{};
     
     if(!ranges.empty()
        && is_in(_mode, TrainingMode::Continue, TrainingMode::Restart)
@@ -1334,7 +1381,7 @@ bool Accumulation::start() {
                 }
             }
             
-            const uint32_t accumulation_max_tracklets = SETTING(accumulation_max_tracklets);
+            const uint32_t accumulation_max_tracklets = SETTING(accumulation_max_tracklets).value<uint32_t>();
             
             size_t retained = inserted_elements;
             
@@ -1458,9 +1505,7 @@ bool Accumulation::start() {
                             if(not _network)
                                 throw SoftException("Network is null.");
                             
-                            _network->load_weights(vi::VIWeights{
-                                ._path = py::VINetwork::network_path()
-                            }); // reload network if we are too far off
+                            _network->load_weights(py::VINetwork::network_path()); // reload network if we are too far off
                         }
                         
                         overall_ranges.insert(range);
@@ -1482,9 +1527,7 @@ bool Accumulation::start() {
                         std::unique_lock guard{_network_lock};
                         if(not _network)
                             throw SoftException("Network is null.");
-                        _network->load_weights(vi::VIWeights{
-                            ._path = py::VINetwork::network_path()
-                        });
+                        _network->load_weights(py::VINetwork::network_path());
                     }
                     
                 } catch(...) {
@@ -1507,9 +1550,7 @@ bool Accumulation::start() {
                     std::unique_lock guard{_network_lock};
                     if(not _network)
                         throw SoftException("Network is null.");
-                    _network->load_weights(vi::VIWeights{
-                        ._path = py::VINetwork::network_path()
-                    });
+                    _network->load_weights(py::VINetwork::network_path());
                 }
                 
                 return {false, nullptr};
@@ -1702,9 +1743,9 @@ bool Accumulation::start() {
     // save validation data
     try {
         auto data = _collected_data->join_split_data();
-        const auto ranges_path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Path).filename()+"_validation_data.npz"));
+        const auto ranges_path = py::VINetwork::network_path("_validation_data.npz");
         
-        const Size2 dims = SETTING(individual_image_size);
+        const Size2 dims = SETTING(individual_image_size).value<Size2>();
         FileSize size((data.validation_images.size() + data.training_images.size()) * dims.width * dims.height * channels);
         std::vector<uchar> all_images;
         all_images.resize(size.bytes);
@@ -1762,7 +1803,7 @@ bool Accumulation::start() {
         
         const double number_classes = images_per_class.size();
         const double gpu_max_sample_mb = double(READ_SETTING(gpu_max_sample_gb, float)) * 1000;
-        const Size2 output_size = SETTING(individual_image_size);
+        const Size2 output_size = SETTING(individual_image_size).value<Size2>();
         const double max_images_per_class = gpu_max_sample_mb * 1000 * 1000 / number_classes / output_size.width / output_size.height / 4;
         
         double mbytes = 0;
@@ -1855,10 +1896,13 @@ bool Accumulation::start() {
                 auto &video_file = *_video;
                 
                 size_t failed_blobs = 0, found_blobs = 0;
+                cv::Mat mask_buffer, image_buffer;
                 
                 for(auto && [frame, ids] : frames_collected) {
                     video_file.read_with_encoding(video_frame, frame, encoding);
-                    Tracker::preprocess_frame(std::move(video_frame), pp, nullptr, PPFrame::NeedGrid::NoNeed, video_file.header().resolution);
+                    Tracker::preprocess_frame(std::move(video_frame), pp, nullptr,
+                                              _tracker->frames(), *_tracker->background(),
+                                              NeedGrid::NoNeed, HistorySplitPolicy::Apply);
                     
                     IndividualManager::transform_ids(ids, [&, frame=frame](auto id, auto fish) {
                         auto filters = _collected_data->filters().has(id)
@@ -1890,7 +1934,7 @@ bool Accumulation::start() {
                             return;
                         
                         // try loading it all into a vector
-                        Image::SPtr image;
+                        Image::SPtr image = Image::Make();
                         
                         /*auto iit = did_image_already_exist.find({id, frame});
                         if(iit != did_image_already_exist.end()) {
@@ -1901,8 +1945,8 @@ bool Accumulation::start() {
                         using namespace default_config;
                         auto midline = posture ? fish->calculate_midline_for(*posture) : nullptr;
                         
-                        image = std::get<0>(constraints::diff_image(method, blob.get(), midline ? midline->transform(method) : gui::Transform(), filters.median_midline_length_px, output_size, Tracker::background()));
-                        if(image)
+                        auto pos = constraints::diff_image_cached(mask_buffer, image_buffer, *image, method, blob.get(), midline ? midline->transform(method) : gui::Transform(), filters.median_midline_length_px, output_size, _tracker->background());
+                        if(pos)
                             images[frames_assignment[frame][id]].push_back(image);
                     });
                 }
@@ -1916,10 +1960,10 @@ bool Accumulation::start() {
                 // save validation data
                 try {
                     //auto data = _collected_data->join_split_data();
-                    auto ranges_path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Path).filename()+"_validation_data_"+method.str()+".npz"));
+                    auto ranges_path = py::VINetwork::network_path("_validation_data_" + method.str() + ".npz");
                     
                     
-                    const Size2 dims = SETTING(individual_image_size);
+                    const Size2 dims = SETTING(individual_image_size).value<Size2>();
                     std::vector<Idx_t> ids;
                     size_t total_images = 0;
                     for(auto && [id, img]: images) {
@@ -1954,7 +1998,7 @@ bool Accumulation::start() {
             }
         }
         
-        uchar gpu_max_epochs = SETTING(gpu_max_epochs);
+        uchar gpu_max_epochs = SETTING(gpu_max_epochs).value<uchar>();
         const float best_uniqueness_before_step = best_uniqueness();
         float uniqueness_after = best_uniqueness_before_step;
         current_best = 0;
@@ -1984,9 +2028,7 @@ bool Accumulation::start() {
             std::unique_lock guard{_network_lock};
             if(not _network)
                 throw SoftException("Network is null.");
-            _network->load_weights(vi::VIWeights{
-                ._path = py::VINetwork::network_path()
-            });
+            _network->load_weights(py::VINetwork::network_path());
         }
     }
     
@@ -1997,7 +2039,7 @@ bool Accumulation::start() {
     }
     
     try {
-        auto path = file::DataLocation::parse("output", Path(READ_SETTING(filename, file::Path).filename()+"_range_history.npz"));
+        auto path = py::VINetwork::network_path("_range_history.npz");
         npz_save(path.str(), "tried_ranges", _checked_ranges_output.data(), {_checked_ranges_output.size() / 2, 2});
         Print("[Accumulation STOP] Saved range history to ", path.str(),".");
         
@@ -2013,12 +2055,15 @@ bool Accumulation::start() {
     
     // GUI::work().item_custom_triggered() could be set, but we accept the training nonetheless if it worked so far. its just skipping one specific step
     if(!gui::WorkProgress::item_aborted() && !uniqueness_history().empty()) {
-        elevate_task([this](){
-            auto tracker = Tracker::instance();
-            tracker->clear_tracklets_identities();
-            tracker->clear_vi_predictions();
+        elevate_task([video = _video, tracker = std::weak_ptr<Tracker>(_tracker), image_size](){
+            auto lock = tracker.lock();
+            if(not lock)
+                return;
+
+            lock->clear_tracklets_identities();
+            lock->clear_vi_predictions();
         
-            apply_network(_video);
+            apply_network(std::move(lock), video, *image_size);
         });
     }
     
@@ -2174,7 +2219,7 @@ void Accumulation::update_display(gui::Entangled &e, const std::string& text) {
     }
     
     if(!_textarea) {
-        _textarea = new StaticText(SizeLimit{700,180}, TextClr(150,150,150,255), Font(0.6));
+        _textarea = new StaticText(SizeLimit{700,180}, TextClr(150,150,150,255), Font_t(0.6));
     }
     
     _textarea->set(SizeLimit{max(700.f, float(screen_dimensions.width - 200.f - 500.f)), 180.f});
@@ -2277,8 +2322,8 @@ void Accumulation::update_display(gui::Entangled &e, const std::string& text) {
                 }
                 
                 e.add<Circle>(offset, Radius{5}, LineClr{color}, FillClr{color.multiply_alpha(0.5)});
-                auto text = e.add<Text>(Str(Meta::toStr(i)), Loc(offset + Vec2(0, Base::default_line_spacing(font) + 2)), TextClr(White), font);
-                text = e.add<Text>(Str(dec<2>(d * 100.f).toStr()+"%"), Loc(offset + Vec2(0, Base::default_line_spacing(font) * 2 + 4)), TextClr(Cyan), font);
+                auto text = e.add<Text>(Str(Meta::toStr(i)), Loc(offset + Vec2(0, Base::default_line_spacing(font) + 2)), TextClr(White), Font_t{font});
+                text = e.add<Text>(Str(dec<2>(d * 100.f).toStr()+"%"), Loc(offset + Vec2(0, Base::default_line_spacing(font) * 2 + 4)), TextClr(Cyan), Font_t{font});
                 offset += Vec2(max(15, text->local_bounds().width + 10), 0);
                 
                 ++i;
