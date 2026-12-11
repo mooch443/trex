@@ -683,11 +683,7 @@ ssize_t BitSet_any(BitSet _this)
         return -1;
     
     size_t i = *(_this.first) - 1;
-#ifdef __EMSCRIPTEN__
     return (ssize_t)(lb(uint64_t(*(_this.limbs + i)) & -uint64_t(*(_this.limbs + i))) + (i << 6L));
-#else
-    return (ssize_t)(lb(size_t(*(_this.limbs + i)) & -size_t(*(_this.limbs + i))) + (i << 6L));
-#endif
 }
 
 
