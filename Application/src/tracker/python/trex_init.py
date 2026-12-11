@@ -39,6 +39,8 @@ def enable_utf8() -> None:
 
 enable_utf8()
 
+if sys.platform == 'emscripten':
+    print('[py] Importing NumPy', flush=True)
 import numpy as np
 import TRex
 
@@ -56,6 +58,8 @@ import TRex
 #print("TensorFlow version:", tf.__version__)
 
 try:
+    if sys.platform == 'emscripten':
+        TRex.log('Importing PyTorch')
     import torch
     TRex.log("PyTorch version:"+str(torch.__version__))
 
@@ -101,7 +105,17 @@ try:
             "Update the NVIDIA driver or install a PyTorch build compatible with the installed driver."
         )
 
-    if cuda_available:
+    webgpu = getattr(torch, 'webgpu', None) if sys.platform == 'emscripten' else None
+    if webgpu is not None:
+        TRex.log('Checking WebGPU availability')
+        if webgpu.is_available():
+            adapter = webgpu.get_device_name()
+            TRex.log(f"PyTorch WebGPU device 0: {adapter}")
+            set_version(sys.version, True, adapter)
+        else:
+            TRex.log('WebGPU unavailable. Automatic device selection will use the CPU.')
+
+    elif cuda_available:
         num_gpus = torch.cuda.device_count()
         for i in range(num_gpus):
             TRex.log(f"PyTorch CUDA Device {i}: {torch.cuda.get_device_name(i)}")

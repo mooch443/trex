@@ -1,13 +1,20 @@
 # -*- coding: utf-8 -*-
 """Production entry points used by the C++ detector bridge."""
 
+import sys
 from typing import List, Optional
 
 from trex_detection_model import TRexDetection
 import TRex
 
+if sys.platform == "emscripten":
+    TRex.log("[detector] Importing trex_yolo")
 from trex_yolo import YOLOModel
+if sys.platform == "emscripten":
+    TRex.log("[detector] Importing trex_rfdetr")
 from trex_rfdetr import RFDETRModel, is_rfdetr_checkpoint
+if sys.platform == "emscripten":
+    TRex.log("[detector] Detector imports complete")
 
 model: Optional[TRexDetection] = None
 image_size = [640,640]
@@ -40,6 +47,8 @@ def load_yolo(configs : List[TRex.ModelConfig]):
     global model
     models = []
     for config in configs:
+        if sys.platform == "emscripten":
+            TRex.log(f"[detector] Identifying checkpoint {config.model_path}")
         model_class = (
             RFDETRModel
             if is_rfdetr_checkpoint(config.model_path)

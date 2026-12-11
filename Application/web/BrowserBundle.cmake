@@ -15,7 +15,7 @@ if(web_source_revision_length EQUAL 40 AND web_source_revision MATCHES "^[0-9a-f
     set(web_source_url "https://github.com/mooch443/trex/tree/${web_source_revision}")
     set(web_source_hidden "")
 endif()
-if(TREX_WEB_PYTHON_ROOT)
+if(TREX_WEB_PYTHON_SDK)
     set(web_workspace "/app")
     set(web_initial_memory 1000MB)
 else()
@@ -25,7 +25,7 @@ endif()
 configure_file("${web_sources}/index.html" "${web_output}/index.html" @ONLY)
 configure_file("${CMAKE_SOURCE_DIR}/src/commons/examples/test_gui.htaccess" "${web_output}/.htaccess" COPYONLY)
 commons_enable_web_content(${TREXA_EXEC_NAME})
-target_link_options(${TREXA_EXEC_NAME} PRIVATE -sUSE_GLFW=3 -sFULL_ES3=1
+target_link_options(${TREXA_EXEC_NAME} PRIVATE -Wl,--fatal-warnings -sUSE_GLFW=3 -sFULL_ES3=1
     -sINITIAL_MEMORY=${web_initial_memory} -sPTHREAD_POOL_SIZE=48 -sSTACK_SIZE=2097152 -sASYNCIFY_STACK_SIZE=131072
     "SHELL:--pre-js \"${web_sources}/workspace.js\""
     "SHELL:--pre-js \"${web_sources}/webgl-memory.js\"")
@@ -99,48 +99,26 @@ set(web_files
     "${web_output}/${TREXA_EXEC_NAME}.wasm"
     "${web_output}/${TREXA_EXEC_NAME}.data")
 
-if(TREX_WEB_PYTHON_ROOT)
+if(TREX_WEB_PYTHON_SDK)
+    target_link_libraries(${TREXA_EXEC_NAME} PRIVATE WasmTorchRuntime::Runtime)
+    target_compile_definitions(${TREXA_EXEC_NAME} PRIVATE TREX_WEB_RUNTIME_SDK)
     configure_file("${web_sources}/vi-diagnostics.js" "${web_output}/vi-diagnostics.js" COPYONLY)
     list(APPEND web_files "${web_output}/vi-diagnostics.js")
-    set(python_lib "${TREX_WEB_PYTHON_ROOT}/lib/python3.11")
-    file(GLOB_RECURSE packages CONFIGURE_DEPENDS "${python_lib}/site-packages/*")
-    # Compiling SymPy's deeply nested quintic expressions can exhaust Safari's Wasm stack during import.
-    set(quintic_dir "${python_lib}/site-packages/sympy/polys")
-    set(quintic_bytecode "${quintic_dir}/__pycache__/polyquinticconst.cpython-311.pyc")
-    add_custom_command(OUTPUT "${quintic_bytecode}"
-        COMMAND "${Python_EXECUTABLE}" -I -m compileall -q -f --invalidation-mode checked-hash
-            -d "/python/lib/python3.11/site-packages/sympy/polys" "${quintic_dir}/polyquinticconst.py"
-        DEPENDS "${quintic_dir}/polyquinticconst.py" VERBATIM)
-    list(APPEND packages "${quintic_bytecode}")
-    list(REMOVE_DUPLICATES packages)
-    if(EMSCRIPTEN_STATIC_SITE_PACKAGES)
-        include("${web_sources}/StaticSitePackages.cmake")
-    else()
-        # Generate the loader from the finalized exports, including Asyncify's
-        # dynCall wrappers used by pthread entry points and GUI callbacks.
-        target_link_options(${TREXA_EXEC_NAME} PRIVATE -sMAIN_MODULE=1 -sEXPORT_ALL=1
-            "SHELL:--js-library \"${web_sources}/python-runtime.js\"")
-        set_property(TARGET ${TREXA_EXEC_NAME} APPEND PROPERTY LINK_DEPENDS "${web_sources}/python-runtime.js")
-        # NumPy and Torch import libc functions that TRex itself never calls.
-        target_link_libraries(${TREXA_EXEC_NAME} PRIVATE "-Wl,--whole-archive,-lc-mt,-lc++abi-mt,--no-whole-archive")
-        add_custom_command(OUTPUT "${web_output}/python-packages.zip"
-            COMMAND "${CMAKE_COMMAND}" -E tar cf "${web_output}/python-packages.tmp.zip" --format=zip site-packages
-            COMMAND "${CMAKE_COMMAND}" -E rename "${web_output}/python-packages.tmp.zip" "${web_output}/python-packages.zip"
-            WORKING_DIRECTORY "${python_lib}" DEPENDS ${packages} VERBATIM)
-        add_custom_target(trex_web_packages DEPENDS "${web_output}/python-packages.zip")
-        add_dependencies(${TREXA_EXEC_NAME} trex_web_packages)
-        list(APPEND web_files "${web_output}/python-packages.zip")
-    endif()
-    target_link_options(${TREXA_EXEC_NAME} PRIVATE "SHELL:--exclude-file '*/site-packages'")
-    trex_preload("${python_lib}" "/python/lib/python3.11")
-    trex_preload("${web_sources}/browser_packages.py" "/assets/browser_packages.py")
     file(GLOB python_scripts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/python/*.py")
-    foreach(script IN LISTS python_scripts)
-        get_filename_component(name "${script}" NAME)
-        if(NOT name MATCHES "^test_")
-            trex_preload("${script}" "/assets/${name}")
-        endif()
-    endforeach()
+    list(FILTER python_scripts EXCLUDE REGEX "/test_[^/]*$")
+    if(TREX_WEBGPU_SMOKE_TEST)
+        add_library(trex_webgpu_app_tests OBJECT "${web_sources}/webgpu-app-tests.cpp")
+        set_target_properties(trex_webgpu_app_tests PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+        target_link_libraries(trex_webgpu_app_tests PRIVATE commons)
+        target_sources(${TREXA_EXEC_NAME} PRIVATE $<TARGET_OBJECTS:trex_webgpu_app_tests>)
+        target_link_options(${TREXA_EXEC_NAME} PRIVATE "SHELL:--pre-js \"${web_sources}/webgpu-smoke.js\"")
+        set_property(TARGET ${TREXA_EXEC_NAME} APPEND PROPERTY LINK_DEPENDS "${web_sources}/webgpu-smoke.js")
+        foreach(test webgpu_identity webgpu_detection webgpu_unavailable)
+            list(APPEND python_scripts "${CMAKE_SOURCE_DIR}/Tests/web/${test}.py")
+        endforeach()
+    endif()
+    wasm_torch_preload_python(${TREXA_EXEC_NAME}
+        PYTHON "${Python_EXECUTABLE}" MOUNT /assets FILES ${python_scripts})
 endif()
 
 set(TREX_WEB_EM_FLAGS "" CACHE STRING "Additional linker flags for the TRex browser executable")
@@ -148,8 +126,4 @@ if(NOT TREX_WEB_EM_FLAGS STREQUAL "")
     # Keep overrides grouped so CMake's de-duplication preserves their position.
     target_link_options(${TREXA_EXEC_NAME} PRIVATE "SHELL:${TREX_WEB_EM_FLAGS}")
 endif()
-if(TREX_WEB_PYTHON_ROOT AND EMSCRIPTEN_STATIC_SITE_PACKAGES)
-    target_link_options(${TREXA_EXEC_NAME} PRIVATE -sMAIN_MODULE=0 -sSIDE_MODULE=0)
-endif()
-
 install(FILES ${web_files} DESTINATION . COMPONENT trex-web EXCLUDE_FROM_ALL)

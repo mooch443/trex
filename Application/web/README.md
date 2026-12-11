@@ -16,14 +16,17 @@ installs an edition chooser at the combined site's root. Select **Launch Standar
 or **Launch Python**, or add `?edition=standard` or `?edition=python` to open an
 edition directly. Single-edition installs open TRex directly.
 
-Use `build.sh standard` or `build.sh python` to build one edition. Ctrl-C stops
+Use `build.sh standard` or `build.sh python` to build one edition. The Python
+edition links its extensions statically and includes WebGPU by default. Pass
+`--no-webgpu` for static Python with CPU support only, or `--dynamic-site-packages`
+for the Python edition that loads Wasm extensions at runtime. Ctrl-C stops
 the server or interrupts the build. Rerun the same build command to resume.
 `--serve` refreshes the installed site from the most recent build and sends
 `Cache-Control: no-store` on localhost.
 
 Standard starts with 256 MiB of Wasm memory by default. Python starts with
-1,000 MiB. Both can grow as needed. Pass Emscripten linker settings after the
-defaults with `--em-flags`.
+1,000 MiB. Both use `GROWABLE_ARRAYBUFFERS=2` and can grow as needed. Pass
+Emscripten linker settings after the defaults with `--em-flags`.
 Changing or omitting the flags on the next build updates the link without a
 reset. The flags apply to the selected TRex editions.
 
@@ -31,12 +34,50 @@ reset. The flags apply to the selected TRex editions.
 Application/web/build.sh --em-flags '-sGROWABLE_ARRAYBUFFERS=1'
 ```
 
-To link the bundled Python extensions into the wasm32 executable, pass
-`--static-site-packages` when building the Python edition or both editions.
-For a direct CMake configuration, use `-DEMSCRIPTEN_STATIC_SITE_PACKAGES=ON`
-with the browser dependency outputs already in place. The default is `OFF`.
-The static edition downloads its Python assets with `trex.data` and does
-not load Wasm side modules at runtime.
+The static edition bundles its Python assets in `trex.data`. For a direct CMake
+configuration with static Python and WebGPU, set `-DEMSCRIPTEN_STATIC_SITE_PACKAGES=ON`
+and `-DUSE_WEBGPU=ON` with the matching SDK selected by `TREX_WEB_PYTHON_SDK`.
+
+To prepare the combined upload with WebGPU in the Python edition, build both
+editions and upload the contents of `Application/tmp/webui-site/install/web`,
+including the edition chooser and both edition directories.
+
+```sh
+Application/web/build.sh all
+```
+
+### Browser Python and WebGPU
+
+```sh
+Application/web/build.sh all
+Application/web/build.sh all --serve
+```
+
+The Python edition uses the checksum-pinned WasmTorchRuntime SDK with TRex's
+OpenCV configuration. The SDK includes Python, NumPy, Torch and the optional
+WebGPU backend. It also packages checked-hash bytecode for the standard
+library, site packages and shipped TRex scripts. Use `TREX_WEB_PYTHON_SDK`
+to develop against an SDK installed from source. [SDK release](https://github.com/mooch443/wasm-torch-runtime/releases/tag/v0.1.0)
+
+Choose **WebGPU** in the GPU settings or pass `-gpu_torch_device webgpu`
+with `-gpu_torch_device_index 0`. Automatic selection uses the CPU when
+the browser cannot provide a GPU. An explicit WebGPU selection reports a
+device initialization failure.
+
+Build with `--webgpu-smoke-test` to enable the TRex browser diagnostics. Open
+each diagnostic in a fresh page.
+
+| Query parameter | Check |
+| --- | --- |
+| `webgpu-smoke` | Run the fork's compute and readback check in a WebGPU build. |
+| `webgpu-identity` | Exercise TRex's V200 training, validation, prediction, and checkpoint paths. |
+| `webgpu-identity-cpu` | Run the same V200 workload on the CPU. |
+| `webgpu-detection` | Compare YOLO26 detection and segmentation on the bundled sample across CPU and WebGPU. |
+| `webgpu-unavailable` | Verify CPU selection and the explicit WebGPU error when adapter discovery fails. |
+
+Run the standalone SDK's browser tests for device math, optimizer parity,
+buffer reuse, device loss, and Python package coverage.
+[Standalone browser runtime](https://github.com/mooch443/wasm-torch-runtime)
 
 ## Try the samples
 

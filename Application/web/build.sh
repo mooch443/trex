@@ -11,7 +11,9 @@ reset=false
 serve=false
 install=false
 em_flags=
-static_site_packages=OFF
+static_site_packages=
+webgpu_smoke_test=OFF
+use_webgpu=
 while [[ $# -gt 0 ]]; do
     arg=$1
     case "$arg" in
@@ -21,6 +23,10 @@ while [[ $# -gt 0 ]]; do
         --serve) serve=true ;;
         --install) install=true ;;
         --static-site-packages) static_site_packages=ON ;;
+        --dynamic-site-packages) static_site_packages=OFF ;;
+        --webgpu-smoke-test) webgpu_smoke_test=ON ;;
+        --webgpu) use_webgpu=ON ;;
+        --no-webgpu) use_webgpu=OFF ;;
         --em-flags)
             if [[ $# -lt 2 ]]; then echo "--em-flags requires a quoted list of linker flags." >&2; exit 2; fi
             em_flags=$2
@@ -37,8 +43,13 @@ The combined site is installed in Application/tmp/webui-site/install/web.
 --install refreshes that site from an existing build. --serve serves it with Cache-Control: no-store.
 --em-flags 'FLAGS' appends Emscripten linker flags after the defaults for TRex.
 For example: --em-flags '-sGROWABLE_ARRAYBUFFERS=1 -sINITIAL_MEMORY=128MB'
-Omit --em-flags on a subsequent build to restore the defaults.
---static-site-packages links Python extensions into the wasm32 executable.
+Both editions default to -sGROWABLE_ARRAYBUFFERS=2.
+Omit --em-flags on a subsequent build to restore the linker defaults.
+The Python edition defaults to statically linked Python extensions and WebGPU.
+--static-site-packages and --webgpu select those options explicitly.
+--dynamic-site-packages builds the CPU edition with runtime-loaded Python extensions.
+--no-webgpu builds static Python with CPU support only.
+--webgpu-smoke-test adds the WebGPU compute test to the statically linked Python edition.
 Set TREX_WEB_YOLO_SAMPLE to an absolute MP4 path to replace videos/clip-0000.mp4.
 Set it to an empty value to remove the sample from a subsequent build.
 Build prerequisites: Bash, git, Python 3 with venv and pip, curl, a native C/C++ toolchain,
@@ -54,9 +65,25 @@ if [[ -n "$em_flags" ]] && { $serve || $install; }; then
     echo "--em-flags requires a build. Run --install or --serve after building." >&2
     exit 2
 fi
-if [[ "$static_site_packages" == ON ]] && { [[ "$profile" == standard ]] || $serve || $install; }; then
-    echo "--static-site-packages requires building the Python edition." >&2
+if [[ "$profile" == standard ]] || $serve || $install; then
+    if [[ "$static_site_packages" == ON ]]; then
+        echo "--static-site-packages requires building the Python edition." >&2
+        exit 2
+    fi
+    static_site_packages=${static_site_packages:-OFF}
+else
+    static_site_packages=${static_site_packages:-ON}
+fi
+use_webgpu=${use_webgpu:-$static_site_packages}
+if [[ "$webgpu_smoke_test" == ON || "$use_webgpu" == ON ]] && [[ "$static_site_packages" != ON ]]; then
+    echo "--webgpu and --webgpu-smoke-test require --static-site-packages." >&2
     exit 2
+fi
+if ! $serve && ! $install; then
+    case " $em_flags " in
+        *" -sGROWABLE_ARRAYBUFFERS="*|*" -s GROWABLE_ARRAYBUFFERS="*) ;;
+        *) em_flags="-sGROWABLE_ARRAYBUFFERS=2${em_flags:+ $em_flags}" ;;
+    esac
 fi
 standard_build="$root/Application/tmp/webui-build"
 python_build="$root/Application/tmp/webui-python-build"
@@ -90,9 +117,7 @@ check_edition() {
         echo "The $edition build is unfinished. Resume it with Application/web/build.sh $edition before installing." >&2
         return 1
     fi
-    if [[ ! -s "$build/web/trex.wasm" || ! -s "$build/web/trex.js" || ! -s "$build/web/trex.data" ]] ||
-       { [[ "$edition" == python && ! -s "$build/web/python-packages.zip" ]] &&
-         ! grep -Fxq 'EMSCRIPTEN_STATIC_SITE_PACKAGES:BOOL=ON' "$build/CMakeCache.txt"; }; then
+    if [[ ! -s "$build/web/trex.wasm" || ! -s "$build/web/trex.js" || ! -s "$build/web/trex.data" ]]; then
         echo "Build $edition first with Application/web/build.sh $edition." >&2
         return 1
     fi
@@ -134,7 +159,7 @@ if $serve; then
     exec "${EMSDK_PYTHON:-python3}" -B -E Application/web/serve.py "$sdk/upstream/emscripten" \
         --no-browser --hostname 127.0.0.1 --port "${PORT:-8173}" "$site/index.html"
 fi
-for tool in git python3 curl make pkg-config rsync tar cmake ninja; do
+for tool in git python3 curl make pkg-config rsync shasum tar cmake ninja; do
     command -v "$tool" >/dev/null || { echo "Missing $tool. See Application/web/build.sh --help." >&2; exit 1; }
 done
 has_step_outputs() {
@@ -147,25 +172,20 @@ has_step_outputs() {
             [[ -s "$libdir/libavcodec.a" && -s "$libdir/libswscale.a" &&
                -s "$libdir/libavutil.a" && -s "$libdir/libx264.a" ]] &&
                 grep -q -- '-fPIC' "$root/Application/tmp/webui-codecs/ffmpeg/ffbuild/config.mak" ;;
-        host-*) [[ -x "$work/host/python" || -x "$work/host/python.exe" ]] ;;
-        cpython-*) [[ -s "$work/install/python/include/python3.11/Python.h" &&
-                      -s "$work/install/python/lib/libffi.a" &&
-                      -s "$work/install/python/lib/python3.11/encodings/__init__.py" ]] ;;
-        detector-*) [[ -s "$work/install/python/lib/python3.11/lib-dynload/_lzma.cpython-311-wasm32-emscripten.so" &&
-                        -s "$work/install/python/lib/python3.11/site-packages/torchvision/_C.cpython-311-wasm32-emscripten.so" ]] ;;
-        requests-*) local packages_dir=${artifact%/requests/__init__.py}
-            [[ -f "$packages_dir/urllib3/__init__.py" && -f "$packages_dir/charset_normalizer/__init__.py" &&
-               -f "$packages_dir/idna/__init__.py" && -f "$packages_dir/certifi/cacert.pem" ]] ;;
-        python-extras-*) [[ -s "${artifact%/dill/__init__.py}/tqdm/__init__.py" ]] ;;
-        torch-*) [[ -s "$work/install/python/lib/python3.11/site-packages/torchgen/__init__.py" ]] ;;
-        numpy-*) [[ -s "$work/install/python/lib/python3.11/site-packages/numpy/core/include/numpy/arrayobject.h" ]] ;;
         trex-*) [[ -s "${artifact%/*}/trex.wasm" && -s "${artifact%/*}/trex.data" ]] ;;
     esac
 }
 step() {
     local id=$1 label=$2 artifact=$3
     shift 3
-    if [[ "$id" != trex-* && ! -e "$work/progress/$id.running" ]] && has_step_outputs "$id" "$artifact"; then
+    local done_file="$work/progress/$id.done" cached=true
+    case "$id" in
+        codecs-*)
+            done_file="$work/progress/$id.checked-signatures.done"
+            [[ -f "$done_file" ]] || cached=false ;;
+        trex-*) cached=false ;;
+    esac
+    if $cached && [[ ! -e "$work/progress/$id.running" ]] && has_step_outputs "$id" "$artifact"; then
         echo "[done] $label"; return
     fi
     echo; echo "[next] $label"
@@ -173,7 +193,7 @@ step() {
     echo "Log: $work/progress/$id.log"
     (set -e; "$@") 2>&1 | tee "$work/progress/$id.log"
     has_step_outputs "$id" "$artifact" || { echo "Expected build output missing: $artifact" >&2; exit 1; }
-    mv -f "$work/progress/$id.running" "$work/progress/$id.done"
+    mv -f "$work/progress/$id.running" "$done_file"
 }
 install_sdk() {
     unset EMSDK_PYTHON EMSDK_NODE EM_CONFIG EM_CACHE
@@ -182,17 +202,56 @@ install_sdk() {
     "$sdk/emsdk" install 7.0.4
     "$sdk/emsdk" activate 7.0.4
 }
+fetch_runtime_sdk() {
+    local edition digest tag=v0.1.0
+    if [[ "$use_webgpu" == ON ]]; then
+        edition=static-webgpu-external
+        digest=5c67b058653930dc4577ba463bf69f49d7d3464d6985030d0491398e42ee306c
+    elif [[ "$static_site_packages" == ON ]]; then
+        edition=static-cpu-external
+        digest=70419af15edd324b94f3ce35a052e9b5c62724a3ac14dce8f1795422a6c060d1
+    else
+        edition=dynamic-cpu-external
+        tag=v0.1.1
+        digest=17d170b7e5356e55e3c6c53f5b24919a0991ec13e6d39657f11d6b46374786fb
+    fi
+    local name="wasm-torch-runtime-$edition"
+    local release="$work/sdk/$tag" url
+    url="https://github.com/mooch443/wasm-torch-runtime/releases/download/$tag/$name.tar.gz"
+    local archive="$release/$name.tar.gz"
+    mkdir -p "$release"
+    if [[ ! -s "$archive" ]]; then
+        curl --fail --location --retry 3 "$url" -o "$archive.part"
+        printf '%s  %s\n' "$digest" "$archive.part" | shasum -c - >&2
+        mv "$archive.part" "$archive"
+    fi
+    printf '%s  %s\n' "$digest" "$archive" | shasum -c - >&2
+    if [[ ! -f "$release/$name/manifest.json" ]]; then
+        local stage
+        stage=$(mktemp -d "$release/extract.XXXXXX")
+        tar -xzf "$archive" -C "$stage"
+        mv "$stage/$name" "$release/"
+        rmdir "$stage"
+    fi
+    printf '%s\n' "$release/$name"
+}
 build_trex() {
     local edition=$1 build=$2
-    local flags=(-DTREX_WEB_PYTHON_ROOT=)
+    local runtime_sdk=
+    local flags=(-DTREX_WEB_PYTHON_SDK=)
     local prefix=
     local static_packages=OFF
+    local webgpu_smoke=OFF
+    local webgpu=OFF
     if [[ "$edition" == python ]]; then
         static_packages=$static_site_packages
-        prefix="$work/install/python"
-        local host="$work/host/python"
-        if [[ $(uname -s) == Darwin ]]; then host="$host.exe"; fi
-        flags=("-DTREX_WEB_PYTHON_ROOT=$prefix" "-DPython_EXECUTABLE=$host"
+        webgpu_smoke=$webgpu_smoke_test
+        webgpu=$use_webgpu
+        runtime_sdk=$TREX_WEB_PYTHON_SDK
+        prefix=$runtime_sdk
+        local host
+        host=$(bash "$prefix/share/wasm-torch-runtime/prepare-host-python.sh" "$work")
+        flags=("-DTREX_WEB_PYTHON_SDK=$runtime_sdk" "-DPython_EXECUTABLE=$host"
                "-DPython_INCLUDE_DIR=$prefix/include/python3.11" "-DPython_LIBRARY=$prefix/lib/libpython3.11.a")
     fi
     if [[ ! -f Application/src/commons/CMakeLists.txt ]]; then
@@ -212,10 +271,14 @@ build_trex() {
        ! grep -Fxq "CMAKE_BUILD_TYPE:STRING=Release" "$cache" ||
        ! grep -Fxq "TREX_WEB_EM_FLAGS:STRING=$em_flags" "$cache" ||
        ! grep -Fxq "EMSCRIPTEN_STATIC_SITE_PACKAGES:BOOL=$static_packages" "$cache" ||
-       ! grep -Fxq "TREX_WEB_PYTHON_ROOT:PATH=$prefix" "$cache"; then
+       ! grep -Fxq "TREX_WEBGPU_SMOKE_TEST:BOOL=$webgpu_smoke" "$cache" ||
+       ! grep -Fxq "USE_WEBGPU:BOOL=$webgpu" "$cache" ||
+       ! grep -Fxq "TREX_WEB_PYTHON_SDK:PATH=$runtime_sdk" "$cache"; then
         emcmake cmake -S Application -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             "-DCOMMONS_EXAMPLE_FONTS=$root/Application/src/fonts" \
             "-DEMSCRIPTEN_STATIC_SITE_PACKAGES:BOOL=$static_packages" \
+            "-DTREX_WEBGPU_SMOKE_TEST:BOOL=$webgpu_smoke" \
+            "-DUSE_WEBGPU:BOOL=$webgpu" \
             "-DTREX_WEB_EM_FLAGS:STRING=$em_flags" "${flags[@]}"
     fi
     cmake --build "$build" -j"${JOBS:-6}" --target trex
@@ -223,35 +286,15 @@ build_trex() {
 echo "TRex browser build • $profile • temporary files stay in Application/tmp"
 step sdk-7.0.4 "Install and activate Emscripten 7.0.4" "$sdk/.emscripten" install_sdk
 activate_sdk
+# Also check emcc invocations made by nested dependency builds.
+export EMCC_CFLAGS="${EMCC_CFLAGS:+$EMCC_CFLAGS }-Werror=cast-function-type-mismatch"
 step codecs-pic-7.0.4 "Build x264 and FFmpeg for Wasm" "$root/Application/tmp/webui-codecs/install/lib/libavformat.a" bash Application/web/build-codecs.sh
 if [[ "$profile" != python ]]; then
     step trex-standard "Configure, compile and package standard TRex" "$standard_build/web/trex.js" build_trex standard "$standard_build"
 fi
 if [[ "$profile" != standard ]]; then
-    step host-3.11.14 "Build the native Python 3.11 generators" "$work/tools/bin/cython" bash Application/web/build-python.sh host
-    step cpython-3.11.14 "Build embedded Wasm CPython" "$work/install/python/lib/libpython3.11.a" bash Application/web/build-python.sh cpython
-    step numpy-1.26.4 "Cross-build NumPy" "$work/install/python/lib/python3.11/site-packages/numpy/core/_multiarray_umath.cpython-311-wasm32-emscripten.so" bash Application/web/build-python.sh numpy
-    step pillow-11.3.0 "Build Pillow for the detector" "$work/install/python/lib/python3.11/site-packages/PIL/_imaging.cpython-311-wasm32-emscripten.so" bash Application/web/build-python.sh pillow
-    step torch-2.7.1 "Cross-build CPU PyTorch and its CPython extension" "$work/install/python/lib/python3.11/site-packages/torch/_C.cpython-311-wasm32-emscripten.so" bash Application/web/build-python.sh torch
-    step detector-8.4.104 "Build torchvision CPU operators and install Ultralytics" "$work/install/python/lib/python3.11/site-packages/ultralytics/__init__.py" bash Application/web/build-python.sh detector
-    packages="$work/install/python/lib/python3.11/site-packages"
-    step requests-2.32.5 "Install browser model download dependencies" "$packages/requests/__init__.py" \
-        "$work/tools/bin/python" -m pip install --target "$packages" --no-compile --only-binary=:all: \
-        --platform any --python-version 3.11 --implementation py --abi none \
-        'requests==2.32.5' 'urllib3==2.6.3' 'charset-normalizer==3.4.4' 'idna==3.11' 'certifi==2026.1.4'
-    step python-extras-dill-0.4.0-tqdm-4.67.1 "Install dill and tqdm for embedded Python" "$packages/dill/__init__.py" \
-        "$work/tools/bin/python" -m pip install --target "$packages" --no-deps --no-compile --only-binary=:all: \
-        --platform any --python-version 3.11 --implementation py --abi none \
-        'dill==0.4.0' 'tqdm==4.67.1'
-    for patchfile in Application/web/patches/{urllib3-wasm,model-download}.patch; do
-        if ! patch -sfR --dry-run -d "$packages" -p1 < "$patchfile"; then
-            patch -sf -d "$packages" -p1 < "$patchfile"
-        fi
-    done
-    # Ultralytics imports its training classes when loading a detection checkpoint.
-    # Load matplotlib only when the trainer actually plots its labels.
-    if ! patch -sfR --dry-run -d "$packages" -p1 < Application/web/patches/ultralytics-wasm.patch; then
-        patch -sf -d "$packages" -p1 < Application/web/patches/ultralytics-wasm.patch
+    if [[ -z "${TREX_WEB_PYTHON_SDK:-}" ]]; then
+        TREX_WEB_PYTHON_SDK=$(fetch_runtime_sdk)
     fi
     step trex-python "Configure, compile and package TRex with Python" "$python_build/web/trex.js" build_trex python "$python_build"
 fi

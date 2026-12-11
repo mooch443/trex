@@ -144,7 +144,16 @@ else()
 endif()
 
 if(EMSCRIPTEN)
-    include("${CMAKE_SOURCE_DIR}/web/PythonCV.cmake")
+    target_compile_definitions(trex_python PRIVATE TREX_WEB_RUNTIME_SDK)
+    target_include_directories(trex_python PRIVATE "${TREX_WEB_PYTHON_SDK}/include")
+    if(EMSCRIPTEN_STATIC_SITE_PACKAGES)
+        # Keep the host's pybind11 symbols separate from those in libtorch_python.
+        target_compile_definitions(trex_python PRIVATE pybind11=trex_pybind11)
+        foreach(slot clear getbuffer meta_call meta_dealloc meta_getattro meta_setattro
+                     object_dealloc object_init object_new releasebuffer static_get static_set traverse)
+            target_compile_definitions(trex_python PRIVATE "pybind11_${slot}=trex_pybind11_${slot}")
+        endforeach()
+    endif()
     return()
 endif()
 

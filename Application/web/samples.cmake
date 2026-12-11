@@ -24,7 +24,7 @@ trex_web_recent(test pv test.settings)
 trex_web_recent(8guppies_20s pv 8guppies_20s.settings)
 
 set(TREX_WEB_YOLO_SAMPLE "${recordings}/clip-0000.mp4" CACHE FILEPATH "Movie for the browser YOLO example")
-if(TREX_WEB_PYTHON_ROOT AND TREX_WEB_YOLO_SAMPLE)
+if(TREX_WEB_PYTHON_SDK AND TREX_WEB_YOLO_SAMPLE)
     if(NOT EXISTS "${TREX_WEB_YOLO_SAMPLE}" OR IS_DIRECTORY "${TREX_WEB_YOLO_SAMPLE}")
         message(FATAL_ERROR "TREX_WEB_YOLO_SAMPLE must point to an existing MP4 file")
     endif()

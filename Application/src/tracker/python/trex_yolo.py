@@ -1,3 +1,5 @@
+import sys
+
 from ultralytics import YOLO
 import ultralytics.utils
 
@@ -599,6 +601,8 @@ class YOLOModel(DetectionModel):
         """
         # Load the model from the specified path
         try:
+            if sys.platform == "emscripten":
+                TRex.log(f"[detector] Loading YOLO checkpoint {self.config.model_path} on the CPU")
             self.ptr = YOLO(self.config.model_path).to("cpu")
             print(f"Loaded model {self} onto the CPU first.")
         except Exception as e:
@@ -668,6 +672,8 @@ class YOLOModel(DetectionModel):
                 TRex.warn(f"Could not disable end2end before fuse: {e}")
 
         try:
+            if sys.platform == "emscripten":
+                TRex.log("[detector] Fusing YOLO model on the CPU")
             self.ptr.fuse()
         except Exception as e:
             TRex.warn(f"Model fuse() failed, continuing unfused: {e}")
@@ -679,6 +685,8 @@ class YOLOModel(DetectionModel):
             except Exception as e:
                 TRex.warn(f"Model half() failed: {e}")
 
+        if sys.platform == "emscripten":
+            TRex.log(f"[detector] Moving YOLO model to {self.device}")
         self.ptr.to(self.device)
         TRex.log(f"Moved model {self} to device {self.device}.")
 
@@ -725,6 +733,10 @@ class YOLOModel(DetectionModel):
                 radii = {i: 20 for i in range(len(self.ptr.names))}
                 kwargs["radii"] = radii
         
+        trace_first_batch = sys.platform == "emscripten" and self.ptr.predictor is None
+        if trace_first_batch:
+            TRex.log(f"[detector] Starting first YOLO batch on {self.device} ({len(images)} images)")
+
         if self.config.use_tracking and self.ptr.task != "semantic":
             for image, scale, offset in zip(images, scales, offsets):
                 results.append((self.ptr.track(image, tracker="bytetrack.yaml", persist=True, device=self.device, **kwargs)[0], scale, offset))
@@ -732,7 +744,10 @@ class YOLOModel(DetectionModel):
             results = self.ptr.predict(images, device=self.device, stream=True, **kwargs)
             results = [(r, scale, offset) for r, scale, offset in zip(results, scales, offsets)]
 
-        return [StrippedYoloResults(r, scale, offset) for r, scale, offset in results]
+        results = [StrippedYoloResults(r, scale, offset) for r, scale, offset in results]
+        if trace_first_batch:
+            TRex.log("[detector] First YOLO batch returned")
+        return results
 
 
 class TRexYOLO(TRexDetection):

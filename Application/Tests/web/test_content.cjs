@@ -106,6 +106,24 @@ test('TRex restores its Recent Items and opens legacy paths through the configur
     }
 });
 
+test('bundled Python scripts and their bytecode are available in the workspace', () => {
+    const cache = 'trex_init.cpython-311.pyc';
+    const {FS} = workspace(() => assert.fail('unexpected Python asset request'), context => {
+        const {FS, Module} = context;
+        FS.mkdirTree('/assets/__pycache__');
+        write(FS, '/assets/trex_init.py', 'startup source');
+        write(FS, '/assets/__pycache__/' + cache, 'bundled bytecode');
+        Module.onRuntimeInitialized = undefined;
+
+        vm.runInContext('(function () {' + fs.readFileSync(path.join(app, 'web/workspace.js'), 'utf8') + '})()', context);
+        Module.onRuntimeInitialized();
+        return Module.commonsWebContent;
+    });
+
+    assert.equal(read(FS, '/app/trex_init.py'), 'startup source');
+    assert.equal(read(FS, '/app/__pycache__/' + cache), 'bundled bytecode');
+});
+
 test('two readers share a body and an open descriptor survives a local replacement', async () => {
     let finish;
     const {FS, prepare, requests, active} = workspace(() => new Promise(resolve => { finish = resolve; }));
