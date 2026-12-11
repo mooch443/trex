@@ -1325,10 +1325,9 @@ Sample::Ptr DataStore::sample(
 }
 
 void DataStore::write(cmn::DataFormat& data, int /*version*/) {
-#if !COMMONS_NO_PYTHON
-    {
-        std::shared_lock guard(cache_mutex());
-        if (_probability_cache.empty()) {
+    if (empty() && number_labels() == 0) {
+        std::shared_lock guard(range_mutex());
+        if (_ranged_labels.empty()) {
             data.write<uchar>(0);
             return;
         }
@@ -1357,9 +1356,8 @@ void DataStore::write(cmn::DataFormat& data, int /*version*/) {
             data.write<uint32_t>(narrow_cast<uint32_t>(v.size())); // number of blobs assigned
 
             for (auto& [bdx, label] : v) {
-                assert(label.has_value());
                 data.write<uint32_t>((uint32_t)bdx); // blob id
-                data.write<int32_t>(label.value()); // label id
+                data.write<int32_t>(label.has_value() ? label.value() : -1); // label id
             }
             ++k;
         }
@@ -1375,17 +1373,13 @@ void DataStore::write(cmn::DataFormat& data, int /*version*/) {
             data.write<uint32_t>(ranged._range.start().get());
             data.write<uint32_t>(ranged._range.end().get());
 
-            assert(ranged._label.has_value());
-            data.write<int32_t>(ranged._label.value());
+            data.write<int32_t>(ranged._label.has_value() ? ranged._label.value() : -1);
 
             assert(size_t(ranged._range.length().get()) == ranged._blobs.size());
             for (auto& bdx : ranged._blobs)
                 data.write<uint32_t>((uint32_t)bdx);
         }
     }
-#else
-    data.write<uchar>(0);
-#endif
 }
 
 void DataStore::read(cmn::DataFormat& data, int /*version*/) {
@@ -1465,8 +1459,7 @@ void DataStore::read(cmn::DataFormat& data, int /*version*/) {
 
             int label;
             data.read<int>(label);
-            if(label != -1)
-                ranged._label = MaybeLabel{narrow_cast<uint16_t>(label)};
+            ranged._label = label == -1 ? MaybeLabel{} : MaybeLabel{narrow_cast<uint16_t>(label)};
 
             // should probably check this always and fault gracefully on error since this is user input
             assert(start <= end);

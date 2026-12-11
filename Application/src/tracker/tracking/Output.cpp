@@ -1179,7 +1179,6 @@ uint64_t Data::write(const Individual& val) {
         pack.write<MinimalOutline>(*outline);
     }
 
-#if !COMMONS_NO_PYTHON
     pack.write<uint64_t>(val._qrcode_identities.size());
     for (auto& [frame, match] : val._qrcode_identities) {
         pack.write<data_long_t>(frame.get());
@@ -1189,9 +1188,6 @@ uint64_t Data::write(const Individual& val) {
         pack.write<float>(prob);
         pack.write<uint32_t>(n);
     }
-#else
-    pack.write<uint64_t>(0u);
-#endif
     
     pack.write<uint64_t>(val.automatically_matched.size());
     for(auto &frame : val.automatically_matched) {
