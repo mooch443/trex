@@ -25,6 +25,26 @@ test('the combined launcher waits for a choice and honors explicit edition links
     assert.deepEqual(redirects, ['standard/index.html?switch-edition', 'python/index.html']);
 });
 
+test('a touch display renders at its physical resolution in both orientations', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../../web/index.html'), 'utf8');
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const canvas = {clientWidth: 390, clientHeight: 844};
+    const observer = class { observe() {} };
+    const page = {
+        document: {getElementById: id => id === 'canvas' ? canvas : {}},
+        ResizeObserver: observer, MutationObserver: observer, devicePixelRatio: 3,
+        matchMedia: query => ({matches: query === '(pointer: coarse)'}), addEventListener() {}
+    };
+    page.window = page;
+    vm.runInNewContext(script, page);
+    assert.deepEqual([canvas.width, canvas.height], [1170, 2532]);
+
+    canvas.clientWidth = 844;
+    canvas.clientHeight = 390;
+    page.resize();
+    assert.deepEqual([canvas.width, canvas.height], [2532, 1170]);
+});
+
 test('the page reports both bootstrap transfers while Wasm is still streaming', async () => {
     const html = fs.readFileSync(path.join(__dirname, '../../web/index.html'), 'utf8');
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]

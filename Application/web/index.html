@@ -34,7 +34,8 @@
         const statusText = document.getElementById('status');
         function resize() {
             if (!canvas.clientWidth || !canvas.clientHeight) return;
-            const scale = Math.max(devicePixelRatio, 2240 / canvas.clientWidth, 2048 / canvas.clientHeight);
+            const scale = window.matchMedia('(pointer: coarse)').matches ? devicePixelRatio
+                : Math.max(devicePixelRatio, 2240 / canvas.clientWidth, 2048 / canvas.clientHeight);
             const width = Math.round(canvas.clientWidth * scale);
             const height = Math.round(canvas.clientHeight * scale);
             if (canvas.width !== width) canvas.width = width;

@@ -124,6 +124,26 @@ test('bundled Python scripts and their bytecode are available in the workspace',
     assert.equal(read(FS, '/app/__pycache__/' + cache), 'bundled bytecode');
 });
 
+test('newly saved checkpoints reopen from the browser workspace without a host lookup', async () => {
+    const {FS, prepare, requests} = workspace(() => assert.fail('unexpected checkpoint request'));
+
+    const checkpoint = '/content/clip_weights_dict.pth';
+    assert.equal(await prepare(checkpoint, access.create), 0);
+    write(FS, checkpoint, 'saved weights');
+    assert.equal(await prepare(checkpoint, access.stat), 0);
+    assert.equal(await prepare(checkpoint, access.read), 0);
+    assert.equal(read(FS, checkpoint), 'saved weights');
+
+    const graph = '/content/clip_weights_model.pt2';
+    assert.equal(await prepare(graph, access.create), 0);
+    write(FS, graph, 'exported graph');
+    assert.equal(await prepare(graph, access.stat), 0);
+    assert.equal(await prepare(graph, access.read), 0);
+    assert.equal(read(FS, graph), 'exported graph');
+
+    assert.deepEqual(requests, []);
+});
+
 test('two readers share a body and an open descriptor survives a local replacement', async () => {
     let finish;
     const {FS, prepare, requests, active} = workspace(() => new Promise(resolve => { finish = resolve; }));
