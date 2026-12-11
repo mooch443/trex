@@ -3,7 +3,6 @@
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
 
 import numpy as np
 import torch
@@ -17,13 +16,8 @@ class TrainingResults:
     def __init__(self):
         self.batch_losses = []
         self.validation_losses = []
-        self.batch_times = []
-        self.last_batch = None
 
     def on_batch_end(self, batch, logs):
-        now = perf_counter()
-        self.batch_times.append(now - self.last_batch)
-        self.last_batch = now
         self.batch_losses.append(logs["loss"])
 
     def on_epoch_end(self, epoch, logs):
@@ -55,13 +49,6 @@ def check_identity(directory, benchmark_device):
 
     uses_webgpu = device.startswith("webgpu")
     before = torch.webgpu.runtime_stats()["dispatches"] if uses_webgpu else 0
-    inference_times = []
-    for _ in range(3):
-        start = perf_counter()
-        recognition.predict_numpy(model, crops, batch_size=2, device=device)
-        inference_times.append(perf_counter() - start)
-
-    callback.last_batch = perf_counter()
     recognition.train(model, [(frames, labels), (validation_frames, labels)], [(validation_frames, labels)],
                       criterion, optimizer, callback, scheduler, settings, device)
     assert len(callback.batch_losses) == 2 and all(map(math.isfinite, callback.batch_losses))
@@ -69,10 +56,6 @@ def check_identity(directory, benchmark_device):
     assert not torch.equal(next(model.parameters()).detach().cpu(), original_parameter)
     if uses_webgpu:
         assert torch.webgpu.runtime_stats()["dispatches"] > before
-        print(f"TRex V200 WebGPU runtime {torch.webgpu.runtime_stats()}", flush=True)
-        print(f"TRex V200 WebGPU memory {torch.webgpu.memory_stats()}", flush=True)
-    print(f"TRex V200 on {device}: inference seconds {inference_times}; training step seconds {callback.batch_times}",
-          flush=True)
 
     history_path = Path(directory) / "training_history.npz"
     samples = {identity: 1 for identity in np.arange(2)}
@@ -110,6 +93,4 @@ finally:
     TRex.setting("gpu_torch_device", original_device)
     TRex.setting("gpu_torch_device_index", str(original_index))
 
-if benchmark_device.startswith("webgpu"):
-    print(f"TRex WebGPU V200 CPU fallbacks {torch.webgpu.fallback_stats()}", flush=True)
 print(f"TRex V200 identity test passed on {benchmark_device}", flush=True)

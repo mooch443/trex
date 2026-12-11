@@ -26,7 +26,6 @@ function installWebGPUTest(name, labelName = name, prefix = '_trex_webgpu_') {
                 if (status === 2 || status === 3) {
                     clearInterval(timer);
                     output.textContent = `${label} ${status === 2 ? 'passed' : 'failed'}`;
-                    console.info(`${label} Wasm heap capacity: ${HEAPU8.byteLength} bytes`);
                 }
             }, 200);
         }, 0);

@@ -118,9 +118,7 @@
         if (window.crossOriginIsolated) {
             window.fetch = fetchWithProgress;
             const script = document.createElement('script');
-            const params = new URLSearchParams(location.search);
-            script.src = workspace === '/app' && (params.has('trace-vi') || params.has('trace-detection'))
-                ? 'vi-diagnostics.js' : 'trex.js';
+            script.src = 'trex.js';
             script.onerror = () => Module.onAbort('Could not load ' + script.src);
             document.head.appendChild(script);
         } else {

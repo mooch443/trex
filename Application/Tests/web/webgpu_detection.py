@@ -2,7 +2,6 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
 
 import cv2
 import numpy as np
@@ -62,14 +61,7 @@ def predict(path, frames, device):
     scales = [np.ones(2, dtype=np.float32)] * len(frames)
     offsets = [np.zeros(2, dtype=np.float32)] * len(frames)
 
-    start = perf_counter()
-    model.predict(frames, scales, offsets, conf=0.25, verbose=False)
-    cold = perf_counter() - start
-    start = perf_counter()
-    results = model.predict(frames, scales, offsets, conf=0.25, verbose=False)
-    warm = perf_counter() - start
-    print(f"TRex YOLO {path.name} on {device}: cold {cold:.3f}s, warm {warm:.3f}s for {len(frames)} frames", flush=True)
-    return results
+    return model.predict(frames, scales, offsets, conf=0.25, verbose=False)
 
 
 def check_model(path, frames, segmentation):
@@ -116,4 +108,4 @@ finally:
     TRex.setting("gpu_torch_device", original_device)
     TRex.setting("gpu_torch_device_index", str(original_index))
 
-print(f"TRex WebGPU YOLO detection and segmentation passed; CPU fallbacks {torch.webgpu.fallback_stats()}", flush=True)
+print("TRex WebGPU YOLO detection and segmentation passed", flush=True)

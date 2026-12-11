@@ -69,12 +69,11 @@ test('the page reports both bootstrap transfers while Wasm is still streaming', 
         document: {baseURI: 'https://example.test/edition/', getElementById: id => id === 'status' ? status : {},
             head: {appendChild: script => scripts.push(script.src)}, createElement: () => ({})},
         MutationObserver: observer, ResizeObserver: observer, crossOriginIsolated: true, addEventListener() {},
-        location: {search: '?trace-detection'},
         fetch, Request, Response, TransformStream, URL, URLSearchParams, console
     };
     page.window = page;
     vm.runInNewContext(script, page);
-    assert.deepEqual(scripts, ['vi-diagnostics.js']);
+    assert.deepEqual(scripts, ['trex.js']);
     const response = await page.fetch('trex.wasm');
     const compiled = WebAssembly.instantiateStreaming(response);
     await (await page.fetch('trex.data')).arrayBuffer();
@@ -89,33 +88,4 @@ test('the page reports both bootstrap transfers while Wasm is still streaming', 
     page.Module.onRuntimeInitialized();
     assert.equal(status.hidden, true);
     assert.equal(page.fetch, fetch);
-});
-
-test('a detector trace reopens the last saved stage after the tab is closed', () => {
-    const script = fs.readFileSync(path.join(__dirname, '../../web/vi-diagnostics.js'), 'utf8');
-    const stored = new Map();
-    function open() {
-        const status = {replaceChildren(...children) { this.children = children; }};
-        const page = {
-            document: {
-                baseURI: 'https://example.test/python/',
-                currentScript: {src: 'https://example.test/python/vi-diagnostics.js'},
-                getElementById: () => status, createElement: () => ({style: {}}), head: {appendChild() {}}
-            },
-            location: {search: '?trace-detection'}, URLSearchParams, URL,
-            localStorage: {
-                getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value)
-            },
-            Worker: class {}, Module: {}, console: {log() {}}
-        };
-        page.window = page;
-        vm.runInNewContext(script, page);
-        return {module: page.Module, status};
-    }
-
-    open().module.print('[detector] Moving YOLO model to webgpu');
-    const report = open().status.children;
-
-    assert.match(report[0], /Previous detection diagnostic run/i);
-    assert.match(report[2].textContent, /\[detector\] Moving YOLO model to webgpu/);
 });

@@ -125,6 +125,7 @@ check_edition() {
 install_edition() {
     local build=$1 destination=$2 edition=$3
     cmake --install "$build" --component trex-web --prefix "$destination"
+    cmake -E rm -f "$destination/vi-diagnostics.js"
     if [[ "$edition" == python ]] && grep -Fxq 'TREX_WEB_YOLO_SAMPLE:FILEPATH=' "$build/CMakeCache.txt"; then
         cmake -E rm -f "$destination/assets/videos/clip-0000.mp4" "$destination/assets/videos/clip-0000.settings"
     fi

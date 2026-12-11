@@ -691,16 +691,21 @@ std::string start_converting(std::future<void>& f) {
 }
 
 #ifdef TREX_WEB_RUNTIME_SDK
-#include <emscripten/emscripten.h>
 #include <wasm_torch_runtime/runtime.h>
+#endif
+#ifdef TREX_WEBGPU_SMOKE_TEST
+#include <emscripten/emscripten.h>
 #endif
 
 int main(int argc, char**argv) {
 #ifdef TREX_WEB_RUNTIME_SDK
+#ifdef TREX_WEBGPU_SMOKE_TEST
     const auto reject_webgpu_adapter = EM_ASM_INT({
-        const params = new URLSearchParams(location.search);
-        return params.has('webgpu-unavailable') || (params.has('trace-detection') && params.has('cpu'));
+        return new URLSearchParams(location.search).has('webgpu-unavailable');
     });
+#else
+    constexpr bool reject_webgpu_adapter = false;
+#endif
     if(wasm_torch_start_device(reject_webgpu_adapter) != 0)
         Print("Cannot start the browser WebGPU worker. Automatic device selection can use the CPU.");
 #endif
