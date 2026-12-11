@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 work="$root/Application/tmp/webui-python"
 sdk="$root/Application/tmp/webui-emsdk"
+codecs_cache="$root/Application/tmp/webui-codecs"
 profile=all
 reset=false
 serve=false
@@ -38,7 +39,8 @@ Run Application/web/build.sh from a TRex checkout.
 The default builds both editions. Use standard or python for a single edition.
 Builds continue automatically. Press Ctrl-C to interrupt and launch again to resume.
 --reset archives the selected build and its dependencies in Application/tmp and starts fresh.
-The SDK and codecs are shared by both profiles.
+The Emscripten SDK and prebuilt codecs are shared by both editions.
+Set TREX_WEB_CODECS_SDK to use an already extracted codec bundle.
 The combined site is installed in Application/tmp/webui-site/install/web.
 --install refreshes that site from an existing build. --serve serves it with Cache-Control: no-store.
 --em-flags 'FLAGS' appends Emscripten linker flags after the defaults for TRex.
@@ -96,7 +98,8 @@ mkdir -p "$root/Application/tmp"
 if $reset; then
     if $serve || $install; then echo "--reset requires a build." >&2; exit 2; fi
     backup=$(mktemp -d "$root/Application/tmp/webui-reset.XXXXXX")
-    paths=("${builds[@]}" "$sdk" "$root/Application/tmp/webui-codecs")
+    paths=("${builds[@]}" "$sdk")
+    if [[ -z "${TREX_WEB_CODECS_SDK:-}" ]]; then paths+=("$codecs_cache"); fi
     if [[ "$profile" != standard ]]; then paths+=("$work"); fi
     if [[ "$profile" == all ]]; then paths+=("${site%/install/web}"); fi
     for path in "${paths[@]}"; do
@@ -172,10 +175,6 @@ has_step_outputs() {
     case "$id" in
         sdk-*) [[ -x "$sdk/upstream/emscripten/emcc" ]] &&
             grep -Fxq '"7.0.4"' "$sdk/upstream/emscripten/emscripten-version.txt" ;;
-        codecs-*) local libdir=${artifact%/*}
-            [[ -s "$libdir/libavcodec.a" && -s "$libdir/libswscale.a" &&
-               -s "$libdir/libavutil.a" && -s "$libdir/libx264.a" ]] &&
-                grep -q -- '-fPIC' "$root/Application/tmp/webui-codecs/ffmpeg/ffbuild/config.mak" ;;
         trex-*) [[ -s "${artifact%/*}/trex.wasm" && -s "${artifact%/*}/trex.data" ]] ;;
     esac
 }
@@ -184,9 +183,6 @@ step() {
     shift 3
     local done_file="$work/progress/$id.done" cached=true
     case "$id" in
-        codecs-*)
-            done_file="$work/progress/$id.checked-signatures.done"
-            [[ -f "$done_file" ]] || cached=false ;;
         trex-*) cached=false ;;
     esac
     if $cached && [[ ! -e "$work/progress/$id.running" ]] && has_step_outputs "$id" "$artifact"; then
@@ -206,6 +202,50 @@ install_sdk() {
     "$sdk/emsdk" install 7.0.4
     "$sdk/emsdk" activate 7.0.4
 }
+check_codecs_sdk() {
+    local prefix=$1 library
+    for library in avcodec avformat avutil swresample swscale x264; do
+        if [[ ! -s "$prefix/lib/lib$library.a" ]]; then
+            echo "Codec SDK is missing $prefix/lib/lib$library.a." >&2
+            return 1
+        fi
+    done
+    if [[ ! -f "$prefix/include/libavcodec/avcodec.h" || ! -f "$prefix/include/x264.h" ||
+          ! -f "$prefix/lib/pkgconfig/libavcodec.pc" || ! -f "$prefix/lib/pkgconfig/x264.pc" ]]; then
+        echo "Codec SDK is missing headers or pkg-config files in $prefix." >&2
+        return 1
+    fi
+}
+fetch_sdk() (
+    local repo=$1 tag=$2 name=$3 digest=$4 cache=$5 marker=$6
+    local release="$cache/$tag" cached=true stage
+    local archive="$release/$name.tar.gz" prefix="$release/$name"
+    [[ -s "$archive" && $(shasum -a 256 < "$archive") == "$digest  -" ]] || cached=false
+    if ! $cached || [[ ! -f "$prefix/$marker" ]]; then
+        mkdir -p "$release"
+        stage=$(mktemp -d "$release/stage.XXXXXX")
+        trap 'rm -rf "$stage"' EXIT
+        if ! $cached; then
+            curl --fail --location --retry 3 \
+                "https://github.com/mooch443/$repo/releases/download/$tag/$name.tar.gz" -o "$stage/$name.tar.gz"
+            printf '%s  %s\n' "$digest" "$stage/$name.tar.gz" | shasum -a 256 -c - >&2
+            mv -f "$stage/$name.tar.gz" "$archive"
+        fi
+        if [[ ! -f "$prefix/$marker" ]]; then
+            tar -xzf "$archive" -C "$stage"
+            if [[ ! -f "$stage/$name/$marker" ]]; then
+                echo "SDK archive is missing $name/$marker." >&2
+                return 1
+            fi
+            mv "$stage/$name" "$release/"
+        fi
+    fi
+    printf '%s\n' "$prefix"
+)
+fetch_codecs_sdk() {
+    fetch_sdk wasm-video-codecs v0.1.1 wasm-video-codecs-emscripten-7.0.4 \
+        e5ef3729b02ec350b590bef6d1fd60f65bdeabff7469059e548072726e820363 "$codecs_cache" lib/libavcodec.a
+}
 fetch_runtime_sdk() {
     local edition digest tag=v0.1.0
     if [[ "$use_webgpu" == ON ]]; then
@@ -219,25 +259,7 @@ fetch_runtime_sdk() {
         tag=v0.1.1
         digest=17d170b7e5356e55e3c6c53f5b24919a0991ec13e6d39657f11d6b46374786fb
     fi
-    local name="wasm-torch-runtime-$edition"
-    local release="$work/sdk/$tag" url
-    url="https://github.com/mooch443/wasm-torch-runtime/releases/download/$tag/$name.tar.gz"
-    local archive="$release/$name.tar.gz"
-    mkdir -p "$release"
-    if [[ ! -s "$archive" ]]; then
-        curl --fail --location --retry 3 "$url" -o "$archive.part"
-        printf '%s  %s\n' "$digest" "$archive.part" | shasum -c - >&2
-        mv "$archive.part" "$archive"
-    fi
-    printf '%s  %s\n' "$digest" "$archive" | shasum -c - >&2
-    if [[ ! -f "$release/$name/manifest.json" ]]; then
-        local stage
-        stage=$(mktemp -d "$release/extract.XXXXXX")
-        tar -xzf "$archive" -C "$stage"
-        mv "$stage/$name" "$release/"
-        rmdir "$stage"
-    fi
-    printf '%s\n' "$release/$name"
+    fetch_sdk wasm-torch-runtime "$tag" "wasm-torch-runtime-$edition" "$digest" "$work/sdk" manifest.json
 }
 build_trex() {
     local edition=$1 build=$2
@@ -277,22 +299,29 @@ build_trex() {
        ! grep -Fxq "EMSCRIPTEN_STATIC_SITE_PACKAGES:BOOL=$static_packages" "$cache" ||
        ! grep -Fxq "TREX_WEBGPU_SMOKE_TEST:BOOL=$webgpu_smoke" "$cache" ||
        ! grep -Fxq "USE_WEBGPU:BOOL=$webgpu" "$cache" ||
+       ! grep -Fxq "TREX_WEB_CODECS_SDK:PATH=$codecs_prefix" "$cache" ||
        ! grep -Fxq "TREX_WEB_PYTHON_SDK:PATH=$runtime_sdk" "$cache"; then
         emcmake cmake -S Application -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             "-DCOMMONS_EXAMPLE_FONTS=$root/Application/src/fonts" \
             "-DEMSCRIPTEN_STATIC_SITE_PACKAGES:BOOL=$static_packages" \
             "-DTREX_WEBGPU_SMOKE_TEST:BOOL=$webgpu_smoke" \
             "-DUSE_WEBGPU:BOOL=$webgpu" \
+            "-DTREX_WEB_CODECS_SDK:PATH=$codecs_prefix" \
             "-DTREX_WEB_EM_FLAGS:STRING=$em_flags" "${flags[@]}"
     fi
     cmake --build "$build" -j"${JOBS:-6}" --target trex
 }
 echo "TRex browser build • $profile • temporary files stay in Application/tmp"
+if [[ -n "${TREX_WEB_CODECS_SDK:-}" ]]; then
+    codecs_prefix=$(cd "$TREX_WEB_CODECS_SDK" && pwd -P)
+else
+    codecs_prefix=$(set -e; fetch_codecs_sdk)
+fi
+check_codecs_sdk "$codecs_prefix"
 step sdk-7.0.4 "Install and activate Emscripten 7.0.4" "$sdk/.emscripten" install_sdk
 activate_sdk
 # Also check emcc invocations made by nested dependency builds.
 export EMCC_CFLAGS="${EMCC_CFLAGS:+$EMCC_CFLAGS }-Werror=cast-function-type-mismatch"
-step codecs-pic-7.0.4 "Build x264 and FFmpeg for Wasm" "$root/Application/tmp/webui-codecs/install/lib/libavformat.a" bash Application/web/build-codecs.sh
 if [[ "$profile" != python ]]; then
     step trex-standard "Configure, compile and package standard TRex" "$standard_build/web/trex.js" build_trex standard "$standard_build"
 fi

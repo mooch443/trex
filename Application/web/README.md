@@ -38,6 +38,12 @@ The static edition bundles its Python assets in `trex.data`. For a direct CMake
 configuration with static Python and WebGPU, set `-DEMSCRIPTEN_STATIC_SITE_PACKAGES=ON`
 and `-DUSE_WEBGPU=ON` with the matching SDK selected by `TREX_WEB_PYTHON_SDK`.
 
+Both browser editions use the same prebuilt FFmpeg and x264 archives. Set
+`TREX_WEB_CODECS_SDK` when running `build.sh` to use an extracted codec SDK
+instead of downloading the pinned release. For a direct CMake configuration,
+pass the same directory with `-DTREX_WEB_CODECS_SDK=/path/to/sdk`.
+[Codec releases and corresponding source](https://github.com/mooch443/wasm-video-codecs/releases)
+
 To prepare the combined upload with WebGPU in the Python edition, build both
 editions and upload the contents of `Application/tmp/webui-site/install/web`,
 including the edition chooser and both edition directories.
