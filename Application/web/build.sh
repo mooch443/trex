@@ -298,7 +298,7 @@ if [[ "$profile" != python ]]; then
 fi
 if [[ "$profile" != standard ]]; then
     if [[ -z "${TREX_WEB_PYTHON_SDK:-}" ]]; then
-        TREX_WEB_PYTHON_SDK=$(fetch_runtime_sdk)
+        TREX_WEB_PYTHON_SDK=$(set -e; fetch_runtime_sdk)
     fi
     step trex-python "Configure, compile and package TRex with Python" "$python_build/web/trex.js" build_trex python "$python_build"
 fi
