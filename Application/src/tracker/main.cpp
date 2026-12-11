@@ -920,7 +920,7 @@ int main(int argc, char**argv) {
 #endif
     using namespace track;
     
-    SETTING(app_name) = std::string("TRex");
+    //SETTING(app_name) = std::string("TRex");
     //SETTING(meta_real_width) = 1000_F;
     
     std::stringstream ss;
