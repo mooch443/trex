@@ -854,7 +854,8 @@ struct SettingsScene::Data {
                             
                             auto flags = GlobalSettings::get(parm).is_type<file::PathArray>()
                                 && parm != "detect_precomputed_file" ? pfd::opt::multiselect : pfd::opt::none;
-                            auto dir = pfd::open_file("Select a file", folder, filters, flags).result();
+                            pfd::open_file dialog("Select a file", folder, filters, flags);
+                            auto dir = WorkProgress::wait_for_file_dialog(dialog);
                             
                             if(GlobalSettings::get(parm).is_type<file::PathArray>())
                             {
@@ -886,7 +887,8 @@ struct SettingsScene::Data {
                             };
                             
                             auto flags = pfd::opt::none;
-                            auto dir = pfd::open_file("Load Settings File", folder, filters, flags).result();
+                            pfd::open_file dialog("Load Settings File", folder, filters, flags);
+                            auto dir = WorkProgress::wait_for_file_dialog(dialog);
                             
                             if(not dir.empty()) {
                                 static const ExtendableVector dont_change_input_or_output = {"filename", "source","meta_source_path","output_dir","output_prefix"};
