@@ -227,7 +227,8 @@ struct DrawAnnotationExportOptions::Data {
                                 filters.insert(filters.end(), action.parameters.begin() + 2, action.parameters.end());
 
                             const auto flags = parm == "meta_source_path" ? pfd::opt::multiselect : pfd::opt::none;
-                            auto files = pfd::open_file("Select a file", folder, filters, flags).result();
+                            pfd::open_file dialog("Select a file", folder, filters, flags);
+                            auto files = WorkProgress::wait_for_file_dialog(dialog);
                             if(!files.empty())
                                 GlobalSettings::write([&](Configuration& config) {
                                     if(parm == "meta_source_path")

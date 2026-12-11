@@ -9,6 +9,7 @@
 #include <ShObjIdl_core.h>
 #endif
 #include <gui/IMGUIBase.h>
+#include <portable-file-dialogs.h>
 #ifdef WIN32
 #define GLFW_EXPOSE_NATIVE_WGL
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -316,6 +317,22 @@ std::future<void> WorkProgress::add_queue(const std::string& message, const std:
         _condition.notify_all();
         return f;
     });
+}
+
+std::vector<std::string> WorkProgress::wait_for_file_dialog(pfd::open_file& dialog) {
+#if defined(__linux__)
+    set_item_abortable(true);
+    while(not dialog.ready()) {
+        if(item_aborted()) {
+            dialog.kill();
+            break;
+        }
+    }
+    set_item_abortable(false);
+    if(item_aborted())
+        return {};
+#endif
+    return dialog.result();
 }
 
 void WorkProgress::abort_item() {

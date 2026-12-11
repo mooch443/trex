@@ -7,6 +7,10 @@
 #include <ShObjIdl_core.h>
 #endif
 
+namespace pfd {
+class open_file;
+}
+
 namespace cmn::gui {
 class IMGUIBase;
 
@@ -59,6 +63,7 @@ public:
     static bool has_custom_button();
     
     static std::future<void> add_queue(const std::string& message, const std::function<void()>& fn, const std::string& descr = "", bool abortable = false);
+    static std::vector<std::string> wait_for_file_dialog(pfd::open_file& dialog);
     static void abort_item();
     static void custom_item();
     
