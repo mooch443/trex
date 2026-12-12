@@ -19,10 +19,13 @@
   "preview_variables": {
     "analysis_range": {"start":20,"end":280},
     "tracker": {"start":20,"end":164},
+    "mouse_in_bowl": [150,150],
     "consec": [
       {"start":20,"end":82,"percentage":0.8},
       {"start":91,"end":164,"percentage":0.95}
     ],
+    "MEMORY_USAGE": "1024MB",
+    "PYTHON_SUPPORTED": true,
     "primary_selection": {
       "fdx":2,
       "bdx":42,
@@ -1875,7 +1878,7 @@
           "type":"stext",
           "font":{"size":0.52},
           "shadow": 0.5,
-          "text":"{if:{key.system}:{round:{gui_update_ms}:3} ms/update }{if:{is_checking_tracklet_identities}:{animation} <i>Checking identities...</i>:''}{if:{vi_busy}:{animation} <i>Applying VI</i> {int:{min:99:{*:{vi_apply_percent}:100}}}<i>% ...</i> :''}<i>{round:{mouse_in_bowl.x}},{round:{mouse_in_bowl.y}}</i> <h5><sym>🖰</sym></h5>{if:{status_text}:{status_text}:''}",
+          "text":"{if:{MEMORY_USAGE}:{MEMORY_USAGE} :''}{if:{key.system}:{round:{gui_update_ms}:3} ms/update }{if:{is_checking_tracklet_identities}:{animation} <i>Checking identities...</i>:''}{if:{vi_busy}:{animation} <i>Applying VI</i> {int:{min:99:{*:{vi_apply_percent}:100}}}<i>% ...</i> :''}<i>{round:{mouse_in_bowl.x}},{round:{mouse_in_bowl.y}}</i> <h5><sym>🖰</sym></h5>{if:{status_text}:{status_text}:''}",
           "color":"{if:{&&:{>=:{mouse_in_bowl.x}:0}:{<:{mouse_in_bowl.x}:{video_size.x}}:{>=:{mouse_in_bowl.y}:0}:{<:{mouse_in_bowl.y}:{video_size.y}}}:[255,255,255,255]:[200,120,80,100]}"
         }
       ]

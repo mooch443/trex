@@ -1,0 +1,6 @@
+Options +Indexes -SymLinksIfOwnerMatch -MultiViews
+DirectoryIndex disabled
+IndexIgnoreReset On
+IndexIgnore .*
+IndexOptions +SuppressDescription +SuppressIcon
+RedirectMatch 404 "(?:^|/)\\."

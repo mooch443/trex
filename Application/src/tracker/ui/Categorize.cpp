@@ -26,14 +26,16 @@
 namespace track {
 namespace Categorize {
 
-using namespace constraints;
-namespace py = Python;
+
 
 std::function<void()> _auto_quit_fn;
 std::function<void(std::string, double)> _set_status_fn;
 Frame_t start_frame, end_frame;
 
 #if !COMMONS_NO_PYTHON
+
+using namespace constraints;
+namespace py = Python;
 
 std::unique_ptr<GenericThreadPool> pool;
 

@@ -14,6 +14,11 @@
 #include <python/BackendRegistry.h>
 #include <file/DataLocation.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#include <emscripten/threading.h>
+#endif
+
 namespace track {
 
 static_assert(ObjectDetection<YOLO>);
@@ -161,6 +166,18 @@ void YOLO::reinit(ModuleProxy& proxy) {
 }
 
 std::vector<detect::ModelConfig> YOLO::init() {
+    auto wait_for_model_task = [](auto&& future) {
+#ifdef __EMSCRIPTEN__
+        // Convert activates on the browser thread. Let it service events while
+        // the Python and WebGPU workers finish loading the model.
+        if(emscripten_is_main_browser_thread()) {
+            while(not cmn::is_future_ready(future))
+                emscripten_sleep(10);
+        }
+#endif
+        future.get();
+    };
+
     bool expected = false;
     if(yolo_initialized.compare_exchange_strong(expected, true)) {
         data().reset();
@@ -182,15 +199,15 @@ std::vector<detect::ModelConfig> YOLO::init() {
 
         std::unique_lock guard(init_mutex);
         if(init_future.valid())
-            init_future.get();
+            wait_for_model_task(init_future);
 
-        Python::schedule([](){
+        wait_for_model_task(Python::schedule([](){
             ModuleProxy proxy{
                 ThrowAlways{},
                 "bbx_saved_model",
                 YOLO::reinit
             };
-        }).get();
+        }));
 
         if(data().has_background())
             detect::pipeline_manager(detect::ObjectDetectionType::yolo).set_paused(false);
@@ -203,7 +220,7 @@ std::vector<detect::ModelConfig> YOLO::init() {
     }
 
     std::vector<detect::ModelConfig> models;
-    Python::schedule([&models]() { models = _loaded_models; }).get();
+    wait_for_model_task(Python::schedule([&models]() { models = _loaded_models; }));
     return models;
 }
 

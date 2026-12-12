@@ -106,7 +106,7 @@ ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, visual_identification_version_t)
 ENUM_CLASS(default_config::, TRexTask_t, none, track, convert, annotate, rst)
 ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, TRexTask_t)
 
-ENUM_CLASS(default_config::, gpu_torch_device_t, automatic, cuda, mps, cpu)
+ENUM_CLASS(default_config::, gpu_torch_device_t, automatic, cuda, mps, cpu, webgpu)
 ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, gpu_torch_device_t)
 
 ENUM_CLASS(default_config::, detect_pose_bbx_t, yolo, keypoints)

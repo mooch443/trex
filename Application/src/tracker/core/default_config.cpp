@@ -194,10 +194,11 @@ ENUM_CLASS_DOCS(TRexTask_t,
 )
 
 ENUM_CLASS_DOCS(gpu_torch_device_t,
-    "The device is automatically chosen by PyTorch.",
+    "Choose an available accelerator automatically. Browser builds use WebGPU when available and otherwise use the CPU.",
     "Use a CUDA device (requires an NVIDIA graphics card).",
     "Use a METAL device (requires an Apple Silicone Mac).",
-    "Use the CPU (everybody should have this)."
+    "Use the CPU (everybody should have this).",
+    "Use WebGPU device 0 in a WebGPU-enabled browser build."
 )
 
 static void apply_whitelist(const Deprecation& obj, std::string_view val, sprite::Map& map)
@@ -719,7 +720,11 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         Adding adding(config);
         config.deprecations = deprecated;
         
+#if !defined(__EMSCRIPTEN__)
         CONFIG("app_name", std::string("TRex"), "Name of the application.", SYSTEM);
+#else
+        CONFIG("app_name", std::string("TRemotex"), "Name of the application.", SYSTEM);
+#endif
         CONFIG("quiet", false, "Disables most terminal outputs.", SYSTEM);
         CONFIG("app_check_for_updates", app_update_check_t::none, "If enabled, the application will regularly check for updates online (`https://api.github.com/repos/mooch443/trex/releases`).");
         CONFIG("app_last_update_check", uint64_t(0), "Time-point of when the application has last checked for an update.", SYSTEM);
@@ -1128,7 +1133,7 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         CONFIG("gpu_learning_rate", float(0.0001f), "Learning rate for training a recognition network.");
         CONFIG("gpu_max_epochs", uchar(150), "Maximum number of epochs for training a recognition network (0 means infinite).");
         CONFIG("gpu_verbosity", gpu_verbosity_t::full, "Determines the nature of the output on the command-line during training. This does not change any behaviour in the graphical interface.");
-        CONFIG("gpu_torch_device", gpu_torch_device_t::automatic, "If specified, indicate something like 'cuda:0' to use the first cuda device when doing machine learning using pytorch (e.g. TRexA). Other options can be looked up at `https://pytorch.org/docs/stable/generated/torch.cuda.device.html#torch.cuda.device`.");
+        CONFIG("gpu_torch_device", gpu_torch_device_t::automatic, "Device for machine learning using PyTorch (e.g. TRexA). Select `cuda` and set `gpu_torch_device_index` to `0` to use the first CUDA device. Select `webgpu` to require WebGPU device 0 in a WebGPU-enabled browser build. With `automatic`, the browser uses WebGPU when available and the CPU otherwise. See `https://pytorch.org/docs/stable/generated/torch.cuda.device.html#torch.cuda.device` for CUDA device information.");
         CONFIG("gpu_torch_device_index", int(-1), "Index of the GPU used by torch (or -1 for automatic selection).");
         CONFIG("gpu_torch_no_fixes", true, "Disable the fix for PyTorch on MPS devices that will automatically switch to CPU specifically for Ultralytics segmentation models.");
         

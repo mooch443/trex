@@ -548,6 +548,10 @@ py::tuple tile_affine_arrays(const std::vector<track::TileGeometry>& geometries)
 
 using namespace track::detect;
 
+#ifdef __EMSCRIPTEN__
+#include <wasm_torch_runtime/runtime.h>
+#endif
+
 PYBIND11_EMBEDDED_MODULE(TRex, m) {
     namespace py = pybind11;
     using namespace track::detect;
@@ -925,6 +929,11 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
         using namespace default_config;
 
         auto torch = py::module::import("torch");
+#ifdef __EMSCRIPTEN__
+        if (py::hasattr(torch, "webgpu") && torch.attr("webgpu").attr("is_available")().cast<bool>())
+            return "webgpu";
+        return "cpu";
+#else
         bool is_cuda_available = torch.attr("cuda").attr("is_available")().cast<bool>();
         std::string backend;
 
@@ -937,6 +946,7 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
             backend = "cpu";
         
         return backend;
+#endif
     };
     
     m.def("choose_backend", choose_backend);
@@ -952,6 +962,14 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
             device = "";
         } else {
             auto device_index = GlobalSettings::read_value<int>("gpu_torch_device_index");
+            if (*device_from_settings == gpu_torch_device_t::webgpu) {
+                auto torch = py::module::import("torch");
+                if (not py::hasattr(torch, "webgpu"))
+                    throw SoftException("WebGPU requires a WebGPU-enabled browser build of TRex.");
+                if (device_index && *device_index > 0)
+                    throw SoftException("Only WebGPU device index 0 is available.");
+                torch.attr("webgpu").attr("_lazy_init")();
+            }
             if (device_index && *device_index >= 0)
                 device = device_from_settings->toStr() + ":" + Meta::toStr(*device_index);
             else
@@ -1184,7 +1202,12 @@ void PythonIntegration::init() {
     _saved_id = std::this_thread::get_id();
     
     try {
+#ifdef __EMSCRIPTEN__
+        // Load the packaged sources with their matching caches.
+        const auto trex_init = file::Path("/assets/trex_init.py");
+#else
         const auto trex_init = file::DataLocation::parse("app", "trex_init.py");
+#endif
         using namespace py::literals;
         
 #if defined(WIN32)
@@ -1218,7 +1241,19 @@ void PythonIntegration::init() {
         sighandler_t old_sigint_handler = signal(SIGINT, SIG_DFL);
 #endif
         
+#ifdef __EMSCRIPTEN__
+        Print("[py] Registering embedded modules");
+        static std::once_flag register_runtime;
+        std::call_once(register_runtime, []{
+            if(wasm_torch_register_builtins() != 0)
+                throw SoftException("Cannot register the embedded browser Python modules.");
+        });
+        Print("[py] Starting CPython");
+        _interpreter = std::make_unique<py::scoped_interpreter>(false);
+        Print("[py] CPython started");
+#else
         _interpreter = std::make_unique<py::scoped_interpreter>();
+#endif
 #if !defined(WIN32)
         // Restore the old SIGINT handler
         signal(SIGINT, old_sigint_handler);
@@ -1226,6 +1261,10 @@ void PythonIntegration::init() {
         
         _main = py::module::import("__main__");
         py::module_::import("sys").attr("path").attr("insert")(0, trex_init.remove_filename().str());
+#ifdef __EMSCRIPTEN__
+        if(wasm_torch_initialize_packages() != 0)
+            throw py::error_already_set();
+#endif
         _main.def("set_version", [](std::string x, bool has_gpu, std::string physical_name) {
 #ifndef NDEBUG
             Print("set_version called with ",x," and ",physical_name," - ",has_gpu?"gpu":"no gpu");
@@ -1262,8 +1301,16 @@ void PythonIntegration::init() {
                 // catch problems here, but the problem is likely elsewhere so we continue...
             }
 #endif
+#ifdef __EMSCRIPTEN__
+            Print("[py] Running trex_init.py");
+            const auto loader = py::module_::import("importlib.machinery").attr("SourceFileLoader")(
+                "trex_init", trex_init.str());
+            const auto code = loader.attr("get_code")("trex_init");
+            py::module_::import("builtins").attr("exec")(code, _main.attr("__dict__"));
+#else
             auto cmd = trex_init.read_file();
             py::exec(cmd);
+#endif
             python_gpu_initialized() = true;
             initializing() = false;
             

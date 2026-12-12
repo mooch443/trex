@@ -53,7 +53,6 @@ void Individual::shutdown() {
     
 }
 
-#if !COMMONS_NO_PYTHON
 IDaverage Individual::qrcode_at(Frame_t segment_start) const {
     std::unique_lock guard(_qrcode_mutex);
     auto it = _qrcode_identities.find(segment_start);
@@ -68,7 +67,6 @@ ska::bytell_hash_map<Frame_t, IDaverage> Individual::qrcodes() const {
     std::unique_lock guard(_qrcode_mutex);
     return _qrcode_identities;
 }
-#endif
 
 #if !COMMONS_NO_PYTHON
 bool Individual::add_qrcode(Frame_t frame, pv::BlobPtr&& tag) {

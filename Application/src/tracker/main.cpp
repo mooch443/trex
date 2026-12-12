@@ -690,7 +690,26 @@ std::string start_converting(std::future<void>& f) {
     return last_error;
 }
 
+#ifdef TREX_WEB_RUNTIME_SDK
+#include <wasm_torch_runtime/runtime.h>
+#endif
+#ifdef TREX_WEBGPU_SMOKE_TEST
+#include <emscripten/emscripten.h>
+#endif
+
 int main(int argc, char**argv) {
+#ifdef TREX_WEB_RUNTIME_SDK
+#ifdef TREX_WEBGPU_SMOKE_TEST
+    const auto reject_webgpu_adapter = EM_ASM_INT({
+        return new URLSearchParams(location.search).has('webgpu-unavailable');
+    });
+#else
+    constexpr bool reject_webgpu_adapter = false;
+#endif
+    if(wasm_torch_start_device(reject_webgpu_adapter) != 0)
+        Print("Cannot start the browser WebGPU worker. Automatic device selection can use the CPU.");
+#endif
+
     CommandLine::use_utf8_process_arguments(argc, argv);
 #ifdef NDEBUG
     cv::utils::logging::setLogLevel(cv::utils::logging::LogLevel::LOG_LEVEL_ERROR);
@@ -870,6 +889,7 @@ int main(int argc, char**argv) {
     }
     
     std::future<void> f;
+#if !COMMONS_NO_PYTHON
     try {
         //py::init().get();
         //f = py::schedule([](){
@@ -897,9 +917,10 @@ int main(int argc, char**argv) {
         exit(1);
     }
     
+#endif
     using namespace track;
     
-    SETTING(app_name) = std::string("TRex");
+    //SETTING(app_name) = std::string("TRex");
     //SETTING(meta_real_width) = 1000_F;
     
     std::stringstream ss;
@@ -986,7 +1007,9 @@ int main(int argc, char**argv) {
                             f.get();
 
                         Detection::deinit();
+#if !COMMONS_NO_PYTHON
                         Accumulation::on_terminate();
+#endif
                         WorkProgress::stop();
 
                     } catch(const std::exception& e) {
@@ -1024,8 +1047,10 @@ int main(int argc, char**argv) {
             f.get();
 
         Detection::deinit();
+#if !COMMONS_NO_PYTHON
         Accumulation::on_terminate();
         py::deinit();
+#endif
     } catch(const std::exception& e) {
         FormatExcept("Unknown deinit() error, quitting normally anyways. ", e.what());
     }

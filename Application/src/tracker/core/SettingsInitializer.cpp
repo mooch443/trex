@@ -16,6 +16,12 @@ using namespace default_config;
 
 namespace cmn::settings {
 
+#if COMMONS_NO_PYTHON
+static constexpr auto default_detection_type = detect::ObjectDetectionType::background_subtraction;
+#else
+static constexpr auto default_detection_type = detect::ObjectDetectionType::yolo;
+#endif
+
 std::unordered_set<std::string_view>
 set_defaults_for(detect::ObjectDetectionType_t detect_type,
                  cmn::sprite::Map& output,
@@ -25,7 +31,7 @@ set_defaults_for(detect::ObjectDetectionType_t detect_type,
     std::unordered_set<std::string_view> changed_keys;
 
     if(not detect_type)
-        detect_type = detect::ObjectDetectionType::yolo;
+        detect_type = default_detection_type;
     
     /// set or default the *detect_type*
     output["detect_type"] = detect_type;
@@ -158,7 +164,7 @@ Configuration reset(const cmn::sprite::Map& extra_map, cmn::sprite::Map& output)
        not detect_type.valid()
        || not detect_type.value<detect::ObjectDetectionType_t>().has_value())
     {
-        combined.values["detect_type"] = detect::ObjectDetectionType_t{ detect::ObjectDetectionType::yolo };
+        combined.values["detect_type"] = detect::ObjectDetectionType_t{ default_detection_type };
     }
     
     set_defaults_for(combined.at("detect_type").value<detect::ObjectDetectionType_t>(),
@@ -1243,12 +1249,11 @@ void load(LoadContext ctx) {
     // Step 11: Estimate and set metadata (video size, real-world scale, max speed).
     ctx.estimate_meta_variables();
 
-    // Step 12: Ensure a valid 'detect_type'; default to YOLO if still unset.
+    // Step 12: Ensure a valid 'detect_type' when the input supplies no detection method.
     if(not ctx.type.has_value())
     {
         /// we need to have some kind of default.
-        /// use the new technology first:
-        ctx.type = detect::ObjectDetectionType::yolo;
+        ctx.type = default_detection_type;
     }
     ctx.combined.values["detect_type"] = ctx.type;
 

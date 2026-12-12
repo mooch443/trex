@@ -16,6 +16,7 @@
 #include <misc/cnpy_wrapper.h>
 #include <misc/CommandLine.h>
 #include <misc/GlobalSettings.h>
+#include <misc/Image.h>
 #include <misc/ranges.h>
 #include <ml/VisualIdentification.h>
 #include <pv.h>
@@ -296,6 +297,19 @@ TEST(VideoSourceResolution, CameraTokensIdentifyTheDeviceWithoutOpeningIt) {
         ASSERT_TRUE(resolved.has_value()) << resolved.error();
         EXPECT_EQ(*resolved, camera);
     }
+}
+
+TEST_F(VideoSourceResolutionTest, ColorPngSuppliesRgbPixelsAndPreservesAlpha) {
+    const auto path = input_dir / "red.png";
+    ASSERT_TRUE(cv::imwrite(path.str(), cv::Mat(1, 1, CV_8UC4, cv::Scalar(10, 20, 230, 128))));
+
+    cv::Mat preview(1, 1, CV_8UC4);
+    load_image_to_format(ImageMode::RGBA, path.str(), preview);
+    EXPECT_EQ(preview.at<cv::Vec4b>(0, 0), cv::Vec4b(230, 20, 10, 128));
+
+    cv::Mat detector(1, 1, CV_8UC3);
+    load_image_to_format(ImageMode::RGB, path.str(), detector);
+    EXPECT_EQ(detector.at<cv::Vec3b>(0, 0), cv::Vec3b(230, 20, 10));
 }
 
 TEST_F(VideoSourceResolutionTest, DirectMovieSuppliesItsOwnOriginal) {
@@ -1228,6 +1242,38 @@ TEST_F(TrackingFilenameResolutionTest, ProjectArraysResolvePatternsAndOrderedFil
         "media/take%03d.mov", "media/frame001.mov", "media/frame000.mov", "media/frame001.mov"
     }));
     EXPECT_EQ(file::DataLocation::parse("output", stored, &map), files);
+}
+
+#if defined(__APPLE__) || defined(_WIN32)
+TEST_F(TrackingFilenameResolutionTest, ProjectKeepsMovieOnExternalVolumeAbsolute) {
+#if defined(_WIN32)
+    const file::Path recording("C:/Users/tristan/Videos/hexbug_20250129_5.pv");
+    const file::Path movie("D:/tutorial-data/hexbug_20250129_5.mp4");
+#else
+    const file::Path recording("/Users/tristan/Videos/hexbug_20250129_5.pv");
+    const file::Path movie("/Volumes/USB/tutorial-data/hexbug_20250129_5.mp4");
+    ASSERT_EQ(fs::path(movie.str()).lexically_relative(fs::path(recording.remove_filename().str())),
+              fs::path("../../../Volumes/USB/tutorial-data/hexbug_20250129_5.mp4"));
+#endif
+    ASSERT_TRUE(recording.is_absolute());
+    ASSERT_TRUE(movie.is_absolute());
+    const auto source = file::PathArray::from_file(movie);
+    const Configuration map{.opened_pv = recording};
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), movie);
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map), source);
+}
+#endif
+
+TEST_F(TrackingFilenameResolutionTest, ProjectMakesPathsWithDotComponentsRelative) {
+    const auto recording = output_dir / "draft/../project/recording.pv";
+    const auto movie = output_dir / "media/./takes/../raw.mov";
+    const auto source = file::PathArray::from_file(movie);
+    const Configuration map{.opened_pv = recording};
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), file::Path("../media/raw.mov"));
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map),
+              file::PathArray::from_file("../media/./takes/../raw.mov"));
 }
 
 TEST_F(TrackingFilenameResolutionTest, OutputArrayExpandsPatternsInsideALiteralProjectRoot) {

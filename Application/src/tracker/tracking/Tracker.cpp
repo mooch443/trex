@@ -897,9 +897,11 @@ void Tracker::prefilter(
                       }
                       
                       return false;
-                  }),
+                  }
+#else
+                  nullptr
 #endif
-              {});
+              ), {});
         
         result.big_blobs.erase(std::remove_if(result.big_blobs.begin(), result.big_blobs.end(), [](auto& b) { return b == nullptr; }), result.big_blobs.end());
 #if !COMMONS_NO_PYTHON

@@ -1478,7 +1478,10 @@ void BlobView::draw_boundary_selection(DrawStructure& base, Base* window, GUICac
     base.section("boundary", [&](DrawStructure &base, Section*s) {
         auto bdry = _current_boundary;
         
-#ifdef __APPLE__
+#if defined(__EMSCRIPTEN__)
+        if(base.is_key_pressed(cmn::gui::detail::uses_command_modifier()
+                              ? Codes::LSystem : Codes::LControl)) {
+#elif defined(__APPLE__)
         if(base.is_key_pressed(Codes::LSystem)) {
 #else
         if(base.is_key_pressed(Codes::LControl)) {
