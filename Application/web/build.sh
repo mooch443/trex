@@ -7,6 +7,7 @@ root=$PWD
 work="$root/Application/tmp/webui-python"
 sdk="$root/Application/tmp/webui-emsdk"
 codecs_cache="$root/Application/tmp/webui-codecs"
+browser_content_cache="$root/Application/tmp/webui-browser-content"
 profile=all
 reset=false
 serve=false
@@ -98,7 +99,7 @@ mkdir -p "$root/Application/tmp"
 if $reset; then
     if $serve || $install; then echo "--reset requires a build." >&2; exit 2; fi
     backup=$(mktemp -d "$root/Application/tmp/webui-reset.XXXXXX")
-    paths=("${builds[@]}" "$sdk")
+    paths=("${builds[@]}" "$sdk" "$browser_content_cache")
     if [[ -z "${TREX_WEB_CODECS_SDK:-}" ]]; then paths+=("$codecs_cache"); fi
     if [[ "$profile" != standard ]]; then paths+=("$work"); fi
     if [[ "$profile" == all ]]; then paths+=("${site%/install/web}"); fi
@@ -159,16 +160,6 @@ if $install || $serve; then
     echo "Bundle: $site"
     if ! $serve; then exit; fi
 fi
-if $serve; then
-    activate_sdk
-    unset _PYTHON_SYSCONFIGDATA_NAME
-    echo "Open http://127.0.0.1:${PORT:-8173}/index.html in your browser. Ctrl-C stops the server."
-    exec "${EMSDK_PYTHON:-python3}" -B -E Application/web/serve.py "$sdk/upstream/emscripten" \
-        --no-browser --hostname 127.0.0.1 --port "${PORT:-8173}" "$site/index.html"
-fi
-for tool in git python3 curl make pkg-config rsync shasum tar cmake ninja; do
-    command -v "$tool" >/dev/null || { echo "Missing $tool. See Application/web/build.sh --help." >&2; exit 1; }
-done
 has_step_outputs() {
     local id=$1 artifact=$2
     [[ -s "$artifact" ]] || return 1
@@ -242,6 +233,19 @@ fetch_sdk() (
     fi
     printf '%s\n' "$prefix"
 )
+if $serve; then
+    read -r browser_content_tag browser_content_sha256 < Application/src/commons/common/misc/emscripten/browser-content.lock
+    browser_content_sdk=$(set -e; fetch_sdk wasm-torch-runtime "$browser_content_tag" wasm-browser-content \
+        "$browser_content_sha256" "$browser_content_cache" serve.py)
+    activate_sdk
+    unset _PYTHON_SYSCONFIGDATA_NAME
+    echo "Open http://127.0.0.1:${PORT:-8173}/index.html in your browser. Ctrl-C stops the server."
+    exec "${EMSDK_PYTHON:-python3}" -B -E "$browser_content_sdk/serve.py" "$sdk/upstream/emscripten" \
+        --no-browser --hostname 127.0.0.1 --port "${PORT:-8173}" "$site/index.html"
+fi
+for tool in git python3 curl make pkg-config rsync shasum tar cmake ninja; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool. See Application/web/build.sh --help." >&2; exit 1; }
+done
 fetch_codecs_sdk() {
     fetch_sdk wasm-video-codecs v0.1.1 wasm-video-codecs-emscripten-7.0.4 \
         e5ef3729b02ec350b590bef6d1fd60f65bdeabff7469059e548072726e820363 "$codecs_cache" lib/libavcodec.a

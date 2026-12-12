@@ -27,10 +27,9 @@ configure_file("${CMAKE_SOURCE_DIR}/src/commons/examples/test_gui.htaccess" "${w
 commons_enable_web_content(${TREXA_EXEC_NAME})
 target_link_options(${TREXA_EXEC_NAME} PRIVATE -Wl,--fatal-warnings -sUSE_GLFW=3 -sFULL_ES3=1
     -sINITIAL_MEMORY=${web_initial_memory} -sPTHREAD_POOL_SIZE=48 -sSTACK_SIZE=2097152 -sASYNCIFY_STACK_SIZE=131072
-    "SHELL:--pre-js \"${web_sources}/workspace.js\""
-    "SHELL:--pre-js \"${web_sources}/webgl-memory.js\"")
-set_property(TARGET ${TREXA_EXEC_NAME} APPEND PROPERTY LINK_DEPENDS
-    "${web_sources}/workspace.js" "${web_sources}/webgl-memory.js")
+    "SHELL:--pre-js \"${web_sources}/workspace.js\"")
+set_property(TARGET ${TREXA_EXEC_NAME} APPEND PROPERTY LINK_DEPENDS "${web_sources}/workspace.js")
+wasm_browser_content_enable_webgl_memory(${TREXA_EXEC_NAME})
 
 function(trex_preload source destination)
     target_link_options(${TREXA_EXEC_NAME} PRIVATE "SHELL:--preload-file \"${source}@${destination}\"")
