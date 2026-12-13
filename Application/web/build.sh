@@ -254,8 +254,8 @@ fetch_runtime_sdk() {
     local edition digest tag=v0.1.0
     if [[ "$use_webgpu" == ON ]]; then
         edition=static-webgpu-external
-        tag=v0.1.2
-        digest=db743758a43be9fb4494a8a7674bd11f40f4ff7a2a3447ae0897f72ff2ec83cf
+        tag=v0.1.3
+        digest=ac5fd752c1a0867a1a678c368f59dbe6ca2ef2cd287fe1ebeab291e73216ca7a
     elif [[ "$static_site_packages" == ON ]]; then
         edition=static-cpu-external
         digest=70419af15edd324b94f3ce35a052e9b5c62724a3ac14dce8f1795422a6c060d1
