@@ -320,7 +320,6 @@ std::future<void> WorkProgress::add_queue(const std::string& message, const std:
 }
 
 std::vector<std::string> WorkProgress::wait_for_file_dialog(pfd::open_file& dialog) {
-#if defined(__linux__)
     set_item_abortable(true);
     while(not dialog.ready()) {
         if(item_aborted()) {
@@ -331,7 +330,6 @@ std::vector<std::string> WorkProgress::wait_for_file_dialog(pfd::open_file& dial
     set_item_abortable(false);
     if(item_aborted())
         return {};
-#endif
     return dialog.result();
 }
 
