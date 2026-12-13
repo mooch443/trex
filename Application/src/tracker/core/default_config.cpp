@@ -723,7 +723,7 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
 #if !defined(__EMSCRIPTEN__)
         CONFIG("app_name", std::string("TRex"), "Name of the application.", SYSTEM);
 #else
-        CONFIG("app_name", std::string("TRemotex"), "Name of the application.", SYSTEM);
+        CONFIG("app_name", std::string("TWebs"), "Name of the application.", SYSTEM);
 #endif
         CONFIG("quiet", false, "Disables most terminal outputs.", SYSTEM);
         CONFIG("app_check_for_updates", app_update_check_t::none, "If enabled, the application will regularly check for updates online (`https://api.github.com/repos/mooch443/trex/releases`).");
