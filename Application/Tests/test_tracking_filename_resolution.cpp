@@ -1244,11 +1244,16 @@ TEST_F(TrackingFilenameResolutionTest, ProjectArraysResolvePatternsAndOrderedFil
     EXPECT_EQ(file::DataLocation::parse("output", stored, &map), files);
 }
 
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
 TEST_F(TrackingFilenameResolutionTest, ProjectKeepsMovieOnExternalVolumeAbsolute) {
 #if defined(_WIN32)
     const file::Path recording("C:/Users/tristan/Videos/hexbug_20250129_5.pv");
     const file::Path movie("D:/tutorial-data/hexbug_20250129_5.mp4");
+#elif defined(__linux__)
+    const file::Path recording("/home/tristan/Videos/hexbug_20250129_5.pv");
+    const file::Path movie("/mnt/USB/tutorial-data/hexbug_20250129_5.mp4");
+    ASSERT_EQ(fs::path(movie.str()).lexically_relative(fs::path(recording.remove_filename().str())),
+              fs::path("../../../mnt/USB/tutorial-data/hexbug_20250129_5.mp4"));
 #else
     const file::Path recording("/Users/tristan/Videos/hexbug_20250129_5.pv");
     const file::Path movie("/Volumes/USB/tutorial-data/hexbug_20250129_5.mp4");
@@ -1259,6 +1264,40 @@ TEST_F(TrackingFilenameResolutionTest, ProjectKeepsMovieOnExternalVolumeAbsolute
     ASSERT_TRUE(movie.is_absolute());
     const auto source = file::PathArray::from_file(movie);
     const Configuration map{.opened_pv = recording};
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), movie);
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map), source);
+}
+
+TEST_F(TrackingFilenameResolutionTest, ProjectStoresMovieInAnotherTopLevelDirectory) {
+#if defined(_WIN32)
+    const file::Path recording("C:/projects/survey/recording.pv");
+    const file::Path movie("C:/data/raw.mov");
+    const file::Path expected("../../data/raw.mov");
+#else
+    const file::Path recording("/projects/survey/recording.pv");
+    const file::Path movie("/data/raw.mov");
+    const auto expected = movie;
+#endif
+    const Configuration map{.opened_pv = recording};
+    const auto source = file::PathArray::from_file(movie);
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), expected);
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map), file::PathArray::from_file(expected));
+}
+#endif
+
+#if defined(__APPLE__) || defined(__linux__)
+TEST_F(TrackingFilenameResolutionTest, ProjectKeepsMovieOnAnotherExternalVolumeAbsolute) {
+#if defined(__APPLE__)
+    const file::Path recording("/Volumes/USB/project/recording.pv");
+    const file::Path movie("/Volumes/Backup/media/raw.mov");
+#else
+    const file::Path recording("/mnt/USB/project/recording.pv");
+    const file::Path movie("/mnt/Backup/media/raw.mov");
+#endif
+    const Configuration map{.opened_pv = recording};
+    const auto source = file::PathArray::from_file(movie);
 
     EXPECT_EQ(file::DataLocation::parse("project", movie, &map), movie);
     EXPECT_EQ(file::DataLocation::parse("project", source, &map), source);

@@ -1305,6 +1305,12 @@ const file::Path relative_test_directory("C:/patharray-test/work");
 #else
 const file::Path relative_test_directory("/patharray-test/work");
 #endif
+
+#if defined(__APPLE__)
+const file::Path volume_directory("/Volumes");
+#elif defined(__linux__)
+const file::Path volume_directory("/mnt");
+#endif
 }
 
 TEST(PathArrayTest, LexicallyRelativeKeepsSinglePathAsAnExpression) {
@@ -1471,6 +1477,106 @@ TEST(PathArrayTest, LexicallyRelativeRejectsRelativeBaseWithAbsoluteInput) {
     const auto relative = file::lexically_relative(source, base);
 
     EXPECT_FALSE(relative.has_value());
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+TEST(PathArrayTest, LexicallyRelativeRejectsDifferentTopLevelDirectoriesOnTheDefaultVolume) {
+    const file::Path base("/projects/survey");
+    const file::Path movie("/data/raw.mov");
+
+    EXPECT_FALSE(movie.lexically_relative(base).has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeTreatsTheVolumeDirectoryAndSimilarNamesAsOrdinaryPaths) {
+#if defined(__APPLE__)
+    const file::Path base("/Volumes-data/project");
+    const file::Path movie("/Volumes-data/media/raw.mov");
+#else
+    const file::Path base("/mnt-data/project");
+    const file::Path movie("/mnt-data/media/raw.mov");
+#endif
+
+    EXPECT_EQ(volume_directory.lexically_relative("/"), file::Path(volume_directory.filename()));
+    EXPECT_EQ(volume_directory.lexically_relative(volume_directory), file::Path("."));
+    EXPECT_EQ(movie.lexically_relative(base), file::Path("../media/raw.mov"));
+}
+
+/// TEMPORARILY WE WILL ACCEPT THESE SWITCHES
+/*TEST(PathArrayTest, LexicallyRelativeRejectsCrossingBetweenFilesystemRootAndExternalVolume) {
+    const file::Path root("/");
+    const auto volume = volume_directory / "USB";
+    const auto movie = volume / "raw.mov";
+
+    EXPECT_FALSE(movie.lexically_relative(root).has_value());
+    EXPECT_FALSE(root.lexically_relative(volume).has_value());
+}*/
+
+TEST(PathArrayTest, LexicallyRelativeRejectsCrossingBetweenVolumeDirectoryAndExternalVolume) {
+    const auto volume = volume_directory / "USB";
+    const auto movie = volume / "raw.mov";
+
+    EXPECT_FALSE(movie.lexically_relative(volume_directory).has_value());
+    EXPECT_FALSE(volume_directory.lexically_relative(volume).has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeAllowsPathsWithinAnExternalVolumeFromItsRoot) {
+    const auto volume = volume_directory / "USB";
+    const auto project = volume / "project";
+
+    EXPECT_EQ(project.lexically_relative(volume), file::Path("project"));
+    EXPECT_EQ(volume.lexically_relative(project), file::Path(".."));
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsCrossingBetweenDefaultAndExternalVolumes) {
+    const file::Path project("/projects/survey");
+    const auto external = volume_directory / "USB/survey";
+
+    EXPECT_FALSE((external / "raw.mov").lexically_relative(project).has_value());
+    EXPECT_FALSE((project / "raw.mov").lexically_relative(external).has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsDifferentExternalVolumes) {
+    const auto base = volume_directory / "USB/project";
+    const auto movie = volume_directory / "Backup/media/raw.mov";
+
+    EXPECT_FALSE(movie.lexically_relative(base).has_value());
+}
+
+TEST(PathArrayTest, LexicallyRelativeAllowsSiblingDirectoriesOnOneExternalVolume) {
+    const auto base = volume_directory / "USB/project";
+    const auto movie = volume_directory / "USB/media/raw.mov";
+
+    EXPECT_EQ(movie.lexically_relative(base), file::Path("../media/raw.mov"));
+}
+
+TEST(PathArrayTest, LexicallyRelativeRejectsParentTraversalToAnotherVolume) {
+    const auto base = volume_directory / "USB/project";
+    const auto movie = volume_directory / "USB/../Backup/raw.mov";
+
+    EXPECT_FALSE(movie.lexically_relative(base).has_value());
+}
+#endif
+
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
+TEST(PathArrayTest, LexicallyRelativeRejectsTheWholeListWhenOneMovieIsOnAnotherVolume) {
+#if defined(_WIN32)
+    const file::Path base("C:/project");
+    const file::Path other_movie("D:/media/second.mov");
+#else
+    const auto base = volume_directory / "USB/project";
+    const auto other_movie = volume_directory / "Backup/media/second.mov";
+#endif
+    const auto source = file::PathArray::from_files({base / "first.mov", other_movie});
+
+    EXPECT_FALSE(file::lexically_relative(source, base).has_value());
+}
+#endif
+
+TEST(PathArrayTest, LexicallyRelativeAllowsDifferentTopLevelDirectoriesOnTheSameDrive) {
+    const file::Path base("C:/projects/survey");
+    const file::Path movie("c:/data/raw.mov");
+
+    EXPECT_EQ(file::detail::windows_lexically_relative(movie, base), fs::path("../../data/raw.mov"));
 }
 
 TEST(PathArrayTest, LexicallyRelativeRejectsDifferentDrives) {
