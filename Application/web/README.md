@@ -59,11 +59,18 @@ Application/web/build.sh all
 Application/web/build.sh all --serve
 ```
 
-The Python edition uses the checksum-pinned WasmTorchRuntime SDK with TRex's
-OpenCV configuration. The SDK includes Python, NumPy, Torch and the optional
-WebGPU backend. It also packages checked-hash bytecode for the standard
-library, site packages and shipped TRex scripts. Use `TREX_WEB_PYTHON_SDK`
-to develop against an SDK installed from source. [SDK release](https://github.com/mooch443/wasm-torch-runtime/releases/tag/v0.1.0)
+WebGPU builds use the checksum-pinned [WasmTorchRuntime release](https://github.com/mooch443/wasm-torch-runtime/releases/tag/v0.1.3)
+by default. To develop against a local checkout, run
+`TREX_WEB_RUNTIME_SOURCE=Application/tmp/wasm-torch-runtime Application/web/build.sh all`.
+The first source build prepares
+the dependencies. Later builds reuse them for runtime source changes and skip the
+SDK build when its inputs match. The local SDK goes into `sdk/trex-webgpu` in the checkout.
+
+CPU builds use pinned releases. An explicit
+`TREX_WEB_PYTHON_SDK` path takes precedence and uses that installed SDK directly.
+The SDK uses TRex's OpenCV configuration and includes Python, NumPy, Torch and
+the optional WebGPU backend. It packages checked-hash bytecode for the standard
+library, site packages and shipped TRex scripts.
 
 Choose **WebGPU** in the GPU settings or pass `-gpu_torch_device webgpu`
 with `-gpu_torch_device_index 0`. Automatic selection uses the CPU when

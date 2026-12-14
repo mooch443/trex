@@ -42,6 +42,9 @@ Builds continue automatically. Press Ctrl-C to interrupt and launch again to res
 --reset archives the selected build and its dependencies in Application/tmp and starts fresh.
 The Emscripten SDK and prebuilt codecs are shared by both editions.
 Set TREX_WEB_CODECS_SDK to use an already extracted codec bundle.
+WebGPU builds use the checksum-pinned SDK release by default.
+Set TREX_WEB_RUNTIME_SOURCE to a runtime checkout to build from source.
+TREX_WEB_PYTHON_SDK selects an installed SDK and takes precedence over source builds.
 The combined site is installed in Application/tmp/webui-site/install/web.
 --install refreshes that site from an existing build. --serve serves it with Cache-Control: no-store.
 --em-flags 'FLAGS' appends Emscripten linker flags after the defaults for TRex.
@@ -266,6 +269,51 @@ fetch_runtime_sdk() {
     fi
     fetch_sdk wasm-torch-runtime "$tag" "wasm-torch-runtime-$edition" "$digest" "$work/sdk" manifest.json
 }
+build_runtime_sdk() (
+    set -e
+    local source_dir=$1 destination=$2
+    local dependencies="$source_dir/work/dependencies"
+    local build="$source_dir/work/trex-sdk-build"
+    local stamp="$destination/.trex-inputs"
+    local inputs dependency_inputs
+    # The first digest covers dependency recipes. The second also includes the SDK sources.
+    inputs=$(python3 - "$source_dir" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+digest = hashlib.sha256()
+for group in [("build.sh", "tools", "locks"), ("CMakeLists.txt", "cmake", "include", "src", "python", "LICENSE")]:
+    for name in group:
+        path = root / name
+        for file in sorted(path.rglob("*")) if path.is_dir() else [path]:
+            if file.is_file() and "__pycache__" not in file.parts:
+                digest.update(file.relative_to(root).as_posix().encode() + b"\0")
+                digest.update(hashlib.sha256(file.read_bytes()).digest())
+    print(digest.hexdigest())
+PY
+    )
+    if [[ -s "$destination/manifest.json" && -s "$destination/lib/libruntime.a" &&
+          -s "$destination/lib/cmake/WasmTorchRuntime/WasmTorchRuntimeConfig.cmake" &&
+          -f "$stamp" && "$(cat "$stamp")" == "$inputs" ]]; then
+        echo "[done] Local WasmTorchRuntime SDK"
+        return
+    fi
+
+    export WASM_TORCH_WORK="$dependencies" WTR_BUILD_DIR="$build" WTR_INSTALL_DIR="$destination"
+    local options=(--webgpu --yolo --opencv-bindings-only)
+    dependency_inputs=${inputs%%$'\n'*}
+    if [[ -f "$stamp" && "$(head -1 "$stamp")" == "$dependency_inputs" &&
+          -s "$dependencies/torch-build/lib/libtorch_cpu.a" &&
+          -s "$dependencies/opencv-bindings/modules/python_bindings_generator/pyopencv_generated_include.h" &&
+          -s "$build/CMakeCache.txt" ]]; then
+        options+=(--use-built-dependencies)
+    fi
+    echo "[next] Building WasmTorchRuntime from $source_dir"
+    bash "$source_dir/build.sh" "${options[@]}"
+    printf '%s\n' "$inputs" > "$stamp"
+)
 build_trex() {
     local edition=$1 build=$2
     local runtime_sdk=
@@ -332,7 +380,13 @@ if [[ "$profile" != python ]]; then
 fi
 if [[ "$profile" != standard ]]; then
     if [[ -z "${TREX_WEB_PYTHON_SDK:-}" ]]; then
-        TREX_WEB_PYTHON_SDK=$(set -e; fetch_runtime_sdk)
+        if [[ "$use_webgpu" == ON && -n "${TREX_WEB_RUNTIME_SOURCE:-}" ]]; then
+            runtime_source=$(cd "$TREX_WEB_RUNTIME_SOURCE" && pwd -P)
+            TREX_WEB_PYTHON_SDK="$runtime_source/sdk/trex-webgpu"
+            build_runtime_sdk "$runtime_source" "$TREX_WEB_PYTHON_SDK" 2>&1 | tee "$work/progress/trex-runtime.log"
+        else
+            TREX_WEB_PYTHON_SDK=$(set -e; fetch_runtime_sdk)
+        fi
     fi
     step trex-python "Configure, compile and package TRex with Python" "$python_build/web/trex.js" build_trex python "$python_build"
 fi

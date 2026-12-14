@@ -100,6 +100,10 @@ set(web_files
 
 if(TREX_WEB_PYTHON_SDK)
     target_link_libraries(${TREXA_EXEC_NAME} PRIVATE WasmTorchRuntime::Runtime)
+    # Packaging Python resources can change the preload without touching a linked archive.
+    if(EXISTS "${TREX_WEB_PYTHON_SDK}/.trex-inputs")
+        set_property(TARGET ${TREXA_EXEC_NAME} APPEND PROPERTY LINK_DEPENDS "${TREX_WEB_PYTHON_SDK}/.trex-inputs")
+    endif()
     target_compile_definitions(${TREXA_EXEC_NAME} PRIVATE TREX_WEB_RUNTIME_SDK)
     file(GLOB python_scripts CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/python/*.py")
     list(FILTER python_scripts EXCLUDE REGEX "/test_[^/]*$")
