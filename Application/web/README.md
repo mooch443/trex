@@ -59,7 +59,7 @@ Application/web/build.sh all
 Application/web/build.sh all --serve
 ```
 
-WebGPU builds use the checksum-pinned [WasmTorchRuntime release](https://github.com/mooch443/wasm-torch-runtime/releases/tag/v0.1.3)
+WebGPU builds use the checksum-pinned [WasmTorchRuntime release](https://github.com/mooch443/wasm-torch-runtime/releases/tag/v0.1.4)
 by default. To develop against a local checkout, run
 `TREX_WEB_RUNTIME_SOURCE=Application/tmp/wasm-torch-runtime Application/web/build.sh all`.
 The first source build prepares

@@ -250,14 +250,14 @@ for tool in git python3 curl make pkg-config rsync shasum tar cmake ninja; do
     command -v "$tool" >/dev/null || { echo "Missing $tool. See Application/web/build.sh --help." >&2; exit 1; }
 done
 fetch_codecs_sdk() {
-    fetch_sdk wasm-video-codecs v0.1.1 wasm-video-codecs-emscripten-7.0.4 \
-        e5ef3729b02ec350b590bef6d1fd60f65bdeabff7469059e548072726e820363 "$codecs_cache" lib/libavcodec.a
+    fetch_sdk wasm-video-codecs v0.1.2 wasm-video-codecs-emscripten-7.0.4 \
+        30c8944f649723e760395d3696b0d3e951cf3e862bb143159ff0ac384a21497e "$codecs_cache" lib/libavcodec.a
 }
 fetch_runtime_sdk() {
     local edition digest tag=v0.1.0
     if [[ "$use_webgpu" == ON ]]; then
         edition=static-webgpu-external
-        tag=v0.1.3
+        tag=v0.1.4
         digest=ac5fd752c1a0867a1a678c368f59dbe6ca2ef2cd287fe1ebeab291e73216ca7a
     elif [[ "$static_site_packages" == ON ]]; then
         edition=static-cpu-external

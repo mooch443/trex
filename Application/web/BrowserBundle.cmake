@@ -23,6 +23,9 @@ else()
     set(web_initial_memory 256MB)
 endif()
 configure_file("${web_sources}/index.html" "${web_output}/index.html" @ONLY)
+configure_file("${web_sources}/diagnostics.html" "${web_output}/diagnostics.html" @ONLY)
+target_sources(${TREXA_EXEC_NAME} PRIVATE "${web_sources}/allocation_trace.c")
+set_source_files_properties("${web_sources}/allocation_trace.c" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 configure_file("${CMAKE_SOURCE_DIR}/src/commons/examples/test_gui.htaccess" "${web_output}/.htaccess" COPYONLY)
 commons_enable_web_content(${TREXA_EXEC_NAME})
 target_link_options(${TREXA_EXEC_NAME} PRIVATE -Wl,--fatal-warnings -sUSE_GLFW=3 -sFULL_ES3=1
@@ -89,10 +92,12 @@ install(CODE "
     set(web_workspace [==[${web_workspace}]==])
     set(web_source_url [==[${web_source_url}]==])
     set(web_source_hidden [==[${web_source_hidden}]==])
-    configure_file([==[${web_sources}/index.html]==] [==[${web_output}/index.html]==] @ONLY)"
+    configure_file([==[${web_sources}/index.html]==] [==[${web_output}/index.html]==] @ONLY)
+    configure_file([==[${web_sources}/diagnostics.html]==] [==[${web_output}/diagnostics.html]==] @ONLY)"
     COMPONENT trex-web EXCLUDE_FROM_ALL)
 set(web_files
     "${web_output}/index.html"
+    "${web_output}/diagnostics.html"
     "${web_output}/.htaccess"
     "${web_output}/${TREXA_EXEC_NAME}.js"
     "${web_output}/${TREXA_EXEC_NAME}.wasm"
