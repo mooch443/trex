@@ -76,14 +76,16 @@ class TREX_EXPORT PrecomputedDetectionCache {
 public:
     using frame_data_t = PrecomputedDetection::frame_data_t;
 
-    explicit PrecomputedDetectionCache(const file::Path& csv_path);
+    explicit PrecomputedDetectionCache(file::PathArray csv_path);
     PrecomputedDetectionCache(PrecomputedDetectionCache&&) noexcept = default;
     PrecomputedDetectionCache& operator=(PrecomputedDetectionCache&&) noexcept = default;
     
     std::optional<frame_data_t::mapped_type> get_frame_data(Frame_t);
 
+    static file::Path expected_cache_location(const file::PathArray&);
+    
 private:
-    static void buildCache(const file::Path& csv_path, const file::Path& cache_path);
+    static void buildCache(const file::PathArray& csv_path, const file::Path& cache_path, uint64_t csv_hash);
 
     static constexpr uint8_t current_version = 2;
     
@@ -126,7 +128,7 @@ private:
     frame_data_t                  _result;
 
     // helper: quick hash based on path & size
-    static uint64_t computeFileHash(const file::Path& p);
+    static uint64_t computeFileHash(const file::PathArray& p);
 };
 
 

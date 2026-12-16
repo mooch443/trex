@@ -30,7 +30,8 @@ constexpr static uint8_t max_relative_levels = 3;
 /// @brief  patharray typed keys that must be saved relative to the project directory
 /// @note   Currently only "meta_source_path" is considered project-relative.
 static constexpr auto project_relative_keys = std::array{
-    "meta_source_path"
+    "meta_source_path",
+    "detect_precomputed_file"
 };
 
 void make_ready_for_export(sprite::Map& values, const ExtendableVector& exclude = {});

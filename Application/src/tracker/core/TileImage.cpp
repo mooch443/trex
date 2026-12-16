@@ -17,7 +17,8 @@ track::detect::YoloImage::~YoloImage() {
 }
 
 TileImage::~TileImage() {
-    if(promise) {
+    if(promise)
+    {
         try {
             throw U_EXCEPTION("TileImage had a promise left open.");
         } catch(...) {
@@ -33,7 +34,10 @@ std::future<SegmentationData> TileImage::enqueue(PipelineManager<TileImage>& man
     try {
         if(manager.enqueue(std::move(*this)))
             return future;
-    } catch(...) {
+    } catch(...) { /// TODO: promise should be set to exception here??
+        //promise.reset();
+        if(promise)
+            promise->set_exception(std::current_exception());
         promise.reset();
         throw;
     }

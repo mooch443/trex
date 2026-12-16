@@ -1313,6 +1313,68 @@ const file::Path volume_directory("/mnt");
 #endif
 }
 
+TEST(PathArrayTest, FilenamesKeepLiteralOrderUnderOneParent) {
+    const auto parent = relative_test_directory / "data";
+    const auto paths = file::PathArray::from_files({parent / "second%03d.csv", parent / "first.csv"});
+
+    const auto result = paths.filenames();
+
+    ASSERT_TRUE(result.has_value());
+    const auto& [base, names] = *result;
+    EXPECT_EQ(base, parent);
+    EXPECT_EQ(names, file::PathArray::from_files({"second%03d.csv", "first.csv"}));
+}
+
+TEST(PathArrayTest, FilenamesRejectDifferentParents) {
+    const auto paths = file::PathArray::from_files({
+        relative_test_directory / "left/detections.csv",
+        relative_test_directory / "right/detections.csv"
+    });
+
+    EXPECT_FALSE(paths.filenames().has_value());
+}
+
+TEST(PathArrayTest, FilenamesKeepBareNamesWithAnEmptyParent) {
+    const auto paths = file::PathArray::from_files({"detections.csv", "detections1.csv"});
+
+    const auto result = paths.filenames();
+
+    ASSERT_TRUE(result.has_value());
+    const auto& [base, names] = *result;
+    EXPECT_TRUE(base.empty());
+    EXPECT_EQ(names, paths);
+}
+
+TEST(PathArrayTest, FilenamesPreserveWildcardWithoutMatchingFiles) {
+    const auto parent = relative_test_directory / "missing";
+    const auto paths = file::PathArray::from_expression((parent / "detections*.csv").str());
+
+    const auto result = paths.filenames();
+
+    ASSERT_TRUE(result.has_value());
+    const auto& [base, names] = *result;
+    EXPECT_EQ(base, parent);
+    EXPECT_EQ(names.expression().value_or(""), "detections*.csv");
+}
+
+TEST(PathArrayTest, FilenamesPreserveNumberedExpressionAndRelativeParent) {
+    const file::Path parent("../data");
+    const auto paths = file::PathArray::from_expression((parent / "detections%03d.csv").str());
+
+    const auto result = paths.filenames();
+
+    ASSERT_TRUE(result.has_value());
+    const auto& [base, names] = *result;
+    EXPECT_EQ(base, parent);
+    EXPECT_EQ(names.expression().value_or(""), "detections%03d.csv");
+}
+
+TEST(PathArrayTest, FilenamesRejectEmptyList) {
+    const auto paths = file::PathArray::from_files({});
+
+    EXPECT_FALSE(paths.filenames().has_value());
+}
+
 TEST(PathArrayTest, LexicallyRelativeKeepsSinglePathAsAnExpression) {
     const auto base = relative_test_directory / "survey";
     const file::Path expected("media/first.mov");

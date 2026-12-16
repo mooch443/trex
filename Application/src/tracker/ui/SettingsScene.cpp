@@ -250,7 +250,7 @@ struct SettingsScene::Data {
             return false;
 #endif
         if(detect_type == track::detect::ObjectDetectionType::precomputed)
-            return not READ_SETTING(detect_precomputed_file, file::PathArray).resolves_to_empty();
+            return not READ_SETTING(detect_precomputed_file, file::PathArray).empty_or_invalid();
         if(detect_type != track::detect::ObjectDetectionType::yolo)
             return true;
 
