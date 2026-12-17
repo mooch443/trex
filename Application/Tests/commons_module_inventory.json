@@ -1291,6 +1291,28 @@
     {
       "excluded": [],
       "module": "commons.misc",
+      "path": "misc/AsyncDownloads.h",
+      "sha256": "b8f4a6f7346350cc42d0c50e9b4d9ac73833afdd57192ff9a443eefa0e4b1d77",
+      "symbols": [
+        {
+          "kind": "struct",
+          "name": "Download",
+          "namespace": "AsyncDownloads",
+          "qualified": "AsyncDownloads::Download",
+          "smoke": "using"
+        },
+        {
+          "kind": "function",
+          "name": "downloads",
+          "namespace": "AsyncDownloads",
+          "qualified": "AsyncDownloads::downloads",
+          "smoke": "using"
+        }
+      ]
+    },
+    {
+      "excluded": [],
+      "module": "commons.misc",
       "path": "misc/ThreadManager.h",
       "sha256": "e9622d42b654e5b474d6fe8c0fd5121c6204b14d15bf22c4c21b3e798789f8c1",
       "symbols": [

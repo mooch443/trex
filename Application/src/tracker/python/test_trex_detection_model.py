@@ -9,6 +9,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -250,6 +251,19 @@ class TrexDetectionModelEdgeCaseTest(unittest.TestCase):
         model = self.module.DetectionModel(FakeModelConfig())
 
         self.assertEqual(model.device.type, "cpu")
+
+    def test_browser_detection_uses_the_device_selected_by_trex(self):
+        fake_trex = sys.modules["TRex"]
+        fake_torch = sys.modules["torch"]
+        with (
+            mock.patch.object(sys, "platform", "emscripten"),
+            mock.patch.object(fake_trex, "choose_device", return_value="webgpu:0", create=True),
+            mock.patch.object(fake_torch, "device", wraps=fake_torch.device) as create_device,
+        ):
+            model = self.module.DetectionModel(FakeModelConfig())
+
+        create_device.assert_called_once_with("webgpu:0")
+        self.assertEqual(model.device.type, "webgpu")
 
     def assert_downstream_ready_empty_results(self, results, expected_count: int):
         self.assertEqual(

@@ -1,3 +1,4 @@
+#if !COMMONS_NO_PYTHON
 #include "CategorizeInterface.h"
 #include <misc/Image.h>
 #include <processing/Background.h>
@@ -903,3 +904,4 @@ void Interface::draw(std::weak_ptr<track::Tracker> tracker, const std::weak_ptr<
 
 }
 }
+#endif

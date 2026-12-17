@@ -168,7 +168,7 @@ STATEMENT_SKIP_KEYWORDS = {
 
 NO_SMOKE_KINDS = {"concept"}
 TYPE_LIKE_KINDS = {"class", "struct", "class_template"}
-ALLOWED_NAMESPACE_ROOTS = {"cmn", "pv", "EnumMeta"}
+ALLOWED_NAMESPACE_ROOTS = {"cmn", "pv", "EnumMeta", "AsyncDownloads"}
 IGNORED_SYMBOL_NAMES = {
     "ALIAS_NAME",
     "ALIAS_NAMETag",

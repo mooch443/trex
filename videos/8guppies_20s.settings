@@ -1,0 +1,17 @@
+calculate_posture = true
+cm_per_pixel = 1
+detect_format = boxes
+detect_size_filter = [30,5000]
+detect_threshold = 15
+detect_type = background_subtraction
+individual_image_size = [48,48]
+meta_encoding = gray
+meta_real_width = 2304
+meta_source_path = ["8guppies_20s.mp4"]
+track_background_subtraction = false
+track_max_individuals = 8
+track_max_speed = 500
+track_size_filter = [[80,500]]
+track_threshold = 35
+visual_identification_version = v118_3
+track_speed_decay = 0.9

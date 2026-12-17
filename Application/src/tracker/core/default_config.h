@@ -30,7 +30,8 @@ constexpr static uint8_t max_relative_levels = 3;
 /// @brief  patharray typed keys that must be saved relative to the project directory
 /// @note   Currently only "meta_source_path" is considered project-relative.
 static constexpr auto project_relative_keys = std::array{
-    "meta_source_path"
+    "meta_source_path",
+    "detect_precomputed_file"
 };
 
 void make_ready_for_export(sprite::Map& values, const ExtendableVector& exclude = {});
@@ -106,7 +107,7 @@ ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, visual_identification_version_t)
 ENUM_CLASS(default_config::, TRexTask_t, none, track, convert, annotate, rst)
 ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, TRexTask_t)
 
-ENUM_CLASS(default_config::, gpu_torch_device_t, automatic, cuda, mps, cpu)
+ENUM_CLASS(default_config::, gpu_torch_device_t, automatic, cuda, mps, cpu, webgpu)
 ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, gpu_torch_device_t)
 
 ENUM_CLASS(default_config::, detect_pose_bbx_t, yolo, keypoints)

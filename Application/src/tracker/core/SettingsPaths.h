@@ -49,6 +49,9 @@ std::expected<file::PathArray, std::string> resolve_video_source(const Configura
 /// Reuses the recording information already read by the settings loader.
 std::expected<file::PathArray, std::string> resolve_video_source(const Configuration&, const std::optional<VideoInfo>& info);
 
+std::expected<file::PathArray, std::string> resolve_precomputed_csv(const file::PathArray& precomputed_csv, const Configuration&, const std::optional<VideoInfo>& info);
+std::expected<file::PathArray, std::string> resolve_next_to_source(const file::PathArray& meta_source_path, const Configuration&, const std::optional<VideoInfo>& info, const std::function<bool(const file::PathArray&)>&);
+
 Float2_t infer_cm_per_pixel(const Configuration* = nullptr);
 Float2_t infer_meta_real_width_from(const pv::File& file, const Configuration* = nullptr);
 

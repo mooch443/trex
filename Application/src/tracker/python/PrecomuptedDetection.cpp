@@ -78,18 +78,46 @@ struct PrecomputedDetection::Data {
         _samples++;
     }
     
-    std::expected<PrecomputedDetectionCache, std::string> preload_file();
+    std::expected<PrecomputedDetectionCache, std::string> preload_file() noexcept;
 };
 
+file::Path PrecomputedDetectionCache::expected_cache_location(const file::PathArray& input) {
+    auto base = file::Path(file::find_basename(input));
+    if(not base.has_extension("csv"))
+        base = base.add_extension("pdcache");
+    else
+        base = base.replace_extension("pdcache");
+    return file::DataLocation::parse("output", file::Path(base.filename()));
+}
 
-
-PrecomputedDetectionCache::PrecomputedDetectionCache(const file::Path& csv_path)
-  : _cache_path(file::DataLocation::parse("output",
-        (csv_path.is_absolute() ? file::Path(csv_path.filename()) : csv_path).replace_extension("pdcache"))),
+PrecomputedDetectionCache::PrecomputedDetectionCache( file::PathArray csv_path)
+  : _cache_path(expected_cache_location(csv_path)),
     _df(_cache_path)
 {
-    const auto input = file::DataLocation::parse("input", csv_path);
-    Print(" * Loading ", input, " precomputed data (", FileSize{input.file_size()}, ")...");
+    csv_path = csv_path.resolve_if();
+    if(csv_path.empty())
+        throw InvalidArgumentException("No CSV files matched detect_precomputed_file.");
+    
+    const auto tests = std::to_array<file::PathArray>({
+        file::DataLocation::parse("input", csv_path),
+        file::DataLocation::parse("output", csv_path)
+    });
+    
+    auto input = tests.front();
+    for(auto &&p : tests) {
+        if(std::all_of(p.begin(), p.end(), [](const file::Path& p){
+            return p.is_regular();
+        })) {
+            input = std::move(p);
+            break;
+        }
+    }
+    
+    FileSize total{0};
+    for(auto &p : input) {
+        total.bytes += p.file_size();
+    }
+    Print(" * Loading ", input, " precomputed data (", total, ")...");
     uint64_t csv_hash = computeFileHash(input);
 
     bool needs_rebuild = true;
@@ -133,7 +161,16 @@ PrecomputedDetectionCache::PrecomputedDetectionCache(const file::Path& csv_path)
     if (needs_rebuild) {
         if(not _cache_path.remove_filename().create_folder())
             throw RuntimeError("Cannot create cache directory for ", _cache_path, ".");
-        buildCache(input, _cache_path);
+        auto temporary = _cache_path.add_extension("tmp01");
+        try {
+            buildCache(input, temporary, csv_hash);
+            if(not temporary.move_to(_cache_path))
+                throw RuntimeError("Cannot move ", temporary, " to ", _cache_path, ".");
+        } catch(...) {
+            if(temporary.is_regular())
+                temporary.delete_file();
+            throw;
+        }
     }
 
     _df.start_reading();
@@ -192,51 +229,90 @@ std::optional<PrecomputedDetection::frame_data_t::mapped_type> PrecomputedDetect
     return std::nullopt;
 }
 
-// Helper: quick hash based on path & size
-uint64_t PrecomputedDetectionCache::computeFileHash(const file::Path& p)
+// Hash each CSV in order, sampling the start, middle and end of large files.
+uint64_t PrecomputedDetectionCache::computeFileHash(const file::PathArray& input)
 {
-    uint64_t sz  = p.file_size();
-    uint64_t h1  = std::hash<std::string_view>{}(std::string_view(p.c_str()));
-    return (h1 ^ (sz + 0x9e3779b97f4a7c15ULL + (h1<<6) + (h1>>2)));
+    constexpr uint64_t block = 64 * 1024;
+    std::vector<char> buffer(block);
+    uint64_t hash = 14695981039346656037ULL;
+    auto mix = [&](uint64_t value) {
+        hash = (hash ^ value) * 1099511628211ULL;
+    };
+
+    mix(input.size());
+    for(const auto& p : input) {
+        const uint64_t size = p.file_size();
+        mix(size);
+        cmn::DataFormat csv(p);
+        csv.start_reading();
+        auto sample = [&](uint64_t offset) {
+            const auto count = std::min(block, size - offset);
+            csv.seek(offset);
+            csv.read_data(count, buffer.data());
+            for(uint64_t i = 0; i < count; ++i)
+                mix(static_cast<unsigned char>(buffer[i]));
+        };
+
+        if(size <= 3 * block) {
+            for(uint64_t offset = 0; offset < size; offset += block)
+                sample(offset);
+        } else {
+            sample(0);
+            sample((size - block) / 2);
+            sample(size - block);
+        }
+    }
+    return hash;
 }
 
-void PrecomputedDetectionCache::buildCache(const file::Path& csv_path, const file::Path& cache_path) {
-    uint64_t csv_hash = computeFileHash(csv_path);
-    // Detect columns
-    CSVStreamReader reader1(csv_path, ',', true);
-    auto header1 = reader1.header();
+struct HeaderMapping {
     std::optional<size_t> x_idx, y_idx, w_idx, h_idx, frame_idx;
+    size_t required_columns = 0;
     std::optional<std::string_view> x_name, y_name, w_name, h_name, frame_name;
+    bool is_centroid = true;
+};
+
+HeaderMapping map_to_header(const std::vector<std::string>& header) {
+    HeaderMapping mapping;
     
-    PrecomputedDetection::data()._precompute_percent.set(float(0));
-    
-    for(size_t i=0; i < header1.size(); ++i) {
-        auto &name = header1[i];
-        if(match_name({'x'}, name, x_name)) {
-            x_idx = i;
-        } else if(match_name({'y'}, name, y_name)) {
-            y_idx = i;
-        } else if(match_name({"w", "width"}, name, w_name)) {
-            w_idx = i;
-        } else if(match_name({"h", "height"}, name, h_name)) {
-            h_idx = i;
-        } else if(match_name({"frame"}, name, frame_name)) {
-            frame_idx = i;
+    for(size_t i=0; i < header.size(); ++i) {
+        auto &name = header[i];
+        if(match_name({'x'}, name, mapping.x_name)) {
+            mapping.x_idx = i;
+        } else if(match_name({'y'}, name, mapping.y_name)) {
+            mapping.y_idx = i;
+        } else if(match_name({"w", "width"}, name, mapping.w_name)) {
+            mapping.w_idx = i;
+        } else if(match_name({"h", "height"}, name, mapping.h_name)) {
+            mapping.h_idx = i;
+        } else if(match_name({"frame"}, name, mapping.frame_name)) {
+            mapping.frame_idx = i;
         }
     }
     
-    if (not x_idx || not y_idx)
+    if (not mapping.x_idx || not mapping.y_idx)
         throw InvalidArgumentException("Missing X or Y column in CSV");
-    if (not frame_idx)
+    if (not mapping.frame_idx)
         throw InvalidArgumentException("Missing frame column in CSV");
+    mapping.required_columns = 1 + std::max({*mapping.frame_idx, *mapping.x_idx, *mapping.y_idx,
+                                             mapping.w_idx.value_or(0), mapping.h_idx.value_or(0)});
     
-    bool is_centroid = true;
-    if (w_idx
-        && h_idx
-        && not utils::contains(utils::lowercase(*x_name), "centroid"))
+    if (mapping.w_idx
+        && mapping.h_idx
+        && not utils::contains(utils::lowercase(*mapping.x_name), "centroid"))
     {
-        is_centroid = false;
+        mapping.is_centroid = false;
     }
+    
+    return mapping;
+}
+
+void PrecomputedDetectionCache::buildCache(const file::PathArray& csv_path, const file::Path& cache_path, uint64_t csv_hash) {
+    // Detect columns
+    CSVStreamReader reader1(csv_path[0], ',', true);
+    (void)map_to_header(reader1.header());
+    
+    PrecomputedDetection::data()._precompute_percent.set(float(0));
     
     Size2 default_size;
     if (GlobalSettings::is_type<Size2>("individual_image_size"))
@@ -250,39 +326,55 @@ void PrecomputedDetectionCache::buildCache(const file::Path& csv_path, const fil
     ind::ProgressSpinner prog{
         ind::option::ForegroundColor{ind::Color::white},
         ind::option::PostfixText{"Counting CSV rows..."},
-        ind::option::ShowPercentage{false},
+        ind::option::ShowPercentage{true},
         ind::option::SpinnerStates{cmn::terminal::progress::spinner_states()},
         ind::option::FontStyles{std::vector<ind::FontStyle>{ind::FontStyle::bold}}
     };
 
     // First pass: count objects per frame
     std::unordered_map<Frame_t, uint32_t> counts;
-    std::vector<std::string> row;
     Timer timer;
-    uint64_t num_rows = 0;
-    while (reader1.hasNext()) {
-        row = reader1.nextRow();
-        ++num_rows;
-
-        double rf = std::stod(row[*frame_idx]);
-        if (rf < 0) continue;
-        if(rf >= double(std::numeric_limits<uint32_t>::max())) {
-            static bool warning_issued = false;
-            if(not warning_issued) {
-                FormatWarning("CSV provided frame number ", rf, " which is too large to be represented.");
-                warning_issued = true;
+    uint64_t counted_rows = 0;
+    
+    {
+        size_t num_files = csv_path.size();
+        size_t i = 0;
+        std::vector<std::string> row;
+        
+        for(auto &p : csv_path) {
+            CSVStreamReader reader(p, ',', true);
+            auto mapping = map_to_header(reader.header());
+            
+            while (reader.hasNext()) {
+                row = reader.nextRow();
+                if(row.size() < mapping.required_columns)
+                    throw InvalidArgumentException("Truncated detection row in ", p, ": expected at least ", mapping.required_columns, " columns, got ", row.size(), ".");
+                ++counted_rows;
+                
+                double rf = std::stod(row[*mapping.frame_idx]);
+                if (rf < 0) continue;
+                if(rf >= double(std::numeric_limits<uint32_t>::max())) {
+                    static bool warning_issued = false;
+                    if(not warning_issued) {
+                        FormatWarning("CSV provided frame number ", rf, " which is too large to be represented.");
+                        warning_issued = true;
+                    }
+                    continue;
+                }
+                
+                auto frame = Frame_t{static_cast<uint32_t>(rf)};
+                assert(frame.valid());
+                counts[frame]++;
+                
+                if (timer.elapsed() >= cmn::terminal::progress::interval_seconds()) {
+                    prog.set_option(ind::option::PostfixText{"Counting CSV rows ("+Meta::toStr(counted_rows)+")..."});
+                    prog.tick();
+                    timer.reset();
+                }
             }
-            continue;
-        }
-        
-        auto frame = Frame_t{static_cast<uint32_t>(rf)};
-        assert(frame.valid());
-        counts[frame]++;
-        
-        if (timer.elapsed() >= cmn::terminal::progress::interval_seconds()) {
-            prog.set_option(ind::option::PostfixText{"Counting CSV rows ("+Meta::toStr(num_rows)+")..."});
-            prog.tick();
-			timer.reset();
+            
+            prog.set_progress(double(i) / double(num_files) * 100);
+            ++i;
         }
     }
     
@@ -369,7 +461,6 @@ void PrecomputedDetectionCache::buildCache(const file::Path& csv_path, const fil
     df.write(hdr);
 
     // Second pass: write object data
-    CSVStreamReader reader2(csv_path, ',', true);
     // Build quick lookup from frame → IndexEntry
     std::unordered_map<Frame_t, const IndexEntry*> idx_lookup;
     for (const auto& e : entries)
@@ -387,49 +478,57 @@ void PrecomputedDetectionCache::buildCache(const file::Path& csv_path, const fil
     auto remaining = counts;          // copy – we will decrement
     size_t i = 0;
     size_t bar_spinner_index = 0;
-
-    while (reader2.hasNext()) {
-        row = reader2.nextRow();
-        ++i;
-
-        double rf = std::stod(row[*frame_idx]);
-        if (rf < 0) continue;
-        if(rf >= double(std::numeric_limits<uint32_t>::max())) {
-            static bool warning_issued = false;
-            if(not warning_issued) {
-                FormatWarning("CSV provided frame number ", rf, " which is too large to be represented.");
-                warning_issued = true;
-            }
-            continue;
-        }
+    std::vector<std::string> row;
+    
+    for(auto &p: csv_path) {
+        CSVStreamReader reader(p, ',', true);
+        auto mapping = map_to_header(reader.header());
         
-        auto f = Frame_t{static_cast<uint32_t>(rf)};
-        assert(f.valid());
-
-        float x = std::stof(row[*x_idx]);
-        float y = std::stof(row[*y_idx]);
-        float w = w_idx ? std::stof(row[*w_idx]) : float(default_size.width);
-        float h = h_idx ? std::stof(row[*h_idx]) : float(default_size.height);
-        if (is_centroid) { x -= w * 0.5f; y -= h * 0.5f; }
-
-        auto it = idx_lookup.find(f);
-        if (it == idx_lookup.end()) continue;        // should not happen
-
-        const IndexEntry* idx = it->second;
-        uint32_t written = idx->count - remaining[f];          // objects already written
-        uint64_t pos = idx->offset + uint64_t(written) * sizeof(float) * 4;
-
-        df.seek(pos);
-        df.write<float>(x);
-        df.write<float>(y);
-        df.write<float>(w);
-        df.write<float>(h);
-
-        if (--remaining[f] == 0) {
-            remaining.erase(f);
-            PrecomputedDetection::data()._precompute_percent.set( float(double(i) / double(num_rows) * 100));
-            cmn::terminal::progress::advance_progress_bar_spinner(bar, bar_spinner_index);
-            bar.set_progress(double(i) / double(num_rows) * 100);
+        while (reader.hasNext()) {
+            row = reader.nextRow();
+            if(row.size() < mapping.required_columns)
+                throw InvalidArgumentException("Truncated detection row in ", p, ": expected at least ", mapping.required_columns, " columns, got ", row.size(), ".");
+            ++i;
+            
+            double rf = std::stod(row[*mapping.frame_idx]);
+            if (rf < 0) continue;
+            if(rf >= double(std::numeric_limits<uint32_t>::max())) {
+                static bool warning_issued = false;
+                if(not warning_issued) {
+                    FormatWarning("CSV provided frame number ", rf, " which is too large to be represented.");
+                    warning_issued = true;
+                }
+                continue;
+            }
+            
+            auto f = Frame_t{static_cast<uint32_t>(rf)};
+            assert(f.valid());
+            
+            float x = std::stof(row[*mapping.x_idx]);
+            float y = std::stof(row[*mapping.y_idx]);
+            float w = mapping.w_idx ? std::stof(row[*mapping.w_idx]) : float(default_size.width);
+            float h = mapping.h_idx ? std::stof(row[*mapping.h_idx]) : float(default_size.height);
+            if (mapping.is_centroid) { x -= w * 0.5f; y -= h * 0.5f; }
+            
+            auto it = idx_lookup.find(f);
+            if (it == idx_lookup.end()) continue;        // should not happen
+            
+            const IndexEntry* idx = it->second;
+            uint32_t written = idx->count - remaining[f];          // objects already written
+            uint64_t pos = idx->offset + uint64_t(written) * sizeof(float) * 4;
+            
+            df.seek(pos);
+            df.write<float>(x);
+            df.write<float>(y);
+            df.write<float>(w);
+            df.write<float>(h);
+            
+            if (--remaining[f] == 0) {
+                remaining.erase(f);
+                PrecomputedDetection::data()._precompute_percent.set( float(double(i) / double(counted_rows) * 100));
+                cmn::terminal::progress::advance_progress_bar_spinner(bar, bar_spinner_index);
+                bar.set_progress(double(i) / double(counted_rows) * 100);
+            }
         }
     }
     df.stop_writing();
@@ -450,62 +549,71 @@ PrecomputedDetection::PrecomputedDetection(file::PathArray&& path, Image::Ptr&& 
         /*start_paused=*/true,
         [](std::vector<TileImage>&& images)
         {
-            /// Wait until the background image has been generated.
-            auto start_time = std::chrono::steady_clock::now();
-            auto message_time = start_time;
-            while(not data().has_background()
-                  && not manager().is_terminated())
-            {
-                std::this_thread::sleep_for(100ms);
-
-                auto elapsed = std::chrono::steady_clock::now() - message_time;
-                if(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count() > 30) {
-                    FormatExcept("Background image not set in ",
-                                 std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start_time).count(),
-                                 " seconds. Waiting for background image...");
-                    message_time = std::chrono::steady_clock::now();
-                }
-            }
-
-            start_time = std::chrono::steady_clock::now();
-            while(data()._frame_data_loader.has_value()
-                  && not manager().is_terminated())
-            {
-                if(data()._frame_data_loader.has_value()
-                   && data()._frame_data_loader->valid())
+            try {
+                /// Wait until the background image has been generated.
+                auto start_time = std::chrono::steady_clock::now();
+                auto message_time = start_time;
+                while(not data().has_background()
+                      && not manager().is_terminated())
                 {
-                    if(cmn::is_future_ready<1ms>(*data()._frame_data_loader))
-                    {
-                        auto result = data()._frame_data_loader->get();
-                        if(result.has_value()) {
-                            PrecomputedDetectionCache obj = std::move(result.value());
-                            data()._frame_data_cache = std::move(obj);
-                        } else {
-                            data()._frame_data_cache.reset();
-                            throw InvalidArgumentException("Cannot load file ", data()._filename, " into cache: ", no_quotes(result.error()));
-                        }
-                        break;
+                    std::this_thread::sleep_for(100ms);
+                    
+                    auto elapsed = std::chrono::steady_clock::now() - message_time;
+                    if(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count() > 30) {
+                        FormatExcept("Background image not set in ",
+                                     std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start_time).count(),
+                                     " seconds. Waiting for background image...");
+                        message_time = std::chrono::steady_clock::now();
                     }
-
-                } else {
-                    /// then we remove it...
-                    data()._frame_data_loader.reset();
                 }
-
-                auto elapsed = std::chrono::steady_clock::now() - message_time;
-                if(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count() > 30) {
-                    FormatExcept("Loading the precomputed data is taking ",
-                                 std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start_time).count(),
-                                 " seconds already. Waiting...");
-                    message_time = std::chrono::steady_clock::now();
+                
+                start_time = std::chrono::steady_clock::now();
+                while(data()._frame_data_loader.has_value()
+                      && not manager().is_terminated())
+                {
+                    if(data()._frame_data_loader.has_value()
+                       && data()._frame_data_loader->valid())
+                    {
+                        if(cmn::is_future_ready<1ms>(*data()._frame_data_loader))
+                        {
+                            auto result = data()._frame_data_loader->get();
+                            if(result.has_value()) {
+                                PrecomputedDetectionCache obj = std::move(result.value());
+                                data()._frame_data_cache = std::move(obj);
+                            } else {
+                                data()._frame_data_cache.reset();
+                                throw InvalidArgumentException("Cannot load file ", data()._filename, " into cache: ", no_quotes(result.error()));
+                            }
+                            break;
+                        }
+                        
+                    } else {
+                        /// then we remove it...
+                        data()._frame_data_loader.reset();
+                    }
+                    
+                    auto elapsed = std::chrono::steady_clock::now() - message_time;
+                    if(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count() > 30) {
+                        FormatExcept("Loading the precomputed data is taking ",
+                                     std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start_time).count(),
+                                     " seconds already. Waiting...");
+                        message_time = std::chrono::steady_clock::now();
+                    }
                 }
-            }
-
-            if(not manager().is_terminated()) {
-                if(images.empty())
-                    FormatExcept("Images is empty :(");
-
-                PrecomputedDetection::apply(std::move(images));
+                
+                if(not manager().is_terminated()) {
+                    if(images.empty())
+                        FormatExcept("Images is empty :(");
+                    
+                    PrecomputedDetection::apply(std::move(images));
+                }
+            } catch(...) {
+                FormatExcept("Exception while trying to apply images.");
+                for(auto &image : images) {
+                    if(image.promise)
+                        image.promise->set_exception(std::current_exception());
+                    image.promise = nullptr;
+                }
             }
         });
 
@@ -779,20 +887,17 @@ void PrecomputedDetection::apply(std::vector<TileImage> &&tiled) {
     }
 }
 
-std::expected<PrecomputedDetectionCache, std::string> PrecomputedDetection::Data::preload_file() {
+std::expected<PrecomputedDetectionCache, std::string> PrecomputedDetection::Data::preload_file() noexcept {
     if(not _filename.has_value())
-        throw RuntimeError("No filename has been set for precomputed detection. Please set the `detect_precomputed_file` parameter.");
+        return std::unexpected("No filename has been set for precomputed detection. Please set the `detect_precomputed_file` parameter.");
     
-    for(const auto& path : _filename->resolve_if()) {
-        if(path.has_extension("csv")) {
-            return PrecomputedDetectionCache(path);
-        }
+    try {
+        auto resolved = _filename->resolve_if();
+        return PrecomputedDetectionCache(resolved);
         
-        const auto input = file::DataLocation::parse("input", path);
-        Print("* Skipping ", input, " (", FileSize{input.file_size()}, "). Precomputed detections require a CSV file.");
+    } catch(const std::exception& ex) {
+        return std::unexpected("Was not able to load any detection cache files from "+Meta::toStr(_filename)+": "+ex.what());
     }
-    
-    return std::unexpected("Was not able to load any detection cache files from "+Meta::toStr(_filename)+".");
 }
 
 

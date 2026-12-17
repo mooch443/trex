@@ -7,6 +7,7 @@ from TRex import Result
 import torch
 from functools import lru_cache
 import platform
+import sys
 from typing import Optional, List, Any, Tuple
 import numpy as np
 import cv2
@@ -82,6 +83,10 @@ class DetectionModel:
         return self.__str__()
     
     def reinit_device(self):
+        if sys.platform == "emscripten":
+            self.device = torch.device(TRex.choose_device())
+            return
+
         self.device = None
 
         # if no device is specified, use cuda if available, otherwise use mps/cpu

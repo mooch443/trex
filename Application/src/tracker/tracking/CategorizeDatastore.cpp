@@ -132,7 +132,6 @@ int DataStore::number_labels() {
     return _number_labels.load();
 }
 
-#if !COMMONS_NO_PYTHON
 
 std::mutex _processed_tracklets_mutex;
 std::vector<std::tuple<std::thread::id, Range<Frame_t>>> _currently_processed_tracklets;
@@ -807,6 +806,8 @@ static void log_event(const std::string& name, Frame_t frame, const Identity& id
 void DataStore::clear_labels() {
     clear();
     clear_cache();
+    clear_probability_cache();
+    clear_ranged_labels();
     
     std::lock_guard guard(mutex());
     _labels.clear();
@@ -1324,9 +1325,9 @@ Sample::Ptr DataStore::sample(
 }
 
 void DataStore::write(cmn::DataFormat& data, int /*version*/) {
-    {
-        std::shared_lock guard(cache_mutex());
-        if (_probability_cache.empty()) {
+    if (empty() && number_labels() == 0) {
+        std::shared_lock guard(range_mutex());
+        if (_ranged_labels.empty()) {
             data.write<uchar>(0);
             return;
         }
@@ -1355,9 +1356,8 @@ void DataStore::write(cmn::DataFormat& data, int /*version*/) {
             data.write<uint32_t>(narrow_cast<uint32_t>(v.size())); // number of blobs assigned
 
             for (auto& [bdx, label] : v) {
-                assert(label.has_value());
                 data.write<uint32_t>((uint32_t)bdx); // blob id
-                data.write<int32_t>(label.value()); // label id
+                data.write<int32_t>(label.has_value() ? label.value() : -1); // label id
             }
             ++k;
         }
@@ -1373,8 +1373,7 @@ void DataStore::write(cmn::DataFormat& data, int /*version*/) {
             data.write<uint32_t>(ranged._range.start().get());
             data.write<uint32_t>(ranged._range.end().get());
 
-            assert(ranged._label.has_value());
-            data.write<int32_t>(ranged._label.value());
+            data.write<int32_t>(ranged._label.has_value() ? ranged._label.value() : -1);
 
             assert(size_t(ranged._range.length().get()) == ranged._blobs.size());
             for (auto& bdx : ranged._blobs)
@@ -1460,8 +1459,7 @@ void DataStore::read(cmn::DataFormat& data, int /*version*/) {
 
             int label;
             data.read<int>(label);
-            if(label != -1)
-                ranged._label = MaybeLabel{narrow_cast<uint16_t>(label)};
+            ranged._label = label == -1 ? MaybeLabel{} : MaybeLabel{narrow_cast<uint16_t>(label)};
 
             // should probably check this always and fault gracefully on error since this is user input
             assert(start <= end);
@@ -1548,104 +1546,7 @@ void DataStore::init_frame_cache() {
 }
 
 
-#else
 
-void DataStore::write(cmn::DataFormat& data, int /*version*/) {
-    data.write<uchar>(0);
-}
-
-void DataStore::read(cmn::DataFormat& data, int /*version*/) {
-    // assume wants_to_read has been called first
-    {
-        uint64_t N_labels;
-        data.read(N_labels);
-        std::vector<std::string> labels(N_labels);
-
-        for (uint64_t i = 0; i < N_labels; ++i) {
-            int32_t id;
-            std::string name;
-
-            data.read(id);
-            data.read(name);
-
-            auto ptr = Label::Make(name, id);
-            labels[i] = name;
-        }
-
-        SETTING(categories_ordered) = labels;
-    }
-
-    // read contents
-    {
-        uint64_t N_frames;
-        data.read(N_frames);
-
-        for (uint64_t i = 0; i < N_frames; ++i) {
-            uint32_t frame;
-            uint32_t N_blobs;
-
-            data.read(frame);
-            data.read(N_blobs);
-
-            for (uint32_t j = 0; j < N_blobs; ++j) {
-                uint32_t bdx;
-                int32_t lid;
-
-                data.read(bdx);
-                data.read(lid);
-            }
-        }
-    }
-
-    {
-        uint64_t N_ranges;
-        data.read(N_ranges);
-
-        RangedLabel ranged;
-
-        for (uint64_t i = 0; i < N_ranges; ++i) {
-            uint32_t start, end;
-            data.read(start);
-            data.read(end);
-
-            ranged._range = FrameRange(Range<Frame_t>(Frame_t(start), Frame_t(end)));
-
-            data.read<int>(ranged._label);
-            if (ranged._label == -1) {
-                Print("Ranged.label is nullptr for id ", ranged._label);
-            }
-
-            // should probably check this always and fault gracefully on error since this is user input
-            assert(start <= end);
-
-            ranged._blobs.clear();
-            ranged._blobs.reserve(end - start + 1);
-
-            uint32_t bdx;
-            for (uint32_t j = start; j <= end; ++j) {
-                data.read(bdx);
-                ranged._blobs.push_back(bdx);
-            }
-
-            _ranged_labels.emplace_back(std::move(ranged));
-        }
-
-        std::sort(_ranged_labels.begin(), _ranged_labels.end());
-
-        if (!_ranged_labels.empty()) {
-            auto m = _ranged_labels.back()._range.start();
-            for (auto it = _ranged_labels.rbegin(); it != _ranged_labels.rend(); ++it) {
-                if (it->_range.start() < m) {
-                    m = it->_range.start();
-                }
-
-                it->_maximum_frame_after = m;
-            }
-        }
-    }
-}
-
-#endif
 
 
 bool DataStore::wants_to_read(cmn::DataFormat& data, int /*version*/) {

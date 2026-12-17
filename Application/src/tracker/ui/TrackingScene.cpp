@@ -1139,9 +1139,13 @@ void TrackingScene::deactivate() {
         _data->_frame_callback = std::nullopt;
     }
     
+#if !COMMONS_NO_PYTHON
     Categorize::Work::terminate_prediction() = true;
+#endif
     WorkProgress::stop();
+#if !COMMONS_NO_PYTHON
     Categorize::Work::terminate_prediction() = false;
+#endif
 
     cmn::gui::tracker::blob_view_shutdown();
 
@@ -1744,7 +1748,9 @@ void TrackingScene::_draw(DrawStructure& graph) {
         record_gui_update_time(gui_update_started);
     }
     
+#if !COMMONS_NO_PYTHON
     Categorize::draw(_state->tracker, _state->video, (IMGUIBase*)window(), graph);
+#endif
     
     //DrawPreviewImage::draw(_state->tracker->background(), _data->_cache->processed_frame(), GUI_SETTINGS(gui_frame), graph);
     
@@ -2052,6 +2058,9 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
                 });
             }),
             ActionFunc("categorize", [this](Action){
+#if COMMONS_NO_PYTHON
+                throw SoftException("Categorization requires Python.");
+#else
                 _state->_controller->_busy = true;
                 Categorize::show(_state->tracker, _state->video,
                     [this](){
@@ -2071,6 +2080,7 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
                         //GUI::instance()->set_status(text);
                     }
                 );
+#endif
             }),
             ActionFunc("auto_correct", [this](Action){
                 VIControllerImpl::auto_correct(_state->_controller, SceneManager::getInstance().gui_task_queue(), false);
