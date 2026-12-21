@@ -2520,16 +2520,22 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
                 {
                     throw InvalidArgumentException("The selected tracklet is empty/invalid. Ignoring an entire tracklet requires valid start and end frames.");
                 }
-                
-                auto fishes = _data->_cache->lock_individuals();
-                const Individual* fish = fishes.individuals.at(fdx);
                 auto range = FrameRange(Range<Frame_t>(start, end));
                 
                 std::map<Frame_t, pv::bid> local;
                 auto track_ignore_bdx = FAST_SETTING(track_ignore_bdx);
+                std::optional<Identity> _id;
                 
                 {
                     LockGuard guard(w_t{}, "ignore_bdxes");
+                    auto fishes = _data->_cache->lock_individuals();
+                    auto fit = fishes.individuals.find(fdx);
+                    if(fit == fishes.individuals.end()) {
+                        throw InvalidArgumentException("Cannot find individual ", fdx, ".");
+                    }
+                    
+                    const Individual* fish = fit->second;
+                    _id = fish->identity();
                     
                     fish->iterate_frames(range.range,
                         [
@@ -2561,16 +2567,16 @@ void TrackingScene::init_gui(dyn::DynamicGUI& dynGUI, DrawStructure& ) {
 
                     auto items = RecentItems::read();
                     if(not items.state().ignore_bdx_warning_shown) {
-                        SceneManager::enqueue([id = fish->identity(), start, end, apply_fn](auto, DrawStructure& graph) {
-                            auto dialog = graph.dialog([id = id, start, end, apply_fn](Dialog::Result result) {
+                        SceneManager::enqueue([_id, start, end, apply_fn](auto, DrawStructure& graph) {
+                            auto dialog = graph.dialog([_id = _id, start, end, apply_fn](Dialog::Result result) {
                                 if(result == Dialog::Result::OKAY) {
                                     /// If the user confirms, we set the ignore_bdxes state.
                                     apply_fn();
                                 } else {
                                     /// If the user cancels, we do not set the ignore_bdxes state.
-                                    FormatWarning("Not ignoring bdxes for individual ", id, " frames ", start, "-", end);
+                                    FormatWarning("Not ignoring bdxes for individual ", _id, " frames ", start, "-", end);
                                 }
-                            }, "Do you want to ignore blobs for <c>"+Meta::toStr(id)+"</c> in frames <c><nr>"+Meta::toStr(start)+"</nr>-<nr>"+Meta::toStr(end)+"</nr></c>?\nThis will add all selected blob ids to <c>track_ignore_bdx</c> and prevent them from being used in future analyses.\n\nYou can always undo this by resetting the <c>track_ignore_bdx</c> setting. <i>You will not be asked about this in the future.</i>", "Ignore blobs", "Yes", "No");
+                            }, "Do you want to ignore blobs for <c>"+Meta::toStr(_id)+"</c> in frames <c><nr>"+Meta::toStr(start)+"</nr>-<nr>"+Meta::toStr(end)+"</nr></c>?\nThis will add all selected blob ids to <c>track_ignore_bdx</c> and prevent them from being used in future analyses.\n\nYou can always undo this by resetting the <c>track_ignore_bdx</c> setting. <i>You will not be asked about this in the future.</i>", "Ignore blobs", "Yes", "No");
                             if(dialog) {
                                 auto items = RecentItems::read();
                                 items.state().ignore_bdx_warning_shown = true;
