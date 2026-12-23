@@ -180,6 +180,10 @@ namespace trex_module_smoke::trex_ui::cmn::gui {
 using ::cmn::gui::DrawUniqueness;
 }
 
+namespace trex_module_smoke::trex_ui::track {
+using ::track::UniquenessProvider;
+}
+
 // ui/Export.h
 namespace trex_module_smoke::trex_ui::track {
 using ::track::export_data;
@@ -429,7 +433,11 @@ using ::cmn::gui::Graph;
 }
 
 namespace trex_module_smoke::trex_ui::track {
+using ::track::Accumulation;
 using ::track::AccumulationLock;
+using ::track::CallbackType;
+using ::track::hash_map;
+using ::track::hash_set;
 }
 
 namespace trex_module_smoke::trex_ui::track::AccumulationReason {

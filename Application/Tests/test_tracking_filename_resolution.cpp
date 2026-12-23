@@ -2573,6 +2573,7 @@ TEST_P(OutputSettingsDeltaTest, WritesOutputValuesToSettingsFile) {
         EXPECT_EQ(saved.at("output_prefix").value<file::RelativePath>(), file::RelativePath(test.prefix));
     for(const auto* key : {"detect_iou_threshold", "detect_skeleton", "detect_conf_threshold",
                           "detect_keypoint_threshold", "detect_model", "detect_format",
+                          "detect_resolution", "detect_requires_exact_input_size",
                           "detect_classes", "detect_keypoint_format", "detect_keypoint_names"})
     {
         SCOPED_TRACE(key);
@@ -4523,6 +4524,29 @@ TEST_F(SettingsPrecedenceTest, BackgroundSettingsPreserveUnusedModelValuesWithou
             }
         }
     }
+}
+
+TEST_F(SettingsPrecedenceTest, TrackingRestoresSquareDetectorTilesFromPv) {
+    const ScopedCurrentPath current_path(root);
+    const auto video_base = input_dir / "square-tiles";
+    sprite::Map metadata;
+    metadata["detect_type"] = track::detect::ObjectDetectionType_t{track::detect::ObjectDetectionType::yolo};
+    metadata["detect_resolution"] = track::detect::DetectResolution{576, 576};
+    metadata["detect_requires_exact_input_size"] = true;
+    metadata["detect_tile_image"] = uchar(2);
+    write_pv(video_base, guppies_video_fixture(), metadata);
+    write_settings(video_base.add_extension("settings"), "detect_tile_image = 2\n");
+
+    reset_global_settings();
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_files({video_base.add_extension("pv")}),
+        .task = default_config::TRexTask_t::track,
+        .quiet = true
+    });
+
+    SETTING(meta_video_size) = Size2(720, 1280);
+    EXPECT_EQ(track::detect::get_model_image_size(), Size2(576, 576));
+    EXPECT_EQ(READ_SETTING(detect_tile_target_width, uint16_t), 0);
 }
 
 // Policy: Explicitly empty skeleton/format/keypoint values in a settings file

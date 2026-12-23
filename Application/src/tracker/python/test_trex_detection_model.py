@@ -316,6 +316,64 @@ class TrexDetectionModelEdgeCaseTest(unittest.TestCase):
                 f"Result {result_index} must carry a point payload wrapper.",
             )
 
+    def test_mps_yolo_batches_four_images_with_available_headroom(self):
+        torch = self.module.torch
+        torch.mps = types.SimpleNamespace(
+            recommended_max_memory=lambda: 8 * 2**30,
+            driver_allocated_memory=lambda: 3 * 2**30,
+        )
+        detections = self.make_detection([self.stripped() for _ in range(4)])
+        model = detections.detection_model()
+        model.device = torch.device("mps")
+        model.config.use_tracking = False
+
+        detections.inference(FakeYoloInput([make_image(640, 640)] * 4))
+
+        self.assertEqual([len(call["images"]) for call in model.predict_calls], [4])
+
+    def test_mps_headroom_allows_four_large_fp16_images(self):
+        torch = self.module.torch
+        torch.mps = types.SimpleNamespace(
+            recommended_max_memory=lambda: 28 * 2**30,
+            driver_allocated_memory=lambda: 5 * 2**30,
+        )
+        detections = self.make_detection([self.stripped() for _ in range(4)])
+        model = detections.detection_model()
+        model.device = torch.device("mps")
+        model._input_dtype = torch.float16
+        image = np.broadcast_to(np.uint8(0), (3008, 3008, 3))
+
+        detections.inference(FakeYoloInput([image] * 4))
+
+        self.assertEqual([len(call["images"]) for call in model.predict_calls], [4])
+
+    def test_mps_low_headroom_splits_large_fp16_images(self):
+        torch = self.module.torch
+        torch.mps = types.SimpleNamespace(
+            recommended_max_memory=lambda: 28 * 2**30,
+            driver_allocated_memory=lambda: 24 * 2**30,
+        )
+        detections = self.make_detection([self.stripped()])
+        model = detections.detection_model()
+        model.device = torch.device("mps")
+        model._input_dtype = torch.float16
+        image = np.broadcast_to(np.uint8(0), (3008, 3008, 3))
+
+        detections.inference(FakeYoloInput([image] * 2))
+
+        self.assertEqual([len(call["images"]) for call in model.predict_calls], [1, 1])
+
+    def test_compiled_batch_is_not_split_into_separately_padded_calls(self):
+        detections = self.make_detection([self.stripped() for _ in range(4)])
+        model = detections.detection_model()
+        model._compiled_batch_size = 4
+        image = np.broadcast_to(np.uint8(0), (3008, 3008, 3))
+
+        with mock.patch.object(self.module.TRexDetection, "get_free_memory", return_value=16 * 2**30):
+            detections.inference(FakeYoloInput([image] * 4))
+
+        self.assertEqual([len(call["images"]) for call in model.predict_calls], [4])
+
     def test_empty_detections_return_empty_result_for_image(self):
         detections = self.make_detection(
             [self.stripped(boxes=np.zeros((0, 6), dtype=np.float32))]

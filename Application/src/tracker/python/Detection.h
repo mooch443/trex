@@ -1,6 +1,7 @@
 #pragma once
 
 #include <commons.pc.h>
+#include <core/GPURecognitionTypes.h>
 #include <misc/Image.h>
 
 struct TileImage;
@@ -27,9 +28,11 @@ template<typename T>
 concept ObjectDetection = MultiObjectDetection<T> || SingleObjectDetection<T>;
 
 struct TREX_EXPORT Detection {
-    Detection() { init(); }
+    std::optional<detect::ModelConfig> model;
 
-    static void init();
+    Detection() : model(init()) {}
+
+    static std::optional<detect::ModelConfig> init();
     static std::future<cmn::SegmentationData> apply(TileImage&& tiled);
     static void deinit();
     static bool is_initializing();

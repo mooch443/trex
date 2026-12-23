@@ -28,7 +28,8 @@ struct ModelKey {
     ObjectDetectionType::Class type;
     file::Path model, region;
     DetectResolution resolution;
-    bool optimize, tracking, region_tracking;
+    default_config::detect_rfdetr_resize_mode_t::Class resize_mode;
+    bool force_fp32, optimize, tracking, region_tracking;
     // YOLO selects end-to-end inference or NMS at load time. The numeric IoU is live.
     bool yolo_iou_override;
     std::shared_ptr<const file::PathArray> tracking_source;
@@ -123,7 +124,7 @@ struct DetectionPreview::Data {
         }
     }
 
-    TileImage prepare_tile(const cv::Mat& pixels, Frame_t index, Size2 detector_size, bool exact);
+    TileImage prepare_tile(const cv::Mat& pixels, Frame_t index, Size2 detector_size, bool exact, uint16_t resize_step);
 
     SegmentationData predict(const std::shared_ptr<const file::PathArray>& path,
                              ObjectDetectionType::Class type,
@@ -143,6 +144,10 @@ struct DetectionPreview::Data {
                 : READ_SETTING(detect_sam3_model, std::optional<file::Path>).value_or(file::Path{}),
             .region = yolo ? detect::yolo::current_region_model_path() : file::Path{},
             .resolution = resolution,
+            .resize_mode = yolo
+                ? READ_SETTING(detect_rfdetr_resize_mode, default_config::detect_rfdetr_resize_mode_t::Class)
+                : default_config::detect_rfdetr_resize_mode_t::automatic,
+            .force_fp32 = yolo && BOOL_SETTING(detect_rfdetr_force_fp32),
             .optimize = yolo && BOOL_SETTING(detect_try_optimize_model),
             .tracking = tracking,
             .region_tracking = region_tracking,
@@ -171,17 +176,21 @@ struct DetectionPreview::Data {
         }
 
         bool exact = false, region = false;
+        uint16_t resize_step = 0;
         for(const auto& config : configs) {
             if(config.task == ModelTaskType::detect) {
                 resolution = config.trained_resolution;
                 exact = config.requires_exact_input_size;
+                resize_step = config.resize_step;
                 format = config.output_format;
             } else if(config.task == ModelTaskType::region)
                 region = true;
         }
 
         Size2 size;
-        if(exact) {
+        if(resize_step) {
+            size = resolution.padded_size(Size2(pixels), resize_step);
+        } else if(exact) {
             size = Size2(resolution.width, resolution.height);
         } else if(region) {
             size = Size2(pixels);
@@ -190,7 +199,7 @@ struct DetectionPreview::Data {
             size = Size2(resolution.width, roundf(ratio * resolution.height));
         }
 
-        auto tile = prepare_tile(pixels, index, size, exact);
+        auto tile = prepare_tile(pixels, index, size, exact, resize_step);
 
         // The batch hook delivers each frame's postprocessed result through its
         // tile promise. A preview submits one frame and waits for its mask.
@@ -292,7 +301,7 @@ struct DetectionPreview::Data {
 // Detector results use cropped-frame coordinates. When resizing a single tile,
 // record the content rectangle so postprocessing can map through letterbox padding.
 TileImage DetectionPreview::Data::prepare_tile(const cv::Mat& pixels, Frame_t index,
-                                               Size2 detector_size, bool exact)
+                                               Size2 detector_size, bool exact, uint16_t resize_step)
 {
     const Size2 size(pixels);
     auto source = Image::Make(pixels, index.get());
@@ -310,7 +319,9 @@ TileImage DetectionPreview::Data::prepare_tile(const cv::Mat& pixels, Frame_t in
     cv::Mat resized;
     const auto geometry = resize_image_into(
         pixels, tile_size, resized,
-        exact ? ImageResizeMode::stretch : ImageResizeMode::letterbox
+        exact ? ImageResizeMode::stretch
+              : resize_step ? ImageResizeMode::fit_long_edge : ImageResizeMode::letterbox,
+        DetectResolution::padding_color(resize_step)
     );
 
     TileImage tile(resized, std::move(source), tile_size, size);
@@ -383,8 +394,8 @@ std::optional<DetectionPreview::Result> DetectionPreview::preprocess(Frame_t ind
                 return;
 
             const auto scale = READ_SETTING(meta_video_scale, float);
-            const auto width = std::round(double(frame.cols) * scale);
-            const auto height = std::round(double(frame.rows) * scale);
+            const double width = std::trunc(frame.cols * scale);
+            const double height = std::trunc(frame.rows * scale);
             if(not std::isfinite(scale) || width < 1 || height < 1
                || width * height > std::numeric_limits<int>::max())
             {

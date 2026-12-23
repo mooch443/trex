@@ -98,6 +98,8 @@ class _TRexModule(types.ModuleType):
         "gpu_torch_device": os.environ.get("TREX_DETECTOR_E2E_DEVICE", "cpu"),
         "gpu_torch_device_index": "-1",
         "detect_keypoint_threshold": 0.1,
+        "detect_rfdetr_resize_mode": "automatic",
+        "detect_rfdetr_force_fp32": False,
         "detect_point_radii": "{}",
     }
 
@@ -800,14 +802,19 @@ def _write_diagnostics(
 def _letterbox_rgb(
     image: np.ndarray,
     resolution: int,
+    step: int = 0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     height, width = image.shape[:2]
     gain = min(resolution / width, resolution / height)
-    resized_width = max(1, round(width * gain))
-    resized_height = max(1, round(height * gain))
-    pad_x = max(0, int((resolution - resized_width) / 2))
-    pad_y = max(0, int((resolution - resized_height) / 2))
-    prepared = np.full((resolution, resolution, 3), 114, dtype=np.uint8)
+    resized_width = max(1, int(width * gain + 0.5))
+    resized_height = max(1, int(height * gain + 0.5))
+    padding_color = (124, 116, 104) if step else 114
+    step = step or resolution
+    target_width = resized_width + (-resized_width) % step
+    target_height = resized_height + (-resized_height) % step
+    pad_x = (target_width - resized_width) // 2
+    pad_y = (target_height - resized_height) // 2
+    prepared = np.full((target_height, target_width, 3), padding_color, dtype=np.uint8)
     prepared[
         pad_y:pad_y + resized_height,
         pad_x:pad_x + resized_width,
@@ -824,7 +831,7 @@ def _letterbox_rgb(
     return prepared, scale, offset
 
 
-def _with_trex_modules(callback: Callable[[types.ModuleType], None]) -> None:
+def _with_trex_modules(callback):
     saved_modules = {
         name: sys.modules.get(name)
         for name in (
@@ -840,7 +847,7 @@ def _with_trex_modules(callback: Callable[[types.ModuleType], None]) -> None:
         sys.modules["TRex"] = fake_trex
         for name in ("trex_utils", "trex_detection_model", "trex_rfdetr", "trex_yolo"):
             sys.modules.pop(name, None)
-        callback(fake_trex)
+        return callback(fake_trex)
     finally:
         for name, previous in saved_modules.items():
             if previous is None:
@@ -856,14 +863,20 @@ def _load_rfdetr_wrapper():
         os.environ.get("TREX_DETECTOR_E2E_DEVICE", "cpu")
     )
     checkpoint = os.environ.get("TREX_RFDETR_E2E_MODEL")
+    saved_mode = None
     if checkpoint:
+        adapter_module = _with_trex_modules(lambda _: importlib.import_module("trex_rfdetr"))
+        metadata = adapter_module._load_checkpoint_mapping(checkpoint) or {}
+        saved_mode = adapter_module._checkpoint_arg(metadata.get("args"), "resize_mode")
+        overrides = adapter_module._checkpoint_model_overrides(metadata)
+        del metadata
         loader_parameters = inspect.signature(RFDETR.from_checkpoint).parameters
         loader_kwargs = (
             {"trust_checkpoint": True}
             if "trust_checkpoint" in loader_parameters
             else {}
         )
-        wrapper = RFDETR.from_checkpoint(checkpoint, **loader_kwargs)
+        wrapper = RFDETR.from_checkpoint(checkpoint, **loader_kwargs, **overrides)
         model_path = checkpoint
     else:
         wrapper = RFDETRNano()
@@ -873,29 +886,32 @@ def _load_rfdetr_wrapper():
 
     wrapper.model.model = wrapper.model.model.to(device)
     wrapper.model.device = device
-    return wrapper, model_path
+    return wrapper, model_path, saved_mode
 
 
 def _run_rfdetr(original_rgb: np.ndarray) -> None:
-    wrapper, model_path = _load_rfdetr_wrapper()
+    wrapper, model_path, saved_mode = _load_rfdetr_wrapper()
     resolution = int(wrapper.model.resolution)
-    prepared_rgb = cv2.resize(
-        original_rgb,
-        (resolution, resolution),
-        interpolation=cv2.INTER_LINEAR,
-    )
-    scale = np.array(
-        [
-            original_rgb.shape[1] / resolution,
-            original_rgb.shape[0] / resolution,
-        ],
-        dtype=np.float32,
-    )
-    offset = np.zeros(2, dtype=np.float32)
+    height, width = original_rgb.shape[:2]
+    padded = saved_mode in ("letterbox", "rectangular")
+    if padded:
+        block = wrapper.model_config.patch_size * wrapper.model_config.num_windows
+        step = block if saved_mode == "rectangular" else resolution
+        prepared_rgb, scale, offset = _letterbox_rgb(original_rgb, resolution, step)
+    else:
+        prepared_rgb = cv2.resize(original_rgb, (resolution, resolution), interpolation=cv2.INTER_LINEAR)
+        scale = np.array([width / resolution, height / resolution], dtype=np.float32)
+        offset = np.zeros(2, dtype=np.float32)
+    detector_input = _Input(prepared_rgb, scale, offset)
+    geometry = detector_input.images()[0].geometry
+    geometry.tile_x, geometry.tile_y = -offset
+    geometry.tile_width = round(width / scale[0])
+    geometry.tile_height = round(height / scale[1])
+    reference_rgb = prepared_rgb if padded else original_rgb
     native_notebook_threshold = 0.25
     operational_confidence = 0.1
     operational_iou = 0.5
-    uses_fused_scores = bool(
+    uses_fused_scores = not hasattr(wrapper, "inference") and bool(
         getattr(wrapper.model_config, "use_grouppose_keypoints", False)
     )
     notebook_trex_threshold = (
@@ -917,9 +933,10 @@ def _run_rfdetr(original_rgb: np.ndarray) -> None:
     try:
         with torch.inference_mode():
             reference = wrapper.predict(
-                original_rgb,
+                reference_rgb,
                 threshold=native_notebook_threshold,
                 include_source_image=False,
+                **({"shape": reference_rgb.shape[:2]} if padded else {}),
             )
     finally:
         input_hook.remove()
@@ -943,7 +960,7 @@ def _run_rfdetr(original_rgb: np.ndarray) -> None:
         adapter_module = importlib.import_module("trex_rfdetr")
         config = _ModelConfig(model_path)
         adapter = adapter_module.RFDETRModel(config)
-        adapter._finish_load(wrapper)
+        adapter._finish_load(wrapper, saved_mode)
         adapter.load = lambda: None
         trex_inference = detection_module.TRexDetection([adapter])
 
@@ -1020,7 +1037,7 @@ def _run_rfdetr(original_rgb: np.ndarray) -> None:
                 f"got {type(raw).__name__}."
             )
         target_sizes = torch.tensor(
-            [[original_rgb.shape[0], original_rgb.shape[1]]],
+            [reference_rgb.shape[:2]],
             dtype=torch.int64,
         )
         postprocessed = adapter.postprocess(
@@ -1029,6 +1046,7 @@ def _run_rfdetr(original_rgb: np.ndarray) -> None:
         )
         postprocessed_with_scores = (
             adapter_module._with_bounded_keypoint_scores(postprocessed[0])
+            if uses_fused_scores else postprocessed[0]
         )
         same_raw_result = adapter_module._filter_result(
             postprocessed_with_scores,
@@ -1052,19 +1070,21 @@ def _run_rfdetr(original_rgb: np.ndarray) -> None:
             None,
             adapter._valid_class_ids(),
             operational_iou,
+            geometry if padded else None,
         )
         operational_expected = _tensor_result_arrays(operational_result)
+        if padded:
+            operational_expected.boxes = _map_boxes_to_source(operational_expected.boxes, scale, offset)
+            points = operational_expected.keypoints
+            valid = np.any(points != 0, axis=-1)
+            points[valid] = (points[valid] + offset) * scale
 
         with torch.inference_mode():
             if app_dump:
                 actual = _app_dump_arrays(Path(app_dump))
             else:
                 actual_result = trex_inference.inference(
-                    _Input(
-                        prepared_rgb,
-                        scale,
-                        offset,
-                    ),
+                    detector_input,
                     conf_threshold=operational_confidence,
                     iou_threshold=operational_iou,
                 )[0]
@@ -1177,7 +1197,7 @@ def _run_rfdetr_annotated_evaluator_parity(
             f"faster-coco-eval is required for annotated parity: {error}"
         ) from error
 
-    wrapper, _ = _load_rfdetr_wrapper()
+    wrapper, _, _ = _load_rfdetr_wrapper()
     coco_ground_truth = COCO(str(annotation_path))
     categories = {
         int(category["id"]): str(category["name"])
@@ -1202,7 +1222,7 @@ def _run_rfdetr_annotated_evaluator_parity(
     bounded_bbox: list[dict[str, object]] = []
     native_keypoints: list[dict[str, object]] = []
     bounded_keypoints: list[dict[str, object]] = []
-    uses_fused_scores = bool(
+    uses_fused_scores = not hasattr(wrapper, "inference") and bool(
         getattr(wrapper.model_config, "use_grouppose_keypoints", False)
     )
     image_ids: list[int] = []

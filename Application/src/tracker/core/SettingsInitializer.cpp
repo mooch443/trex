@@ -553,6 +553,8 @@ void LoadContext::load_settings_from_source() {
                 "cm_per_pixel",
                 "detect_type",
                 "detect_format",
+                "detect_resolution",
+                "detect_requires_exact_input_size",
                 "detect_classes",
                 "detect_keypoint_format"
             };

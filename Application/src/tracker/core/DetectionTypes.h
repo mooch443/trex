@@ -91,7 +91,8 @@ namespace track::detect {
 ObjectDetectionType_t detection_type();
 ObjectDetectionFormat_t detection_format();
 
-cmn::Size2 get_model_image_size();
+struct TREX_EXPORT ModelConfig;
+cmn::Size2 get_model_image_size(const ModelConfig* model = nullptr, cmn::Size2 source_size = {});
 
 struct KeypointFormat {
     uint8_t n_points{0};
@@ -189,6 +190,12 @@ public:
 
 struct DetectResolution {
     uint16_t width{640}, height{640};
+
+    cmn::Size2 padded_size(cmn::Size2 source, uint16_t step) const;
+    static cv::Scalar padding_color(uint16_t step) {
+        // RF-DETR uses dataset-fixer's RGB fill for letterbox and rectangular inputs.
+        return step ? cv::Scalar(124, 116, 104, 255) : cv::Scalar::all(114);
+    }
     
     bool operator==(const DetectResolution&) const = default;
     bool operator!=(const DetectResolution&) const = default;

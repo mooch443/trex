@@ -502,14 +502,20 @@ class TRexDetection:
         #print("tensor[0].shape = ",tensor[0].shape)
         #print("resolution = ",self.detect_resolution())
 
-        # get total memory of the gpu:
-        total_memory = TRexDetection.get_free_memory(self.detection_model().device) * 0.75
-
-        # if the total memory is not enough, we need to send the images in packages
-        normal_res = int(w * h)
-        memory_per_image = TRexDetection.calculate_memory(1, h, w, c, torch.float64)
-        max_len = int(max(1, total_memory // memory_per_image // 100))
-        #print(f"Calculated max_len = {max_len} based on total_memory = {total_memory} and normal_res = {normal_res} and {w}x{h} pixels / image, memory_per_image = {memory_per_image}")
+        model = self.detection_model()
+        mps_input_dtype = getattr(model, "_input_dtype", None) if model.device.type == "mps" else None
+        # Ultralytics tracking submits one frame at a time.
+        profile_mps = mps_input_dtype is not None or not getattr(model.config, "use_tracking", False)
+        total_memory = TRexDetection.get_free_memory(model.device, profile_mps=profile_mps) * 0.75
+        if mps_input_dtype is not None:
+            # RF-DETR Small at 3008px used ~5 GiB for four FP16 frames.
+            # Budget 32 input tensors per image for activations and workspace.
+            memory_per_image = TRexDetection.calculate_memory(1, h, w, c, mps_input_dtype) * 32
+        else:
+            memory_per_image = TRexDetection.calculate_memory(1, h, w, c, torch.float64) * 100
+        # A compiled predictor already warmed up at its fixed size. Smaller chunks
+        # would each be padded back to that size, multiplying the forward passes.
+        max_len = getattr(model, "_compiled_batch_size", None) or max(1, int(total_memory // memory_per_image))
 
         results : List[StrippedResults] = []
         predict_kwargs = {
@@ -523,12 +529,15 @@ class TRexDetection:
             predict_kwargs["iou"] = iou_threshold
             predict_kwargs["agnostic_nms"] = True
 
+        padded = getattr(model.config, "resize_step", 0)
         if len(tensor) > max_len:
             # send data in packages of X images
             #print(f"Sending images in packages of {X} images, total {len(tensor)} images, {w}x{h} pixels, based on normal_res = {normal_res}")
             #print(f"Sending images in packages of {max_len} images, total {len(tensor)} images, {w}x{h} pixels / image")
 
             for i in range(0, len(tensor), max_len):
+                if padded:
+                    predict_kwargs["geometries"] = geometries[i:i+max_len]
                 #print(f"Sending images {i} to {i+max_len}")
                 results.extend(self.detect_or_segment(images = tensor[i:i+max_len], 
                                             scales = scales[i:i+max_len],
@@ -541,6 +550,8 @@ class TRexDetection:
 
         else:
             #print(f"Sending all {len(tensor)} images at once, given {w}x{h} pixels, amounting to {len(tensor) * w * h} pixels")
+            if padded:
+                predict_kwargs["geometries"] = geometries
             results.extend(self.detect_or_segment(images = tensor, 
                                         scales = scales,
                                         offsets = offsets,
@@ -751,12 +762,13 @@ class TRexDetection:
         return int(total_memory)
 
     @staticmethod
-    def get_free_memory(device):
+    def get_free_memory(device, *, profile_mps=True):
         """
         Gets the amount of free memory on a device.
 
         Parameters:
         device (torch.device): a PyTorch device
+        profile_mps (bool): Use Metal headroom for batched predictions.
 
         Returns:
         int: The free memory on the device in bytes
@@ -767,9 +779,11 @@ class TRexDetection:
             reserved_memory = torch.cuda.memory_reserved(device)
             free_memory = total_memory - reserved_memory
             return int(free_memory)
+        elif device.type == "mps" and profile_mps and hasattr(torch.mps, "recommended_max_memory"):
+            return max(0, torch.mps.recommended_max_memory() - torch.mps.driver_allocated_memory())
         else:
             global printed_warning
             if not printed_warning:
-                print("Memory profiling is supported only for cuda devices, assuming 640x640x3x32x8 bytes")
+                print(f"Memory profiling unavailable for {device.type}, assuming 640x640x3x32x8 bytes")
                 printed_warning = True
             return 640 * 640 * 3 * 32 * 8

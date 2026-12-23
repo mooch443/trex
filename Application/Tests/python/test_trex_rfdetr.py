@@ -11,6 +11,7 @@ import types
 import unittest
 import warnings
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -59,6 +60,7 @@ class FakeModelConfig:
         self.keypoint_format = FakeKeypointFormat()
         self.classes = {}
         self.requires_exact_input_size = False
+        self.resize_step = 0
 
 
 class FakeTRexModule(types.ModuleType):
@@ -241,8 +243,115 @@ class RFDETRAdapterTest(unittest.TestCase):
                 "gpu_torch_device": "cpu",
                 "gpu_torch_device_index": "-1",
                 "detect_keypoint_threshold": 0.1,
+                "detect_rfdetr_resize_mode": "automatic",
+                "detect_rfdetr_force_fp32": False,
+                "detect_batch_size": 1,
             }
         )
+
+    def test_rectangular_checkpoint_maps_visible_pose_and_drops_padding(self):
+        result = {
+            "boxes": torch.tensor([[0., 0., 8., 4.], [1., 0., 5., 1.]]),
+            "labels": torch.tensor([1, 1]),
+            "scores": torch.tensor([0.9, 0.95]),
+            "keypoints": torch.tensor([[[2., 2., 0.8], [2., 0.5, 0.9]], [[1., 0., 1.], [2., 0., 1.]]]),
+        }
+        postprocess = FakePostprocess([result])
+        wrapper = FakeWrapper(postprocess=postprocess, pose=True)
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "fish.pth"
+            torch.save({"args": {"resize_mode": "rectangular"}}, checkpoint)
+            config = FakeModelConfig(str(checkpoint))
+            config.try_optimize = True
+            model = self.module.RFDETRModel(config)
+            loader = types.SimpleNamespace(from_checkpoint=lambda path: wrapper)
+            with patch.dict(sys.modules, rfdetr=types.SimpleNamespace(RFDETR=loader)):
+                model.load()
+
+        # A 16 x 4 frame occupies the middle two rows of an 8 x 4 canvas.
+        geometry = types.SimpleNamespace(tile_x=0, tile_y=1, tile_width=8, tile_height=2)
+        output, = model.predict(
+            [np.zeros((4, 8, 3), dtype=np.uint8)],
+            scales=[[2, 2]], offsets=[[0, -1]], geometries=[geometry], max_det=1,
+        )
+
+        self.assertEqual(wrapper.optimization_calls, [])
+        self.assertEqual(model.config.resize_step, 4)
+        np.testing.assert_array_equal(postprocess.target_sizes, [[4, 8]])
+        np.testing.assert_allclose(output.boxes[:, :4], [[0, 0, 16, 4]])
+        np.testing.assert_allclose(output.keypoints[0], [[[4, 2, 0.8], [0, 0, 0]]])
+
+    def test_letterbox_override_crops_mask_to_visible_content(self):
+        self.fake_trex.settings["detect_rfdetr_resize_mode"] = "letterbox"
+        postprocess = FakePostprocess([{
+            "boxes": torch.tensor([[1., 0., 7., 8.]]),
+            "labels": torch.tensor([0]),
+            "scores": torch.tensor([0.9]),
+            "query_indices": torch.tensor([0]),
+        }])
+        wrapper = FakeWrapper(postprocess=postprocess, segmentation=True)
+        wrapper.model.model = FakeSegmentationNetwork()
+        model = self.module.RFDETRModel(FakeModelConfig())
+        model._finish_load(wrapper, saved_mode="rectangular")
+
+        geometry = types.SimpleNamespace(tile_x=0, tile_y=2, tile_width=8, tile_height=4)
+        output, = model.predict(
+            [np.zeros((8, 8, 3), dtype=np.uint8)],
+            scales=[[2, 2]], offsets=[[0, -2]], geometries=[geometry],
+        )
+
+        self.assertEqual(model.config.resize_step, 8)
+        np.testing.assert_allclose(output.boxes[:, :4], [[2, 0, 14, 8]])
+        np.testing.assert_array_equal(output.masks[0], np.full((8, 12), 255, dtype=np.uint8))
+
+    def load_with_cpu_tensors(self, wrapper, device, mode, *, try_optimize=False):
+        # Exercise device selection and autocast without requiring GPU storage.
+        model = self.module.RFDETRModel(FakeModelConfig())
+        model.config.try_optimize = try_optimize
+        model.reinit_device = lambda: None
+        model.device = torch.device(device)
+        with patch.object(torch, "tensor", side_effect=lambda values, **kw: torch.as_tensor(values)):
+            model._finish_load(wrapper, saved_mode=mode)
+        model.device = torch.device("cpu")
+        return model
+
+    def test_cuda_snapshot_and_normalized_input_share_precision(self):
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        model = self.load_with_cpu_tensors(wrapper, "cuda", "native")
+        batch, _ = model._prepare_batch([image])
+        self.assertEqual(wrapper.optimization_calls[0]["dtype"], torch.float16)
+        self.assertEqual(batch.dtype, torch.float16)
+
+        self.fake_trex.settings["detect_rfdetr_force_fp32"] = True
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        model = self.load_with_cpu_tensors(wrapper, "cuda", "native")
+        batch, _ = model._prepare_batch([image])
+        self.assertEqual(wrapper.optimization_calls[0]["dtype"], torch.float32)
+        self.assertEqual(batch.dtype, torch.float32)
+
+    def test_rectangular_metal_autocast_and_explicit_fp32_inside_outer_autocast(self):
+        available = getattr(torch.amp.autocast_mode, "is_autocast_available", None)
+        if not available or not available("mps"):
+            self.skipTest("PyTorch does not support Metal autocast")
+
+        image = np.zeros((4, 8, 3), dtype=np.uint8)
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        autocast = []
+        wrapper.model.model.register_forward_pre_hook(
+            lambda module, args: autocast.append(torch.is_autocast_enabled("mps"))
+        )
+        model = self.load_with_cpu_tensors(wrapper, "mps", "rectangular")
+        model._predict_tile_results([image])
+        self.assertEqual(autocast, [True])
+        self.assertFalse(torch.is_autocast_enabled("mps"))
+
+        self.fake_trex.settings["detect_rfdetr_force_fp32"] = True
+        model = self.load_with_cpu_tensors(wrapper, "mps", "rectangular")
+        with torch.autocast("mps", dtype=torch.float16):
+            model._predict_tile_results([image])
+            self.assertTrue(torch.is_autocast_enabled("mps"))
+        self.assertEqual(autocast, [True, False])
 
     def test_default_optimization_uses_memory_path(self):
         wrapper = FakeWrapper(postprocess=FakePostprocess([]))
@@ -264,6 +373,102 @@ class RFDETRAdapterTest(unittest.TestCase):
         )
         self.assertIsNone(wrapper.model.model)
         self.assertIs(model.network, wrapper.model.inference_model)
+
+    def test_inference_uses_snapshot_network_and_postprocessor(self):
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        postprocess = FakePostprocess([])
+        snapshot = types.SimpleNamespace(run=FakeNetwork(), postprocess=postprocess)
+        predictor = types.SimpleNamespace(_prediction_context=lambda: snapshot)
+
+        def inference(*, compile, batch_size, dtype, compile_backend):
+            self.assertFalse(compile)
+            self.assertEqual(batch_size, 1)
+            self.assertEqual(dtype, torch.float32)
+            self.assertIsNone(compile_backend)
+            return predictor
+
+        wrapper.inference = inference
+        model = self.module.RFDETRModel(FakeModelConfig())
+        model.config.try_optimize = True
+        model._finish_load(wrapper)
+
+        self.assertIs(model.ptr, predictor)
+        self.assertIs(model.context, snapshot)
+        self.assertIs(model.network, snapshot.run)
+        self.assertIs(model.postprocess, postprocess)
+        self.assertEqual(model.config.classes, {0: "fish", 1: "crab"})
+        self.assertEqual(wrapper.optimization_calls, [])
+
+    def test_mps_uses_uncompiled_fp16_and_respects_fp32_override(self):
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        calls = []
+
+        def inference(*, compile, batch_size, dtype, compile_backend):
+            calls.append((compile, dtype))
+            snapshot = types.SimpleNamespace(run=wrapper.model.model, postprocess=wrapper.model.postprocess)
+            return types.SimpleNamespace(_prediction_context=lambda: snapshot)
+
+        wrapper.inference = inference
+        image = np.zeros((8, 8, 3), dtype=np.uint8)
+        model = self.load_with_cpu_tensors(wrapper, "mps", "native", try_optimize=True)
+        self.assertEqual(calls, [(False, torch.float16)])
+        self.assertEqual(model._prepare_batch([image])[0].dtype, torch.float16)
+
+        self.fake_trex.settings["detect_rfdetr_force_fp32"] = True
+        model = self.load_with_cpu_tensors(wrapper, "mps", "letterbox", try_optimize=True)
+        self.assertEqual(calls[-1], (False, torch.float32))
+        self.assertEqual(model._prepare_batch([image])[0].dtype, torch.float32)
+
+    def test_cuda_inductor_preserves_batches_and_discards_padding(self):
+        self.fake_trex.settings["detect_batch_size"] = 2
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        batch_sizes = []
+
+        def run(batch):
+            batch_sizes.append(len(batch))
+            return wrapper.model.model(batch)
+
+        def postprocess(raw, target_sizes):
+            self.assertEqual(len(raw["pred_boxes"]), len(target_sizes))
+            return [
+                {"boxes": boxes, "labels": torch.tensor([0]), "scores": torch.tensor([0.9])}
+                for boxes in raw["pred_boxes"]
+            ]
+
+        def inference(*, compile, batch_size, dtype, compile_backend):
+            self.assertTrue(compile)
+            self.assertEqual(compile_backend, "inductor")
+            self.assertEqual(batch_size, 2)
+            self.assertEqual(dtype, torch.float16)
+            snapshot = types.SimpleNamespace(run=run, postprocess=postprocess)
+            return types.SimpleNamespace(_prediction_context=lambda: snapshot)
+
+        wrapper.inference = inference
+        model = self.load_with_cpu_tensors(wrapper, "cuda", "native", try_optimize=True)
+        outputs = model._predict_tile_results([np.zeros((8, 8, 3), dtype=np.uint8)] * 3)
+
+        self.assertEqual(model.optimization_mode, "inductor")
+        self.assertEqual(batch_sizes, [2, 2])
+        self.assertEqual(len(outputs), 3)
+
+    def test_cuda_inductor_failure_retries_uncompiled_with_same_precision(self):
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        calls = []
+
+        def inference(*, compile, batch_size, dtype, compile_backend):
+            calls.append((compile, compile_backend, dtype))
+            if compile:
+                raise RuntimeError("Inductor unavailable")
+            snapshot = types.SimpleNamespace(run=wrapper.model.model, postprocess=wrapper.model.postprocess)
+            return types.SimpleNamespace(_prediction_context=lambda: snapshot)
+
+        wrapper.inference = inference
+        with patch.object(torch.cuda, "empty_cache"):
+            model = self.load_with_cpu_tensors(wrapper, "cuda", "letterbox", try_optimize=True)
+
+        self.assertEqual(calls, [(True, "inductor", torch.float16), (False, None, torch.float16)])
+        self.assertEqual(model.optimization_mode, "memory")
+        self.assertIsNone(model._compiled_batch_size)
 
     def test_try_optimize_uses_torchscript_and_splits_batches(self):
         class RecordingNetwork(FakeNetwork):
@@ -401,6 +606,28 @@ class RFDETRAdapterTest(unittest.TestCase):
 
             self.assertTrue(self.module.is_rfdetr_checkpoint(str(rfdetr_path)))
             self.assertFalse(self.module.is_rfdetr_checkpoint(str(yolo_path)))
+            comparison_path = Path(directory) / "yolo_vs_rf_detr.pt"
+            yolo_path.rename(comparison_path)
+            self.assertFalse(self.module.is_rfdetr_checkpoint(str(comparison_path)))
+
+    def test_saved_model_config_keeps_checkpoint_resolution_and_query_groups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "best.pt"
+            torch.save({
+                "rfdetr_version": "1.13.2",
+                "model_config": {
+                    "model_name": "RFDETRSmall",
+                    "resolution": 3008,
+                    "patch_size": 16,
+                    "positional_encoding_size": 188,
+                    "num_queries": 300,
+                    "group_detr": 13,
+                },
+            }, path)
+
+            self.assertTrue(self.module.is_rfdetr_checkpoint(str(path)))
+            checkpoint = self.module._load_checkpoint_mapping(str(path))
+            self.assertEqual(self.module._checkpoint_model_overrides(checkpoint), {})
 
     def test_loader_dispatch_keeps_yolo_and_rfdetr_paths_separate(self):
         fake_yolo = types.ModuleType("trex_yolo")
@@ -548,6 +775,7 @@ class RFDETRAdapterTest(unittest.TestCase):
                 (
                     str(checkpoint_path),
                     {
+                        "device": "cpu",
                         "resolution": 2400,
                         "positional_encoding_size": 200,
                         "patch_size": 12,
@@ -624,6 +852,13 @@ class RFDETRAdapterTest(unittest.TestCase):
             pose_config.classes,
             {0: "__background__", 1: "fish", 2: "crab"},
         )
+
+        aligned = FakeWrapper(postprocess=FakePostprocess([]), pose=True, keypoints=(0, 3, 2))
+        aligned.class_names = aligned.model.class_names = ["", "fish", "crab"]
+        aligned.model.args.num_classes = 3
+        aligned_pose = self.module.RFDETRModel(FakeModelConfig())
+        aligned_pose._finish_load(aligned)
+        self.assertEqual(aligned_pose.config.classes, {0: "__background__", 1: "fish", 2: "crab"})
 
         mapped_config = FakeModelConfig()
         mapped_wrapper = FakeWrapper(postprocess=FakePostprocess([]))
@@ -887,6 +1122,24 @@ class RFDETRAdapterTest(unittest.TestCase):
 
         self.assertEqual(output[0]["labels"].tolist(), [0])
 
+    def test_predictor_pose_scores_are_already_normalized(self):
+        result = {
+            "scores": torch.tensor([0.86]),
+            "labels": torch.tensor([1]),
+            "boxes": torch.tensor([[1.0, 1.0, 5.0, 5.0]]),
+            "keypoints": torch.zeros(1, 3, 3),
+        }
+        postprocess = FakePostprocess([result])
+        wrapper = FakeWrapper(postprocess=postprocess, pose=True)
+        snapshot = types.SimpleNamespace(run=FakeNetwork(), postprocess=postprocess)
+        wrapper.inference = lambda **kwargs: types.SimpleNamespace(_prediction_context=lambda: snapshot)
+        model = self.module.RFDETRModel(FakeModelConfig())
+        model._finish_load(wrapper)
+
+        output = model._predict_tile_results([np.zeros((8, 8, 3), dtype=np.uint8)], conf=0.5)[0]
+
+        torch.testing.assert_close(output["scores"], torch.tensor([0.86]))
+
     def test_keypoint_threshold_is_independent_from_detection_threshold(self):
         result = {
             "scores": torch.tensor([2.5]),
@@ -956,6 +1209,28 @@ class RFDETRAdapterTest(unittest.TestCase):
         self.assertEqual(output[0]["boxes"].shape[0], 1)
         self.assertEqual(tuple(output[0]["masks"].shape), (1, 1, 8, 8))
         self.assertTrue(bool(output[0]["masks"].all()))
+
+    def test_segmentation_uses_postprocessor_query_order_for_tied_scores(self):
+        postprocess = FakePostprocess([{
+            "scores": torch.tensor([0.95, 0.95]),
+            "labels": torch.tensor([0, 1]),
+            "boxes": torch.tensor([[1., 1., 7., 7.], [1., 1., 7., 7.]]),
+            "query_indices": torch.tensor([0, 0]),
+        }])
+        postprocess.num_select = 2
+        model = self.module.RFDETRModel(FakeModelConfig())
+        model._finish_load(FakeWrapper(postprocess=postprocess, segmentation=True))
+        raw = FakeSegmentationNetwork()(torch.zeros((1, 3, 8, 8)))
+        # Stable ordering selects both classes of query zero, whose mask is positive.
+        raw["pred_logits"].fill_(3.)
+
+        result = model._postprocess_segmentation(
+            raw, torch.tensor([[8, 8]]), threshold=0.9, max_det=2,
+            classes=None, valid_class_ids=[0, 1], iou_threshold=None,
+        )[0]
+
+        self.assertEqual(len(result["masks"]), 2)
+        self.assertTrue(bool(result["masks"].all()))
 
     def test_mask_is_bbox_local_uint8_and_pose_keeps_invalid_zero(self):
         mask = torch.zeros((1, 1, 8, 8), dtype=torch.bool)

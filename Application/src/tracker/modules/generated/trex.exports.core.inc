@@ -41,7 +41,11 @@ using ::cmn::settings::choose_output_name;
 using ::cmn::settings::infer_cm_per_pixel;
 using ::cmn::settings::infer_meta_real_width_from;
 using ::cmn::settings::is_camera_source;
+using ::cmn::settings::resolve_next_to_source;
+using ::cmn::settings::resolve_precomputed_csv;
 using ::cmn::settings::resolve_recording_path;
+using ::cmn::settings::resolve_video_source;
+using ::cmn::settings::retrieve_video_info;
 using ::cmn::settings::video_source_error;
 }
 

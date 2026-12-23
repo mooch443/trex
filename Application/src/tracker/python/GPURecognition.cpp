@@ -628,6 +628,7 @@ PYBIND11_EMBEDDED_MODULE(TRex, m) {
         .def_readwrite("output_format", &ModelConfig::output_format)
         .def_readwrite("keypoint_format", &ModelConfig::keypoint_format)
         .def_readwrite("requires_exact_input_size", &ModelConfig::requires_exact_input_size)
+        .def_readwrite("resize_step", &ModelConfig::resize_step)
         .def("__repr__", &ModelConfig::toStr)
         .def("__str__", &ModelConfig::toStr)
         .def_static("class_name", []() { return std::string(ModelConfig::class_name()); });

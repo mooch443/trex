@@ -152,6 +152,13 @@ ENUM_CLASS_DOCS(detect_pose_bbx_t,
     "Require model-box overlap plus normalized common-joint distance for pose tile duplicate matching."
 )
 
+ENUM_CLASS_DOCS(detect_rfdetr_resize_mode_t,
+    "Use the checkpoint's resize_mode, falling back to native when absent.",
+    "Stretch the input to the checkpoint's square resolution.",
+    "Preserve proportions and center the image on a square canvas.",
+    "Preserve proportions and pad each dimension to the next model block boundary."
+)
+
 ENUM_CLASS_DOCS(app_update_check_t,
     "No status has been set yet and the program will ask the user.",
     "Manually check for updates, do not automatically check for them online.",
@@ -1170,11 +1177,13 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         CONFIG("detect_only_classes", track::detect::PredictionFilter{}, "An array of class ids that you would like to detect (as returned from the model). If left empty, no class will be filtered out.", PUBLIC, {track::detect::PredictionFilter{.detect_only = {0, 1}, ._inverted_from = std::nullopt}});
         CONFIG("region_model", file::Path(), "The path to a .pt or .pth file that contains a supported PyTorch object detection model used for region proposal (at the moment only YOLO).");
         CONFIG("region_resolution", track::detect::DetectResolution{}, "The resolution of the region proposal network (`region_model`).", SYSTEM, {track::detect::DetectResolution{640, 640}});
-        CONFIG("detect_resolution", track::detect::DetectResolution{}, "The input resolution of the object detection model (`detect_model`).", SYSTEM, {track::detect::DetectResolution{640, 640}});
-        CONFIG("detect_requires_exact_input_size", false, "Whether C++ must prepare detector images at exactly `detect_resolution` rather than preserving the source aspect ratio. Set from loaded model metadata.", SYSTEM);
+        CONFIG("detect_resolution", track::detect::DetectResolution{}, "The input resolution of the object detection model (`detect_model`).", INIT, {track::detect::DetectResolution{640, 640}});
+        CONFIG("detect_requires_exact_input_size", false, "Whether detector images or square tiles require the exact `detect_resolution` instead of a size derived from the source aspect ratio. Set from loaded model metadata and tiling settings.", INIT);
+        CONFIG("detect_rfdetr_resize_mode", detect_rfdetr_resize_mode_t::automatic, "RF-DETR input resizing. Use `automatic` to follow the checkpoint's resize_mode or `native` if absent. Changing this requires reloading the model.");
         CONFIG("detect_iou_threshold", std::optional<Float2_t>{0.5_F}, "Optional IoU threshold override for object detection / segmentation networks. If unset, TRex preserves the upstream models default postprocessing behaviour. If set, TRex forwards the IoU threshold explicitly and may disable end-to-end NMS-free inference so the override can affect the outcome.");
         CONFIG("detect_conf_threshold", Float2_t(0.1), "Confidence threshold (`0<=value<1`) for object detection / segmentation networks. Confidence is higher if the network is more *sure* about the object. Anything with a confidence level below `detect_conf_threshold` will not be considered an object and not saved to the PV file during conversion.");
         CONFIG("detect_keypoint_threshold", Float2_t(0.1), "Points below this confidence are marked hidden and excluded from pose matching and posture calculation. Their estimated coordinates are retained. Models without per-keypoint confidence use 1 for visible points and 0 for hidden points. Located points default to visible when the model supplies neither. `detect_conf_threshold` filters whole detections.");
+        CONFIG("detect_rfdetr_force_fp32", false, "Force RF-DETR inference to use FP32. CUDA and Metal default to FP16 predictors for native and letterboxed inputs. Metal uses an uncompiled predictor. Rectangular inputs use FP16 autocast on CUDA and supported Metal devices. Changing this requires reloading the model.");
         CONFIG("detect_try_optimize_model", true, "If enabled, loaded detection models may try their backend-specific high-performance inference optimization. Each model receives this value as `ModelConfig.try_optimize` and decides how to use it. Changing it requires reloading the model.");
 
         CONFIG("track_behavior_window", uchar(50), "A window (in frames) around any annotated localized behavior that will be exported alongside the actually labeled frame. Surrounding labels ranges might be merged.");
@@ -1506,6 +1515,8 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
                 "detect_keypoint_threshold",
                 "detect_model",
                 "detect_format",
+                "detect_resolution",
+                "detect_requires_exact_input_size",
                 "detect_classes",
                 "detect_keypoint_format",
                 "detect_keypoint_names"

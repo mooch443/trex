@@ -43,6 +43,7 @@ public:
     {}
     
     virtual ~BasicProcessor() = default;
+    virtual const track::detect::ModelConfig* model_config() const = 0;
     virtual bool eof() const noexcept = 0;
     virtual void reset_to_frame(Frame_t frame) = 0;
     virtual AsyncResult generate() noexcept = 0;
@@ -78,6 +79,12 @@ public:
         _async_queue.quit();
         std::scoped_lock guard(_index_mutex);
         _source = nullptr;
+    }
+
+    const track::detect::ModelConfig* model_config() const override {
+        if constexpr(std::same_as<F, track::Detection>)
+            return _processor_fn.model ? &*_processor_fn.model : nullptr;
+        return nullptr;
     }
 
     // Constructor for VideoSource
@@ -174,7 +181,8 @@ public:
             
             // could use image here
             const Size2 source_size(current_use->cols, current_use->rows);
-            Size2 detector_size = track::detect::get_model_image_size();
+            const auto* model = model_config();
+            Size2 detector_size = track::detect::get_model_image_size(model, source_size);
             const uint16_t detect_tile_target_width = READ_SETTING(detect_tile_target_width, uint16_t);
             const size_t detect_tile_image = READ_SETTING(detect_tile_image, uchar);
             const float detect_tile_overlap = READ_SETTING(detect_tile_overlap, float);
@@ -195,9 +203,11 @@ public:
                     *current_use,
                     computed_size,
                     _resized_buffer,
-                    BOOL_SETTING(detect_requires_exact_input_size)
+                    model && model->requires_exact_input_size
                         ? cmn::ImageResizeMode::stretch
-                        : cmn::ImageResizeMode::letterbox);
+                        : model && model->resize_step ? cmn::ImageResizeMode::fit_long_edge
+                                                      : cmn::ImageResizeMode::letterbox,
+                    track::detect::DetectResolution::padding_color(model ? model->resize_step : 0));
                 current_use = &_resized_buffer;
                 tiled = TileImage(*current_use, std::move(image.ptr), detector_size, source_size, detect_tile_overlap);
                 tiled.images.front().geometry = {

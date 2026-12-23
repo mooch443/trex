@@ -543,7 +543,7 @@ def parse_regular_symbols(header: str, module: str, text: str) -> tuple[list[Sym
             namespace_alias = False
             while j < len(tokens):
                 nxt = tokens[j]
-                if nxt == "{":
+                if nxt in {"{", ";"}:
                     break
                 if nxt == "=":
                     namespace_alias = True

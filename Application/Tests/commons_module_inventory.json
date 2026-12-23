@@ -11,7 +11,7 @@
       ],
       "module": "commons.types",
       "path": "misc/types.h",
-      "sha256": "cf9d9334f400b68cf7e88b139aecb9ed725ae7dfc161b12017ab9d206891175f",
+      "sha256": "3910ce7c43fb5ca59a5969701b150919a8eff028cf0726ee71df5d2705f8370f",
       "symbols": [
         {
           "kind": "function",
@@ -123,6 +123,13 @@
           "name": "Pose",
           "namespace": "cmn::blob",
           "qualified": "cmn::blob::Pose",
+          "smoke": "using"
+        },
+        {
+          "kind": "function_template",
+          "name": "dimensions_of",
+          "namespace": "cmn::blob",
+          "qualified": "cmn::blob::dimensions_of",
           "smoke": "using"
         },
         {
@@ -346,7 +353,7 @@
       "excluded": [],
       "module": "commons.misc",
       "path": "misc/CommandLine.h",
-      "sha256": "2c0e3353326254dc347923a23cb0a0af467ef4600990efc1735dd6c0dd9aca2f",
+      "sha256": "0a4ce49c1234968b85096bc92c54d625661ac466e56bc39e1252fa51da899e74",
       "symbols": [
         {
           "kind": "class",
@@ -508,21 +515,21 @@
         {
           "header": "misc/GlobalSettings.h",
           "kind": "group",
-          "line": "19",
+          "line": "20",
           "name": "cmn::AccessLevelType::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "misc/GlobalSettings.h",
           "kind": "group",
-          "line": "28",
+          "line": "29",
           "name": "cmn::SeasonType::helpers",
           "reason": "internal_linkage_enum_helpers"
         }
       ],
       "module": "commons.misc",
       "path": "misc/GlobalSettings.h",
-      "sha256": "5871b3a0b8c05e95a157ad09ddd1db4f5ef86fdddda66ae0d916dca11aaa1096",
+      "sha256": "c398800bfe105efd8212eff560700e85ed6fd57c26c80df46dd4ec1c56ce5677",
       "symbols": [
         {
           "kind": "enum_class",
@@ -782,7 +789,7 @@
       "excluded": [],
       "module": "commons.misc",
       "path": "misc/Path.h",
-      "sha256": "0108be3eef415d49402f3c85d888b888653d623858fc86d20694caf8cd8ca5a0",
+      "sha256": "2f3fb6b88afd9dce95ee0f0c4b3eff2a3f8d44b9a855de9fb0e0428a949eac1b",
       "symbols": [
         {
           "kind": "function_template",
@@ -1167,7 +1174,7 @@
       ],
       "module": "commons.misc",
       "path": "misc/SpriteMap.h",
-      "sha256": "9684f491c8a021829372f20aa03bbf857cc101243548ee129a8024b96bae9b48",
+      "sha256": "27fb0b47038ccb8d6a8978a7770d02d96366a69168cc9b297c777c2a050aaf82",
       "symbols": [
         {
           "kind": "concept",
@@ -1756,7 +1763,7 @@
       "excluded": [],
       "module": "commons.misc",
       "path": "misc/create_struct.h",
-      "sha256": "3b856022cade4e2feae05a6418a71696ba3dd52abe79e1102e0be865f9d4380d",
+      "sha256": "b289fc9cc8ee96c0d54a5b8a5093b5949c09c8483ded0fa6c79f6fbe609764f0",
       "symbols": []
     },
     {
@@ -1968,7 +1975,7 @@
       "excluded": [],
       "module": "commons.misc",
       "path": "misc/detail.h",
-      "sha256": "869466536aca5c9a6eaa2e36fe4e9a0f2e5661949b1ed9088c0a4d4a1c43376d",
+      "sha256": "9c5a56e33180123455bf921fbde64f93ef59b53eba998f2858622937114161f3",
       "symbols": [
         {
           "kind": "class",
@@ -2900,7 +2907,7 @@
       ],
       "module": "commons.file",
       "path": "file/DataFormat.h",
-      "sha256": "d2c4d559f403d29792070aa566fe9d246fb86f17897bb63224bf6ca08b6ab42f",
+      "sha256": "016a02557d10a79e597c031fda05aed9bd52c84092727d10b778c75e7fdafd85",
       "symbols": [
         {
           "kind": "class",
@@ -2936,7 +2943,7 @@
       "excluded": [],
       "module": "commons.file",
       "path": "file/DataLocation.h",
-      "sha256": "2552888f27c552b2cd466bf37db4433b02a537e6614d2d44d404852c075b9d20",
+      "sha256": "5cb1328fd8d2ed3416f7c9cef29a50d94dfbadc347c626ec2452b0a94599d97f",
       "symbols": [
         {
           "kind": "class",
@@ -3002,7 +3009,7 @@
       "excluded": [],
       "module": "commons.file",
       "path": "file/PathArray.h",
-      "sha256": "8b1d30c944c780dffc3c3b8a0db9a3bc68c97dfdbb86557f92af148162631b7d",
+      "sha256": "ebd1885cacffd47f0cb82c6a87fb32cfc065cd63bdf45138093bdf2e8b6a7200",
       "symbols": [
         {
           "kind": "class_template",
@@ -3016,6 +3023,20 @@
           "name": "PathArray",
           "namespace": "cmn::file",
           "qualified": "cmn::file::PathArray",
+          "smoke": "using"
+        },
+        {
+          "kind": "function",
+          "name": "find_parent",
+          "namespace": "cmn::file",
+          "qualified": "cmn::file::find_parent",
+          "smoke": "using"
+        },
+        {
+          "kind": "function",
+          "name": "lexically_relative",
+          "namespace": "cmn::file",
+          "qualified": "cmn::file::lexically_relative",
           "smoke": "using"
         },
         {
@@ -3044,13 +3065,6 @@
           "name": "find_basename",
           "namespace": "cmn::file",
           "qualified": "cmn::file::find_basename",
-          "smoke": "using"
-        },
-        {
-          "kind": "function",
-          "name": "find_parent",
-          "namespace": "cmn::file",
-          "qualified": "cmn::file::find_parent",
           "smoke": "using"
         },
         {
@@ -3454,7 +3468,7 @@
       "excluded": [],
       "module": "commons.video",
       "path": "video/FFmpegVideoCapture.h",
-      "sha256": "377b5dd37485da332d370e4024f7f0796851e821da8252b4fd730021c89edddb",
+      "sha256": "ea6e629bf18e802372ca9692f062753a13b591320bc91f5773d18b26373e11c6",
       "symbols": [
         {
           "kind": "class",
@@ -3491,7 +3505,7 @@
       "excluded": [],
       "module": "commons.video",
       "path": "video/VideoSource.h",
-      "sha256": "376c5386abca5bf5dc73ed94d6f12ef39460f59c87c18cb6d82b3c9941b6937e",
+      "sha256": "4548ac78f97d83e752b948c4227f157ead31c41e7d89831374424a47a1582279",
       "symbols": [
         {
           "kind": "class",
@@ -4261,7 +4275,7 @@
       "excluded": [],
       "module": "commons.gui",
       "path": "gui/DrawStructure.h",
-      "sha256": "4045a35b77d71fe4dd8d74e75362a62d42d516fa888e88f99f40410e080be0b9",
+      "sha256": "9392b4f069f5aeb73385da02257ff717fc38d6b469e519fe4c32ea69eeed7bcd",
       "symbols": [
         {
           "kind": "function",
@@ -4473,10 +4487,17 @@
       ]
     },
     {
-      "excluded": [],
+      "excluded": [
+        {
+          "header": "gui/Event.h",
+          "kind": "symbol",
+          "name": "cmn::gui::detail::uses_command_modifier",
+          "reason": "platform_build_gated"
+        }
+      ],
       "module": "commons.gui",
       "path": "gui/Event.h",
-      "sha256": "0bec772b822adc9732aad70f18fde39833f26387653944b784ef1ebd0b37ed6e",
+      "sha256": "c865d6a94b547f9c06f504383cc094a8b69074778b21ad5e12f8787bbcbedcbf",
       "symbols": [
         {
           "kind": "class",
@@ -4819,14 +4840,14 @@
         {
           "header": "gui/IMGUIBase.h",
           "kind": "group",
-          "line": "43",
+          "line": "38",
           "name": "cmn::gui::Effects::helpers",
           "reason": "internal_linkage_enum_helpers"
         }
       ],
       "module": "commons.gui",
       "path": "gui/IMGUIBase.h",
-      "sha256": "b771e1fbbf4d8c3b8d16af14aa5f19b1765a9ad1c0068555e3f9584522d94c59",
+      "sha256": "becb478254b77eddf741e636bcd1d4f1770e23286ca39c5817e4e74d1171265f",
       "symbols": [
         {
           "kind": "enum_class",
@@ -4869,7 +4890,7 @@
       ],
       "module": "commons.gui",
       "path": "gui/LabeledField.h",
-      "sha256": "49e28caeae51e07440959ff60f8f650d67c0ca72267cfb3548d4ed069a5d5554",
+      "sha256": "bff77aac3e5cfd94f4a40fc88e74ae8d1d63380b05446681d1cae88ff6bbd1d3",
       "symbols": [
         {
           "kind": "class",
@@ -5987,7 +6008,7 @@
       "excluded": [],
       "module": "commons.gui",
       "path": "gui/types/Button.h",
-      "sha256": "877d392f0f22bf18584af0c312348dc5870ad30631fd603d4f48cb5e6efc8b71",
+      "sha256": "fedf53b5666c3f46222370b34bb19290c555999f80c2d11e86e15e61ae1d2fcf",
       "symbols": [
         {
           "kind": "class",
@@ -6002,7 +6023,7 @@
       "excluded": [],
       "module": "commons.gui",
       "path": "gui/types/Checkbox.h",
-      "sha256": "55d590e34c2921481cdfa3ede2afe4a10eee2d0e4ebe99644e12861141c774bc",
+      "sha256": "22d2a0d9c9eab590526c32fa7d664c3bf7357986b7050d3be17d5240bce236af",
       "symbols": [
         {
           "kind": "class",
@@ -6067,7 +6088,7 @@
       ],
       "module": "commons.gui",
       "path": "gui/types/Drawable.h",
-      "sha256": "7e2591b58e93db47691427ebb9acef4b2a31fe120a77075f55990831aa9c01a2",
+      "sha256": "ecb6e44a5fa65bada0db1db1cc2c73e8d354fbf6049fa2eb8666e34a9c18e066",
       "symbols": [
         {
           "kind": "enum_class",
@@ -6957,9 +6978,9 @@
   ],
   "source": "COMMONS_PUBLIC_HEADERS",
   "summary": {
-    "excluded": 45,
-    "headers": 164,
-    "symbols": 753
+    "excluded": 46,
+    "headers": 165,
+    "symbols": 757
   },
   "version": 1
 }

@@ -113,6 +113,9 @@ ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, gpu_torch_device_t)
 ENUM_CLASS(default_config::, detect_pose_bbx_t, yolo, keypoints)
 ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, detect_pose_bbx_t)
 
+ENUM_CLASS(default_config::, detect_rfdetr_resize_mode_t, automatic, native, letterbox, rectangular)
+ENUM_CLASS_HAS_DOCS_NAMESPACE(default_config::, detect_rfdetr_resize_mode_t)
+
 namespace default_config {
     individual_image_normalization_t::Class valid_individual_image_normalization(individual_image_normalization_t::Class = individual_image_normalization_t::none);
 
