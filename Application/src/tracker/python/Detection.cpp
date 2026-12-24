@@ -19,26 +19,31 @@ namespace track {
 
 using namespace detect;
 
-void Detection::init() {
+std::optional<ModelConfig> Detection::init() {
     auto type = detection_type();
     if(!type)
-        return;
+        return {};
+
+    std::optional<ModelConfig> model;
 
     if (const auto* hooks = detect::ensure_backend(*type);
         hooks
         && hooks->init)
     {
-        const auto models = hooks->init();
+        auto models = hooks->init();
         DetectResolution region_resolution;
-        for(const auto& config : models) {
+        for(auto& config : models) {
             if(config.task == ModelTaskType::detect) {
                 if(READ_SETTING(detect_model, file::Path).empty())
                     SETTING(detect_model) = file::Path(config.model_path);
                 SETTING(detect_format) = ObjectDetectionFormat_t(config.output_format);
                 SETTING(detect_resolution) = config.trained_resolution;
-                SETTING(detect_requires_exact_input_size) = config.requires_exact_input_size;
+                // Legacy RF-DETR tiles use the checkpoint edge even for rectangular models.
+                SETTING(detect_requires_exact_input_size) = config.requires_exact_input_size
+                    || (config.resize_step && READ_SETTING(detect_tile_image, uchar) > 1);
                 SETTING(detect_keypoint_format) = config.keypoint_format.value_or(KeypointFormat{});
                 SETTING(detect_classes) = cmn::blob::MaybeObjectClass_t{config.classes};
+                model = std::move(config);
             } else if(config.task == ModelTaskType::region) {
                 region_resolution = config.trained_resolution;
             }
@@ -50,7 +55,7 @@ void Detection::init() {
     switch(*type) {
     case ObjectDetectionType::background_subtraction:
         BackgroundSubtraction{};
-        return;
+        return {};
     case ObjectDetectionType::precomputed: {
         auto detect_precomputed_file = READ_SETTING(detect_precomputed_file, file::PathArray);
         PrecomputedDetection{
@@ -58,7 +63,7 @@ void Detection::init() {
             nullptr,
             meta_encoding_t::binary
         };
-        return;
+        return {};
     }
     case ObjectDetectionType::none:
         detect::register_pipeline(
@@ -68,10 +73,10 @@ void Detection::init() {
             [](std::vector<TileImage>&& images) {
                 Detection::apply(std::move(images));
             });
-        return;
+        return {};
     case ObjectDetectionType::sam3:
     case ObjectDetectionType::yolo:
-        return;
+        return model;
     default:
         break;
     }

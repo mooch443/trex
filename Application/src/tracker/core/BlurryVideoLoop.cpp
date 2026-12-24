@@ -303,17 +303,24 @@ void BlurryVideoLoop::
 void BlurryVideoLoop::start() {
     _intial_resolution_promise = {};
     _initial_resolution_future = _intial_resolution_promise.get_future();
+#ifdef __EMSCRIPTEN__
+    _resolution = {1024, 512};
+#endif
     ThreadManager::getInstance().startGroup(group);
+#ifndef __EMSCRIPTEN__
     if(cmn::is_future_ready<500ms>(_initial_resolution_future))
     {
         _resolution = _initial_resolution_future.get();
     } else
         _resolution = {1024, 512};
+#endif
 }
 
 void BlurryVideoLoop::stop() {
+#ifndef __EMSCRIPTEN__
     if(_initial_resolution_future.valid())
         _initial_resolution_future.get();
+#endif
     ThreadManager::getInstance().terminateGroup(group);
     _source = nullptr;
 }

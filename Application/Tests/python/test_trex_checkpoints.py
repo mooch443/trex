@@ -15,7 +15,14 @@ from unittest import mock
 import numpy as np
 import torch
 
+try:
+    from torch.jit import save as save_jit, trace
+except ImportError:
+    from torch.jit._serialization import save as save_jit
+    from torch.jit._trace import trace
 
+
+jit_loader = torch.jit if hasattr(torch.jit, "load") else torch.jit._serialization
 RUNTIME_DIR = Path(__file__).resolve().parents[2] / "src" / "tracker" / "python"
 sys.path.insert(0, str(RUNTIME_DIR))
 
@@ -79,6 +86,37 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(set(actual), set(expected))
         for key in expected:
             torch.testing.assert_close(actual[key], expected[key])
+
+    def test_only_dino_requires_timm(self):
+        from visual_identification_network_torch import ModelFetcher
+
+        with mock.patch.dict(sys.modules, {"timm": None}):
+            fetcher = ModelFetcher()
+            model = fetcher.get_model("v118_3", 3, 3, 48, 48, "cpu").eval()
+            with torch.no_grad():
+                self.assertEqual(model(torch.rand(2, 48, 48, 3)).shape, (2, 3))
+
+            with self.assertRaisesRegex(RuntimeError, r"vit_s8_dino requires timm"):
+                fetcher.get_model("vit_s8_dino", 3, 3, 48, 48, "cpu")
+
+    def test_v118_training_without_torchmetrics(self):
+        crops = torch.rand(3, 16, 24, 1)
+        labels = torch.tensor([0, 1, 2])
+        batches = [(crops, labels)]
+        optimizer = torch.optim.Adam(self.model.parameters())
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer)
+        callback = mock.Mock(stop_training=False)
+        settings = {"classes": [0, 1, 2], "epochs": 1, "image_height": 16,
+                    "image_width": 24, "image_channels": 1}
+
+        with (mock.patch.dict(sys.modules, {"torchmetrics": None}),
+              mock.patch.object(self.recognition, "get_abort_training", return_value=False, create=True),
+              mock.patch.object(self.recognition.TRex, "tqdm", side_effect=lambda batches, **_: batches, create=True)):
+            self.recognition.train(self.model, batches, batches, torch.nn.CrossEntropyLoss(),
+                                   optimizer, callback, scheduler, settings, "cpu")
+
+        callback.on_batch_end.assert_called_once()
+        callback.on_epoch_end.assert_called_once()
 
     def test_single_crop_trains_the_classifier_using_saved_batch_statistics(self):
         from visual_identification_network_torch import ModelFetcher
@@ -235,17 +273,17 @@ class CheckpointTests(unittest.TestCase):
                     "model": None, "state_dict": state, "metadata": self.metadata}
                 torch.save(checkpoint, path,
                            _use_new_zipfile_serialization=not old_serialization)
-                with mock.patch.object(torch.jit, "load", side_effect=AssertionError("Unexpected JIT load")):
+                with mock.patch.object(jit_loader, "load", side_effect=AssertionError("Unexpected JIT load")):
                     self.recognition.load_weights(path)
                 self.assert_weights_equal(self.recognition.model.state_dict(), state)
 
     def test_legacy_torchscript_metadata_and_predictions(self):
         self.model.eval()
         path = self.base + "_model.pth"
-        scripted = torch.jit.trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
+        scripted = trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
         metadata = self.metadata.copy()
         del metadata["model_type"]
-        torch.jit.save(scripted, path, _extra_files={"metadata": json.dumps(metadata)})
+        save_jit(scripted, path, _extra_files={"metadata": json.dumps(metadata)})
         checkpoint = self.utils.load_checkpoint_from_file(path, "cpu")
         self.assertEqual(checkpoint["metadata"], metadata)
         inputs = torch.rand(3, 16, 24, 1)
@@ -291,7 +329,7 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual([module.training for module in self.model.modules()], modes)
         self.assert_weights_equal(self.model.state_dict(), state)
 
-        with mock.patch.object(torch.jit, "load", side_effect=AssertionError("Unexpected JIT load")):
+        with mock.patch.object(jit_loader, "load", side_effect=AssertionError("Unexpected JIT load")):
             checkpoint = self.utils.load_checkpoint_from_file(path, "cpu")
         self.assertEqual(checkpoint["metadata"], self.metadata)
         self.assert_weights_equal(checkpoint["state_dict"], state)
@@ -340,8 +378,8 @@ class CheckpointTests(unittest.TestCase):
         weights = legacy_dir / "shoal_weights.pth"
         self.model.eval()
         self.utils.save_pytorch_model_as_export(self.model, export, self.metadata)
-        scripted = torch.jit.trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
-        torch.jit.save(scripted, graph, _extra_files={"metadata": json.dumps(self.metadata)})
+        scripted = trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
+        save_jit(scripted, graph, _extra_files={"metadata": json.dumps(self.metadata)})
         torch.save({"state_dict": self.model.state_dict(), "metadata": self.metadata}, dictionary)
         torch.save(self.model.state_dict(), weights, _use_new_zipfile_serialization=False)
         crops = torch.rand(3, 16, 24, 1)
@@ -493,10 +531,10 @@ class CheckpointTests(unittest.TestCase):
         for partial_write in (False, True):
             with self.subTest(partial_write=partial_write):
                 self.recognition.save_model_files(self.model, self.base, 0.75, suffix="_progress", epoch=4)
-                scripted = torch.jit.trace(copy.deepcopy(self.model).eval(),
-                                           torch.zeros(2, 16, 24, 1), check_trace=False)
-                torch.jit.save(scripted, base + "_model.pth",
-                               _extra_files={"metadata": json.dumps(self.metadata)})
+                scripted = trace(copy.deepcopy(self.model).eval(),
+                                 torch.zeros(2, 16, 24, 1), check_trace=False)
+                save_jit(scripted, base + "_model.pth",
+                         _extra_files={"metadata": json.dumps(self.metadata)})
                 with torch.no_grad():
                     self.model.model.fc2.bias.add_(1)
 
@@ -589,6 +627,8 @@ class CheckpointTests(unittest.TestCase):
             "visual_identification_version": "v118_3",
         }
 
+        # Identity 1 has a training crop but no validation crop.
+        validation_images = [images[0], images[2]]
         trained = []
         def train_once(model, train_loader, val_loader, criterion, optimizer, callback, **kwargs):
             self.assertEqual(callback.settings["per_epoch"], 1)
@@ -596,6 +636,10 @@ class CheckpointTests(unittest.TestCase):
             self.assert_weights_equal(model.state_dict(), self.model.state_dict())
             self.assertEqual({id(p) for p in model.parameters()},
                              {id(p) for group in optimizer.param_groups for p in group["params"]})
+            callback.plot_comparison_raw()
+            np.testing.assert_array_equal(callback.Y_test[0], [[1, 0, 0]])
+            self.assertEqual(callback.Y_test[1].shape, (0, 3))
+            np.testing.assert_array_equal(callback.Y_test[2], [[0, 0, 1]])
             before = model.model.fc2.weight.detach().clone()
             model.train()
             optimizer.zero_grad()
@@ -610,7 +654,7 @@ class CheckpointTests(unittest.TestCase):
 
         with mock.patch.multiple(
             self.recognition, create=True, run_training=True,
-            X=images, Y=[0, 1, 2], X_val=images, Y_val=[0, 1, 2],
+            X=images, Y=[0, 1, 2], X_val=validation_images, Y_val=[0, 2],
             max_epochs=1, batch_size=64, learning_rate=0.001, accumulation_step=0,
             global_tracklet=[0, 1], min_iterations=0, verbosity=0,
             filename="checkpoint-test", output_prefix="", best_accuracy_worst_class=0,

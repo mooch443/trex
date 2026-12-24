@@ -29,7 +29,7 @@ unsigned long long getTotalSystemMemory()
 }
 #else
 #include <unistd.h>
-#ifndef __linux__
+#if !defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <sys/sysctl.h>
 #endif
 

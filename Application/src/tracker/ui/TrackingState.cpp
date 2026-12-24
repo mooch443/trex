@@ -186,6 +186,9 @@ TrackingState::~TrackingState() {
             break;
     }
     assert(ptr.lock() == nullptr);
+#if COMMONS_NO_PYTHON
+    Categorize::DataStore::clear_labels();
+#endif
 }
 
 bool TrackingState::stage_0(ConnectedTasks::Type && ptr) {
@@ -556,8 +559,6 @@ std::future<void> TrackingState::load_state(GUITaskQueue_t* gui, file::Path from
     auto fn = [this, from, gui, pending = std::move(pending)]() {
         //bool before = analysis->is_paused();
         analysis->set_paused(true).get();
-        
-        track::Categorize::DataStore::clear_labels();
         
         LockGuard guard(w_t{}, "GUI::load_state");
         Output::TrackingResults results{tracker};

@@ -152,6 +152,13 @@ ENUM_CLASS_DOCS(detect_pose_bbx_t,
     "Require model-box overlap plus normalized common-joint distance for pose tile duplicate matching."
 )
 
+ENUM_CLASS_DOCS(detect_rfdetr_resize_mode_t,
+    "Use the checkpoint's resize_mode, falling back to native when absent.",
+    "Stretch the input to the checkpoint's square resolution.",
+    "Preserve proportions and center the image on a square canvas.",
+    "Preserve proportions and pad each dimension to the next model block boundary."
+)
+
 ENUM_CLASS_DOCS(app_update_check_t,
     "No status has been set yet and the program will ask the user.",
     "Manually check for updates, do not automatically check for them online.",
@@ -194,10 +201,11 @@ ENUM_CLASS_DOCS(TRexTask_t,
 )
 
 ENUM_CLASS_DOCS(gpu_torch_device_t,
-    "The device is automatically chosen by PyTorch.",
+    "Choose an available accelerator automatically. Browser builds use WebGPU when available and otherwise use the CPU.",
     "Use a CUDA device (requires an NVIDIA graphics card).",
     "Use a METAL device (requires an Apple Silicone Mac).",
-    "Use the CPU (everybody should have this)."
+    "Use the CPU (everybody should have this).",
+    "Use WebGPU device 0 in a WebGPU-enabled browser build."
 )
 
 static void apply_whitelist(const Deprecation& obj, std::string_view val, sprite::Map& map)
@@ -719,7 +727,11 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         Adding adding(config);
         config.deprecations = deprecated;
         
+#if !defined(__EMSCRIPTEN__)
         CONFIG("app_name", std::string("TRex"), "Name of the application.", SYSTEM);
+#else
+        CONFIG("app_name", std::string("TWebs"), "Name of the application.", SYSTEM);
+#endif
         CONFIG("quiet", false, "Disables most terminal outputs.", SYSTEM);
         CONFIG("app_check_for_updates", app_update_check_t::none, "If enabled, the application will regularly check for updates online (`https://api.github.com/repos/mooch443/trex/releases`).");
         CONFIG("app_last_update_check", uint64_t(0), "Time-point of when the application has last checked for an update.", SYSTEM);
@@ -1128,7 +1140,7 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         CONFIG("gpu_learning_rate", float(0.0001f), "Learning rate for training a recognition network.");
         CONFIG("gpu_max_epochs", uchar(150), "Maximum number of epochs for training a recognition network (0 means infinite).");
         CONFIG("gpu_verbosity", gpu_verbosity_t::full, "Determines the nature of the output on the command-line during training. This does not change any behaviour in the graphical interface.");
-        CONFIG("gpu_torch_device", gpu_torch_device_t::automatic, "If specified, indicate something like 'cuda:0' to use the first cuda device when doing machine learning using pytorch (e.g. TRexA). Other options can be looked up at `https://pytorch.org/docs/stable/generated/torch.cuda.device.html#torch.cuda.device`.");
+        CONFIG("gpu_torch_device", gpu_torch_device_t::automatic, "Device for machine learning using PyTorch (e.g. TRexA). Select `cuda` and set `gpu_torch_device_index` to `0` to use the first CUDA device. Select `webgpu` to require WebGPU device 0 in a WebGPU-enabled browser build. With `automatic`, the browser uses WebGPU when available and the CPU otherwise. See `https://pytorch.org/docs/stable/generated/torch.cuda.device.html#torch.cuda.device` for CUDA device information.");
         CONFIG("gpu_torch_device_index", int(-1), "Index of the GPU used by torch (or -1 for automatic selection).");
         CONFIG("gpu_torch_no_fixes", true, "Disable the fix for PyTorch on MPS devices that will automatically switch to CPU specifically for Ultralytics segmentation models.");
         
@@ -1165,11 +1177,13 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
         CONFIG("detect_only_classes", track::detect::PredictionFilter{}, "An array of class ids that you would like to detect (as returned from the model). If left empty, no class will be filtered out.", PUBLIC, {track::detect::PredictionFilter{.detect_only = {0, 1}, ._inverted_from = std::nullopt}});
         CONFIG("region_model", file::Path(), "The path to a .pt or .pth file that contains a supported PyTorch object detection model used for region proposal (at the moment only YOLO).");
         CONFIG("region_resolution", track::detect::DetectResolution{}, "The resolution of the region proposal network (`region_model`).", SYSTEM, {track::detect::DetectResolution{640, 640}});
-        CONFIG("detect_resolution", track::detect::DetectResolution{}, "The input resolution of the object detection model (`detect_model`).", SYSTEM, {track::detect::DetectResolution{640, 640}});
-        CONFIG("detect_requires_exact_input_size", false, "Whether C++ must prepare detector images at exactly `detect_resolution` rather than preserving the source aspect ratio. Set from loaded model metadata.", SYSTEM);
+        CONFIG("detect_resolution", track::detect::DetectResolution{}, "The input resolution of the object detection model (`detect_model`).", INIT, {track::detect::DetectResolution{640, 640}});
+        CONFIG("detect_requires_exact_input_size", false, "Whether detector images or square tiles require the exact `detect_resolution` instead of a size derived from the source aspect ratio. Set from loaded model metadata and tiling settings.", INIT);
+        CONFIG("detect_rfdetr_resize_mode", detect_rfdetr_resize_mode_t::automatic, "RF-DETR input resizing. Use `automatic` to follow the checkpoint's resize_mode or `native` if absent. Changing this requires reloading the model.");
         CONFIG("detect_iou_threshold", std::optional<Float2_t>{0.5_F}, "Optional IoU threshold override for object detection / segmentation networks. If unset, TRex preserves the upstream models default postprocessing behaviour. If set, TRex forwards the IoU threshold explicitly and may disable end-to-end NMS-free inference so the override can affect the outcome.");
         CONFIG("detect_conf_threshold", Float2_t(0.1), "Confidence threshold (`0<=value<1`) for object detection / segmentation networks. Confidence is higher if the network is more *sure* about the object. Anything with a confidence level below `detect_conf_threshold` will not be considered an object and not saved to the PV file during conversion.");
         CONFIG("detect_keypoint_threshold", Float2_t(0.1), "Points below this confidence are marked hidden and excluded from pose matching and posture calculation. Their estimated coordinates are retained. Models without per-keypoint confidence use 1 for visible points and 0 for hidden points. Located points default to visible when the model supplies neither. `detect_conf_threshold` filters whole detections.");
+        CONFIG("detect_rfdetr_force_fp32", false, "Force RF-DETR inference to use FP32. CUDA and Metal default to FP16 predictors for native and letterboxed inputs. Metal uses an uncompiled predictor. Rectangular inputs use FP16 autocast on CUDA and supported Metal devices. Changing this requires reloading the model.");
         CONFIG("detect_try_optimize_model", true, "If enabled, loaded detection models may try their backend-specific high-performance inference optimization. Each model receives this value as `ModelConfig.try_optimize` and decides how to use it. Changing it requires reloading the model.");
 
         CONFIG("track_behavior_window", uchar(50), "A window (in frames) around any annotated localized behavior that will be exported alongside the actually labeled frame. Surrounding labels ranges might be merged.");
@@ -1501,6 +1515,8 @@ bool execute_settings_file(const file::Path& source, AccessLevelType::Class leve
                 "detect_keypoint_threshold",
                 "detect_model",
                 "detect_format",
+                "detect_resolution",
+                "detect_requires_exact_input_size",
                 "detect_classes",
                 "detect_keypoint_format",
                 "detect_keypoint_names"

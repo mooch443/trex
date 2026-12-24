@@ -10,6 +10,7 @@
     "gpu_torch_device": {"default":"automatic"},
     "gpu_torch_device_index": {"type":"number","default":-1},
     "detect_try_optimize_model": {"type":"bool","default":true},
+    "detect_rfdetr_resize_mode": {"type":"enum","default":"automatic","choices":["automatic","native","letterbox","rectangular"]},
     "individual_image_size": {"type":"vec2","default":[80,80]},
     "reset_average": {"type":"bool","default":false},
     "detect_tile_target_width": {"type":"number","default":0},
@@ -575,6 +576,30 @@
                                                     "line":[80,140,200,160],
                                                     "fill":[35,40,45,230],
                                                     "size":"[{element_w},200]",
+                                                    "font":{"size":0.6},
+                                                    "color":[235,235,235]
+                                                },
+                                                "size":"[{max:50:{*:{textfield_w}:0.1}},45]",
+                                                "desc":""
+                                            },
+                                            {
+                                                "type":"stext",
+                                                "text":"<b>RF-DETR resize</b>\n<gray>How frames fit the model input.</gray>",
+                                                "pad":[10,3,10,4],
+                                                "max_size":"[{-:{inside_label_w}:20},45]"
+                                            },
+                                            {
+                                                "type":"settings",
+                                                "var":"detect_rfdetr_resize_mode",
+                                                "label":{
+                                                    "fill":[20,50,80,220],
+                                                    "line":"{if:{||:{selected}:{hovered}}:[80,140,200,170]:[180,180,180,50]}",
+                                                    "font":{"size":0.65},
+                                                    "color":[235,235,235]
+                                                },
+                                                "list":{
+                                                    "fill":[35,40,45,230],
+                                                    "line":[80,140,200,160],
                                                     "font":{"size":0.6},
                                                     "color":[235,235,235]
                                                 },

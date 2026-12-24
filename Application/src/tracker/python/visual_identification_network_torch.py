@@ -429,7 +429,22 @@ class ViTS8DINO(nn.Module):
 
     def __init__(self, num_classes, channels, image_width, image_height, *, pretrained):
         super().__init__()
-        import timm
+        # timm imports HRNet's @torch.jit.interface even when constructing a ViT.
+        restore_interface = not hasattr(torch.jit, "interface") and hasattr(getattr(torch.jit, "_script", None), "interface")
+        if restore_interface:
+            torch.jit.interface = torch.jit._script.interface
+        try:
+            import timm
+        except ModuleNotFoundError as error:
+            if error.name != "timm":
+                raise
+            raise RuntimeError(
+                "vit_s8_dino requires timm. To train without timm, select v118_3 "
+                "and start a new training run."
+            ) from error
+        finally:
+            if restore_interface:
+                del torch.jit.interface
         from timm.layers import resample_abs_pos_embed
 
         if channels not in (1, 3):

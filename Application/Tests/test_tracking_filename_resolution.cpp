@@ -16,6 +16,7 @@
 #include <misc/cnpy_wrapper.h>
 #include <misc/CommandLine.h>
 #include <misc/GlobalSettings.h>
+#include <misc/Image.h>
 #include <misc/ranges.h>
 #include <ml/VisualIdentification.h>
 #include <pv.h>
@@ -265,6 +266,16 @@ protected:
         SETTING(frame_rate) = uint32_t{0};
     }
 
+    static file::Path write_detections(const file::Path& path) {
+        fs::create_directories(path.remove_filename().str());
+        std::ofstream stream(path.str(), std::ios::binary);
+        stream << "frame,x,y,w,h\n1,30,40,8,8\n";
+        stream.close();
+        if(not stream)
+            throw std::runtime_error("Cannot write detections fixture " + path.str());
+        return path;
+    }
+
     void expect_relocated_original(const sprite::Map& recorded_settings, const file::Path& relative_movie) const {
         const auto recording = output_dir / "converted" / "shoal";
         const auto movie = output_dir / relative_movie;
@@ -298,6 +309,19 @@ TEST(VideoSourceResolution, CameraTokensIdentifyTheDeviceWithoutOpeningIt) {
     }
 }
 
+TEST_F(VideoSourceResolutionTest, ColorPngSuppliesRgbPixelsAndPreservesAlpha) {
+    const auto path = input_dir / "red.png";
+    ASSERT_TRUE(cv::imwrite(path.str(), cv::Mat(1, 1, CV_8UC4, cv::Scalar(10, 20, 230, 128))));
+
+    cv::Mat preview(1, 1, CV_8UC4);
+    load_image_to_format(ImageMode::RGBA, path.str(), preview);
+    EXPECT_EQ(preview.at<cv::Vec4b>(0, 0), cv::Vec4b(230, 20, 10, 128));
+
+    cv::Mat detector(1, 1, CV_8UC3);
+    load_image_to_format(ImageMode::RGB, path.str(), detector);
+    EXPECT_EQ(detector.at<cv::Vec3b>(0, 0), cv::Vec3b(230, 20, 10));
+}
+
 TEST_F(VideoSourceResolutionTest, DirectMovieSuppliesItsOwnOriginal) {
     const auto movie = file::PathArray::from_file(guppies_video_fixture());
     const auto info = settings::retrieve_video_info(movie);
@@ -313,6 +337,17 @@ TEST_F(VideoSourceResolutionTest, DirectMovieSuppliesItsOwnOriginal) {
     Configuration values{.values = settings_map(movie, output_dir)};
     values.values["meta_source_path"] = file::PathArray::from_file(other_movie);
     const auto resolved = settings::resolve_video_source(values);
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, movie);
+}
+
+TEST_F(VideoSourceResolutionTest, SelectedMovieTakesPrecedenceOverAnOldCameraSource) {
+    const auto movie = file::PathArray::from_file(guppies_video_fixture());
+    Configuration values{.values = settings_map(movie)};
+    values.values["meta_source_path"] = file::PathArray::from_expression("webcam");
+
+    const auto resolved = settings::resolve_video_source(values);
+
     ASSERT_TRUE(resolved.has_value()) << resolved.error();
     EXPECT_EQ(*resolved, movie);
 }
@@ -340,6 +375,193 @@ TEST_F(VideoSourceResolutionTest, MissingMovieHasNoVideoInfoOrResolvedSource) {
     const auto resolved = settings::resolve_video_source(values);
     ASSERT_FALSE(resolved.has_value());
     EXPECT_FALSE(resolved.error().empty());
+}
+
+TEST_F(VideoSourceResolutionTest, RelativeDetectionsPreferThePrefixedOutputBeforeTheSelectedMovieDirectory) {
+    const ScopedCurrentPath launch(root);
+    const auto movie = file::PathArray::from_file(copy_guppies_video_fixture(input_dir / "shoal.mp4"));
+    const auto info = settings::retrieve_video_info(movie);
+    ASSERT_TRUE(info.has_value());
+    const Configuration values{.values = settings_map(movie, output_dir, std::nullopt, "trial")};
+    const auto detections = file::PathArray::from_input("detections.csv");
+    const auto beside_movie = write_detections(input_dir / "detections.csv");
+    const auto in_output = write_detections(output_dir / "trial/detections.csv");
+
+    const auto resolved = settings::resolve_precomputed_csv(detections, values, info);
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, file::PathArray::from_file(in_output));
+
+    ASSERT_TRUE(fs::remove(in_output.str()));
+    const auto fallback = settings::resolve_precomputed_csv(detections, values, info);
+    ASSERT_TRUE(fallback.has_value()) << fallback.error();
+    EXPECT_EQ(*fallback, file::PathArray::from_file(beside_movie));
+}
+
+TEST_F(VideoSourceResolutionTest, ExplicitDetectionFileWinsOverSameNameBesideTheMovie) {
+    const auto movie = file::PathArray::from_file(copy_guppies_video_fixture(input_dir / "shoal.mp4"));
+    const auto info = settings::retrieve_video_info(movie);
+    ASSERT_TRUE(info.has_value());
+    const Configuration values{.values = settings_map(movie, output_dir)};
+    write_detections(input_dir / "detections.csv");
+    const auto selected = write_detections(output_dir / "reviewed/detections.csv");
+
+    const auto resolved = settings::resolve_precomputed_csv(file::PathArray::from_file(selected), values, info);
+
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, file::PathArray::from_file(selected));
+}
+
+TEST_F(VideoSourceResolutionTest, RelativeDetectionsKeepTheirSubdirectoryBesideTheMovie) {
+    const ScopedCurrentPath launch(root);
+    const auto movie = file::PathArray::from_file(copy_guppies_video_fixture(input_dir / "shoal.mp4"));
+    const auto info = settings::retrieve_video_info(movie);
+    ASSERT_TRUE(info.has_value());
+    const Configuration values{.values = settings_map(movie, output_dir)};
+    const auto detections = file::PathArray::from_input("data/detections.csv");
+    const auto selected = write_detections(input_dir / "data/detections.csv");
+    write_detections(input_dir / "detections.csv");
+
+    const auto resolved = settings::resolve_precomputed_csv(detections, values, info);
+
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, file::PathArray::from_file(selected));
+}
+
+TEST_F(VideoSourceResolutionTest, NumberedDetectionDirectoriesExpandBesideTheMovie) {
+    const ScopedCurrentPath launch(root);
+    const auto movie = file::PathArray::from_file(copy_guppies_video_fixture(input_dir / "shoal.mp4"));
+    const auto info = settings::retrieve_video_info(movie);
+    ASSERT_TRUE(info.has_value());
+    const Configuration values{.values = settings_map(movie, output_dir)};
+    const auto first = write_detections(input_dir / "run000/detections.csv");
+    const auto second = write_detections(input_dir / "run001/detections.csv");
+    const auto pattern = file::PathArray::from_input("run%03d/detections.csv");
+
+    const auto resolved = settings::resolve_precomputed_csv(pattern, values, info);
+
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, file::PathArray::from_files({first, second}));
+}
+
+TEST_F(VideoSourceResolutionTest, SavedDetectionsPreferThePvThenPrefixedOutputThenLaunchBeforeBasenames) {
+    const ScopedCurrentPath launch(root);
+    const auto pv = file::PathArray::from_file(input_dir / "shoal.pv");
+    write_pv(input_dir / "shoal", "shoal.mp4", {});
+    const auto info = settings::retrieve_video_info(pv);
+    ASSERT_TRUE(info.has_value());
+    const Configuration values{.values = settings_map(pv, output_dir, std::nullopt, "trial")};
+    const auto project = output_dir / "trial";
+    const file::Path relative("data/detections.csv");
+    const auto detections = file::PathArray::from_file(relative);
+    const auto expect_detections = [&](const file::Path& expected) {
+        SCOPED_TRACE(expected.str());
+        const auto resolved = settings::resolve_precomputed_csv(detections, values, info);
+        ASSERT_TRUE(resolved.has_value()) << resolved.error();
+        EXPECT_EQ(*resolved, file::PathArray::from_file(expected));
+    };
+
+    // Each new file competes with every lower-priority match already on disk.
+    expect_detections(write_detections(project / "detections.csv"));
+    expect_detections(write_detections(input_dir / "detections.csv"));
+    expect_detections(write_detections(file::Path(root.string()) / relative));
+    expect_detections(write_detections(project / relative));
+    expect_detections(write_detections(input_dir / relative));
+
+    const auto selected = file::PathArray::from_file(project / relative);
+    const auto absolute = settings::resolve_precomputed_csv(selected, values, info);
+    ASSERT_TRUE(absolute.has_value()) << absolute.error();
+    EXPECT_EQ(*absolute, selected);
+}
+
+TEST_F(VideoSourceResolutionTest, MovieAndDetectionsKeepTheirPathsRelativeToTheMovedPv) {
+    const auto recording = input_dir / "project/converted/shoal.pv";
+    write_pv(recording.remove_extension(), "missing.mp4", {});
+    const auto movie = copy_guppies_video_fixture(input_dir / "project/media/shoal.mp4");
+    const auto csv = write_detections(input_dir / "project/data/detections.csv");
+    Configuration values{.values = settings_map(file::PathArray::from_file(recording), output_dir)};
+    values.opened_pv = recording;
+
+    const auto stored_movie = file::DataLocation::parse("project", file::PathArray::from_file(movie), &values);
+    const auto stored_csv = file::DataLocation::parse("project", file::PathArray::from_file(csv), &values);
+    EXPECT_EQ(stored_movie, file::PathArray::from_file("../media/shoal.mp4"));
+    EXPECT_EQ(stored_csv, file::PathArray::from_file("../data/detections.csv"));
+
+    const auto moved = output_dir / "relocated";
+    fs::rename((input_dir / "project").str(), moved.str());
+    const auto pv = file::PathArray::from_file(moved / "converted/shoal.pv");
+    const auto info = settings::retrieve_video_info(pv);
+    ASSERT_TRUE(info.has_value());
+    const Configuration reopened{.values = settings_map(pv, output_dir)};
+
+    const auto original = settings::resolve_next_to_source(stored_movie, reopened, info, [](const file::PathArray& paths) {
+        return paths.has_single_match("mp4") && paths[0].is_regular();
+    });
+    ASSERT_TRUE(original.has_value()) << original.error();
+    EXPECT_EQ(*original, file::PathArray::from_file(moved / "media/shoal.mp4"));
+    const auto detections = settings::resolve_precomputed_csv(stored_csv, reopened, info);
+    ASSERT_TRUE(detections.has_value()) << detections.error();
+    EXPECT_EQ(*detections, file::PathArray::from_file(moved / "data/detections.csv"));
+}
+
+TEST_F(VideoSourceResolutionTest, DetectionListsRequireOneCompleteDirectoryAndPreserveLiteralOrder) {
+    const auto pv = file::PathArray::from_file(input_dir / "shoal.pv");
+    write_pv(input_dir / "shoal", "shoal.mp4", {});
+    const auto info = settings::retrieve_video_info(pv);
+    ASSERT_TRUE(info.has_value());
+    const Configuration values{.values = settings_map(pv, output_dir)};
+    const auto detections = file::PathArray::from_files({"second%03d.csv", "first.csv"});
+    write_detections(input_dir / "second%03d.csv");
+    const auto first = write_detections(output_dir / "first.csv");
+    const auto second = write_detections(output_dir / "second%03d.csv");
+
+    const auto resolved = settings::resolve_precomputed_csv(detections, values, info);
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, file::PathArray::from_files({second, first}));
+}
+
+TEST_F(VideoSourceResolutionTest, DetectionPatternExpandsInPrefixedOutputWithoutVideoInfo) {
+    const ScopedCurrentPath launch(root);
+    const Configuration values{.values = settings_map({}, output_dir, std::nullopt, "trial")};
+    const auto detections = file::PathArray::from_input("data/*.csv");
+    const auto csv = write_detections(output_dir / "trial/data/detections.csv");
+
+    const auto resolved = settings::resolve_precomputed_csv(detections, values, std::nullopt);
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, file::PathArray::from_file(csv));
+}
+
+TEST_F(VideoSourceResolutionTest, OnlyOriginalVideoRecoveryCanSubstituteThePvHeaderMovie) {
+    const ScopedCurrentPath launch(root);
+    const auto original = guppies_video_fixture();
+    write_pv(input_dir / "shoal", original, {});
+    const auto pv = file::PathArray::from_file(input_dir / "shoal.pv");
+    const auto info = settings::retrieve_video_info(pv);
+    ASSERT_TRUE(info.has_value());
+    Configuration values{.values = settings_map(pv, output_dir)};
+    values.values["meta_source_path"] = file::PathArray::from_input("missing.mp4");
+
+    const auto detections = settings::resolve_precomputed_csv(file::PathArray::from_input("missing.csv"), values, info);
+    ASSERT_FALSE(detections.has_value());
+    EXPECT_FALSE(detections.error().empty());
+
+    const auto movie = settings::resolve_video_source(values, info);
+    ASSERT_TRUE(movie.has_value()) << movie.error();
+    EXPECT_EQ(*movie, file::PathArray::from_file(original));
+}
+
+TEST_F(VideoSourceResolutionTest, PvHeaderMovieDoesNotHideDetectionsInTheLaunchDirectory) {
+    const ScopedCurrentPath launch(root);
+    write_pv(input_dir / "shoal", guppies_video_fixture(), {});
+    const auto pv = file::PathArray::from_file(input_dir / "shoal.pv");
+    const auto info = settings::retrieve_video_info(pv);
+    ASSERT_TRUE(info.has_value());
+    const Configuration values{.values = settings_map(pv, output_dir)};
+    const auto csv = write_detections(file::Path(root.string()) / "detections.csv");
+
+    const auto resolved = settings::resolve_precomputed_csv(file::PathArray::from_input("detections.csv"), values, info);
+
+    ASSERT_TRUE(resolved.has_value()) << resolved.error();
+    EXPECT_EQ(*resolved, file::PathArray::from_file(csv));
 }
 
 TEST_F(VideoSourceResolutionTest, BasicBehaviorMovedLocation) {
@@ -1230,6 +1452,77 @@ TEST_F(TrackingFilenameResolutionTest, ProjectArraysResolvePatternsAndOrderedFil
     EXPECT_EQ(file::DataLocation::parse("output", stored, &map), files);
 }
 
+#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
+TEST_F(TrackingFilenameResolutionTest, ProjectKeepsMovieOnExternalVolumeAbsolute) {
+#if defined(_WIN32)
+    const file::Path recording("C:/Users/tristan/Videos/hexbug_20250129_5.pv");
+    const file::Path movie("D:/tutorial-data/hexbug_20250129_5.mp4");
+#elif defined(__linux__)
+    const file::Path recording("/home/tristan/Videos/hexbug_20250129_5.pv");
+    const file::Path movie("/mnt/USB/tutorial-data/hexbug_20250129_5.mp4");
+    ASSERT_EQ(fs::path(movie.str()).lexically_relative(fs::path(recording.remove_filename().str())),
+              fs::path("../../../mnt/USB/tutorial-data/hexbug_20250129_5.mp4"));
+#else
+    const file::Path recording("/Users/tristan/Videos/hexbug_20250129_5.pv");
+    const file::Path movie("/Volumes/USB/tutorial-data/hexbug_20250129_5.mp4");
+    ASSERT_EQ(fs::path(movie.str()).lexically_relative(fs::path(recording.remove_filename().str())),
+              fs::path("../../../Volumes/USB/tutorial-data/hexbug_20250129_5.mp4"));
+#endif
+    ASSERT_TRUE(recording.is_absolute());
+    ASSERT_TRUE(movie.is_absolute());
+    const auto source = file::PathArray::from_file(movie);
+    const Configuration map{.opened_pv = recording};
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), movie);
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map), source);
+}
+
+TEST_F(TrackingFilenameResolutionTest, ProjectStoresMovieInAnotherTopLevelDirectory) {
+#if defined(_WIN32)
+    const file::Path recording("C:/projects/survey/recording.pv");
+    const file::Path movie("C:/data/raw.mov");
+    const file::Path expected("../../data/raw.mov");
+#else
+    const file::Path recording("/projects/survey/recording.pv");
+    const file::Path movie("/data/raw.mov");
+    const auto expected = movie;
+#endif
+    const Configuration map{.opened_pv = recording};
+    const auto source = file::PathArray::from_file(movie);
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), expected);
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map), file::PathArray::from_file(expected));
+}
+#endif
+
+#if defined(__APPLE__) || defined(__linux__)
+TEST_F(TrackingFilenameResolutionTest, ProjectKeepsMovieOnAnotherExternalVolumeAbsolute) {
+#if defined(__APPLE__)
+    const file::Path recording("/Volumes/USB/project/recording.pv");
+    const file::Path movie("/Volumes/Backup/media/raw.mov");
+#else
+    const file::Path recording("/mnt/USB/project/recording.pv");
+    const file::Path movie("/mnt/Backup/media/raw.mov");
+#endif
+    const Configuration map{.opened_pv = recording};
+    const auto source = file::PathArray::from_file(movie);
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), movie);
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map), source);
+}
+#endif
+
+TEST_F(TrackingFilenameResolutionTest, ProjectMakesPathsWithDotComponentsRelative) {
+    const auto recording = output_dir / "draft/../project/recording.pv";
+    const auto movie = output_dir / "media/./takes/../raw.mov";
+    const auto source = file::PathArray::from_file(movie);
+    const Configuration map{.opened_pv = recording};
+
+    EXPECT_EQ(file::DataLocation::parse("project", movie, &map), file::Path("../media/raw.mov"));
+    EXPECT_EQ(file::DataLocation::parse("project", source, &map),
+              file::PathArray::from_file("../media/./takes/../raw.mov"));
+}
+
 TEST_F(TrackingFilenameResolutionTest, OutputArrayExpandsPatternsInsideALiteralProjectRoot) {
     const auto project = output_dir / "take%03d";
     const auto frame = create_regular_file(project / "media/frame000.mov");
@@ -1656,7 +1949,177 @@ TEST_F(SettingsPrecedenceTest, RelativePvOriginalUsesThePvDirectoryThenStaysAbso
               file::PathArray::from_file(original));
 }
 
-TEST_F(SettingsPrecedenceTest, RelativeDetectionFilesKeepTheirCacheSubdirectories) {
+TEST_F(SettingsPrecedenceTest, PrecomputedPatternBesideMovieIsReadyForConversionFromAnotherLaunchDirectory) {
+    const ScopedCurrentPath launch(root);
+    const auto movie = copy_guppies_video_fixture(input_dir / "shoal.mp4");
+    const auto csv = input_dir / "detections01.csv";
+    write_settings(csv, "frame,x,y,w,h\n1,30,40,8,8\n");
+    sprite::Map overrides;
+    overrides["output_dir"] = output_dir;
+    overrides["detect_precomputed_file"] = file::PathArray::from_input("detections*.csv");
+
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::precomputed,
+        .source_map = std::move(overrides),
+        .quiet = true
+    });
+
+    const auto detections = READ_SETTING(detect_precomputed_file, file::PathArray);
+    EXPECT_FALSE(detections.resolves_to_empty()) << "The settings scene must see the match beside the movie.";
+    EXPECT_EQ(detections.resolve_if(), file::PathArray::from_file(csv));
+}
+
+TEST_F(SettingsPrecedenceTest, DetectionPatternEnteredAfterLoadingMovieIsReadyForConversion) {
+    const ScopedCurrentPath launch(root);
+    const auto movie = copy_guppies_video_fixture(input_dir / "shoal.mp4");
+    const auto csv = input_dir / "detections01.csv";
+    write_settings(csv, "frame,x,y,w,h\n1,30,40,8,8\n");
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::precomputed,
+        .source_map = {"output_dir", output_dir},
+        .quiet = true
+    });
+
+    gui::GUITaskQueue_t queue;
+    gui::DrawStructure graph(640, 480);
+    auto field = gui::dyn::LabeledField::Make({}, &queue, "detect_precomputed_file");
+    auto dropdown = field->representative().to<gui::dyn::CustomDropdown>();
+    auto& paths = static_cast<gui::dyn::LabeledPathArray&>(*field);
+    dropdown->textfield()->set_text("detections*.csv");
+    paths.updateDropdownItems();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while(paths.has_pending_lookup()) {
+        ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+        queue.processTasks(nullptr, graph);
+    }
+
+    ASSERT_EQ(dropdown->text(), "detections*.csv");
+    const auto detections = READ_SETTING(detect_precomputed_file, file::PathArray);
+    ASSERT_FALSE(detections.empty_or_invalid()) << "The field must commit the typed pattern.";
+    sprite::Map overrides;
+    overrides["output_dir"] = output_dir;
+    overrides["detect_precomputed_file"] = detections;
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::precomputed,
+        .source_map = std::move(overrides),
+        .quiet = true
+    });
+
+    EXPECT_EQ(READ_SETTING(detect_precomputed_file, file::PathArray).resolve_if(), file::PathArray::from_file(csv));
+}
+
+TEST_F(SettingsPrecedenceTest, ReopeningRawMovieKeepsExplicitDetectionsInOutputDespiteSameNameBesideMovie) {
+    const ScopedCurrentPath launch(root);
+    const auto movie = copy_guppies_video_fixture(input_dir / "shoal.mp4");
+    const auto selected = output_dir / "detections.csv";
+    write_settings(input_dir / "detections.csv", "frame,x,y,w,h\n0,1,2,8,8\n");
+    write_settings(selected, "frame,x,y,w,h\n0,3,4,8,8\n");
+    sprite::Map overrides;
+    overrides["output_dir"] = output_dir;
+    overrides["detect_precomputed_file"] = file::PathArray::from_file(selected);
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::precomputed,
+        .source_map = std::move(overrides),
+        .quiet = true
+    });
+    ASSERT_EQ(READ_SETTING(detect_precomputed_file, file::PathArray), file::PathArray::from_file(selected));
+    write_pv(output_dir / "shoal", movie, {});
+    ASSERT_EQ(resolve_tracking_filename(), output_dir / "shoal.pv");
+    {
+        auto video = pv::File::Read(output_dir / "shoal.pv");
+        settings::write_config(&video, true);
+    }
+    ASSERT_TRUE((output_dir / "shoal.settings").is_regular());
+
+    reset_global_settings();
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .source_map = {"output_dir", output_dir},
+        .quiet = true
+    });
+
+    ASSERT_EQ(file::DataLocation::parse("settings"), output_dir / "shoal.settings");
+    EXPECT_EQ(READ_SETTING(detect_precomputed_file, file::PathArray), file::PathArray::from_file(selected));
+}
+
+TEST_F(SettingsPrecedenceTest, MovedPvReloadsSavedMovieAndDetectionsBeforeLaunchAndRedirectedOutput) {
+    Python::configure_runtime(GlobalSettings::instance(), file::DataLocation::instance_or_throw(),
+                              Python::get_instance(), &buffers::TileBuffers::create(), {}, {});
+    const ScopedCurrentPath launch(input_dir.str());
+    const auto project = input_dir / "project";
+    const auto movie = copy_guppies_video_fixture(project / "shoal.mp4");
+    const auto csv = project / "data/detections.csv";
+    fs::create_directories(csv.remove_filename().str());
+    write_settings(csv, "frame,x,y,w,h\n0,3,4,8,8\n");
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::precomputed,
+        .quiet = true
+    });
+    SETTING(detect_precomputed_file) = file::PathArray::from_file(csv);
+    write_pv(project / "shoal", "missing.mp4", {});
+    ASSERT_EQ(resolve_tracking_filename(), project / "shoal.pv");
+    {
+        auto video = pv::File::Read(project / "shoal.pv");
+        settings::write_config(&video, true);
+    }
+
+    const auto settings_file = project / "shoal.settings";
+    ASSERT_TRUE(settings_file.is_regular()) << settings_file.str();
+    Configuration schema;
+    default_config::get(schema);
+    sprite::Map saved;
+    GlobalSettings::load_from_file(settings_file.str(), {
+        .access = AccessLevelType::INIT, .target = &saved, .additional = &schema.values
+    });
+    ASSERT_TRUE(saved.has("meta_source_path"));
+    ASSERT_TRUE(saved.has("detect_precomputed_file"));
+    EXPECT_EQ(saved.at("meta_source_path").value<file::PathArray>(), file::PathArray::from_file("shoal.mp4"));
+    EXPECT_EQ(saved.at("detect_precomputed_file").value<file::PathArray>(), file::PathArray::from_file("data/detections.csv"));
+    EXPECT_EQ(READ_SETTING(detect_precomputed_file, file::PathArray), file::PathArray::from_file(csv));
+
+    reset_global_settings();
+    const auto moved = output_dir / "relocated";
+    fs::rename(project.str(), moved.str());
+    fs::create_directories((input_dir / "data").str());
+    fs::create_directories((output_dir / "data").str());
+    write_settings(input_dir / "data/detections.csv", "frame,x,y,w,h\n0,1,2,8,8\n");
+    write_settings(output_dir / "data/detections.csv", "frame,x,y,w,h\n0,5,6,8,8\n");
+    sprite::Map overrides;
+    overrides["output_dir"] = output_dir;
+    overrides["settings_file"] = moved / "shoal.settings";
+
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(moved / "shoal.pv"),
+        .task = default_config::TRexTask_t::track,
+        .source_map = std::move(overrides),
+        .quiet = true
+    });
+
+    ASSERT_EQ(READ_SETTING(output_dir, file::Path), output_dir);
+    EXPECT_EQ(READ_SETTING(meta_source_path, file::PathArray), file::PathArray::from_file(moved / "shoal.mp4"));
+    const auto detections = READ_SETTING(detect_precomputed_file, file::PathArray).resolve_if();
+    ASSERT_TRUE(detections.has_single_match("csv"));
+    EXPECT_EQ(detections[0], moved / "data/detections.csv");
+
+    track::PrecomputedDetectionCache cache(detections);
+    const auto objects = cache.get_frame_data(0_f);
+    ASSERT_TRUE(objects.has_value());
+    ASSERT_EQ(objects->size(), 1u);
+    EXPECT_EQ(objects->front().pos(), Vec2(3, 4));
+}
+
+TEST_F(SettingsPrecedenceTest, RelativeDetectionFilesShareOneCacheAndMergeDetectionsOnTheSameFrame) {
     Python::configure_runtime(GlobalSettings::instance(), file::DataLocation::instance_or_throw(),
                               Python::get_instance(), &buffers::TileBuffers::create(), {}, {});
     const ScopedCurrentPath launch(input_dir.str());
@@ -1665,14 +2128,107 @@ TEST_F(SettingsPrecedenceTest, RelativeDetectionFilesKeepTheirCacheSubdirectorie
     CommandLine::init(1, argv, true);
     const ScopedCurrentPath current_path(output_dir.str());
 
-    for(const auto& folder : {"left", "right"}) {
-        const auto csv = file::Path(folder) / "detections.csv";
-        fs::create_directories((input_dir / folder).str());
-        write_settings(input_dir / csv, "frame,x,y,w,h\n1,30,40,8,8\n");
-        track::PrecomputedDetectionCache cache(csv);
-        EXPECT_TRUE(cache.get_frame_data(1_f).has_value());
-        EXPECT_TRUE((output_dir / folder / "detections.pdcache").is_regular());
+    SETTING(output_dir) = output_dir;
+    fs::create_directories((input_dir / "left").str());
+    fs::create_directories((input_dir / "right").str());
+    write_settings(input_dir / "left/detections.csv", "frame,x,y,w,h\n1,10,20,8,8\n");
+    write_settings(input_dir / "right/detections.csv", "frame,x,y,w,h\n1,30,40,8,8\n");
+
+    const auto files = file::PathArray::from_files({"left/detections.csv", "right/detections.csv"});
+    track::PrecomputedDetectionCache cache(files);
+    const auto objects = cache.get_frame_data(1_f);
+    ASSERT_TRUE(objects.has_value());
+    ASSERT_EQ(objects->size(), 2u);
+    EXPECT_TRUE(std::ranges::any_of(*objects, [](const Bounds& b) { return b.pos() == Vec2(10, 20); }));
+    EXPECT_TRUE(std::ranges::any_of(*objects, [](const Bounds& b) { return b.pos() == Vec2(30, 40); }));
+
+    std::vector<fs::path> caches;
+    for(const auto& entry : fs::recursive_directory_iterator(root)) {
+        if(entry.path().extension() == ".pdcache")
+            caches.push_back(entry.path());
     }
+    ASSERT_EQ(caches.size(), 1u);
+    EXPECT_EQ(caches.front(), fs::path(output_dir.str()) / "detections.pdcache");
+}
+
+TEST_F(SettingsPrecedenceTest, DetectionCacheRejectsAnUnmatchedPattern) {
+    SETTING(output_dir) = output_dir;
+    const auto pattern = file::PathArray::from_input((input_dir / "missing*.csv").str());
+    EXPECT_THROW((void)track::PrecomputedDetectionCache(pattern), std::invalid_argument);
+}
+
+TEST_F(SettingsPrecedenceTest, DetectionCacheRejectsTruncatedRows) {
+    Python::configure_runtime(GlobalSettings::instance(), file::DataLocation::instance_or_throw(),
+                              Python::get_instance(), &buffers::TileBuffers::create(), {}, {});
+    SETTING(output_dir) = output_dir;
+    const auto csv = input_dir / "detections.csv";
+    const auto files = file::PathArray::from_file(csv);
+
+    write_settings(csv, "x,y,frame\n10,20\n");
+    EXPECT_THROW((void)track::PrecomputedDetectionCache(files), std::invalid_argument);
+
+    write_settings(csv, "frame,x,y,w,h\n1,10,20,8\n");
+    EXPECT_THROW((void)track::PrecomputedDetectionCache(files), std::invalid_argument);
+}
+
+TEST_F(SettingsPrecedenceTest, FailedDetectionCacheRebuildPreservesThePreviousCache) {
+    Python::configure_runtime(GlobalSettings::instance(), file::DataLocation::instance_or_throw(),
+                              Python::get_instance(), &buffers::TileBuffers::create(), {}, {});
+    SETTING(output_dir) = output_dir;
+    const auto first = input_dir / "first.csv";
+    const auto second = input_dir / "second.csv";
+    write_settings(first, "frame,x,y,w,h\n1,10,20,8,8\n");
+    write_settings(second, "frame,x,y,w,h\n2,30,40,8,8\n");
+    const auto files = file::PathArray::from_files({first, second});
+    {
+        track::PrecomputedDetectionCache cache(files);
+        ASSERT_TRUE(cache.get_frame_data(2_f).has_value());
+    }
+    const auto path = track::PrecomputedDetectionCache::expected_cache_location(files);
+    const auto original = path.retrieve_data();
+
+    write_settings(second, "frame,x,y,w,h\n2,invalid,40,8,8\n");
+    EXPECT_THROW((void)track::PrecomputedDetectionCache(files), std::invalid_argument);
+    EXPECT_EQ(path.retrieve_data(), original);
+    EXPECT_FALSE(path.add_extension("tmp01").exists());
+}
+
+TEST_F(SettingsPrecedenceTest, LoadedDetectionPatternRebuildsCombinedCacheWhenSecondCsvChanges) {
+    Python::configure_runtime(GlobalSettings::instance(), file::DataLocation::instance_or_throw(),
+                              Python::get_instance(), &buffers::TileBuffers::create(), {}, {});
+    const ScopedCurrentPath launch(root);
+    const auto movie = copy_guppies_video_fixture(input_dir / "shoal.mp4");
+    const auto first = input_dir / "detections01.csv";
+    const auto second = input_dir / "detections02.csv";
+    write_settings(first, "frame,x,y,w,h\n1,10,20,8,8\n");
+    write_settings(second, "frame,x,y,w,h\n2,30,40,8,8\n");
+    sprite::Map overrides;
+    overrides["output_dir"] = output_dir;
+    overrides["detect_precomputed_file"] = file::PathArray::from_input("detections*.csv");
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::precomputed,
+        .source_map = std::move(overrides),
+        .quiet = true
+    });
+
+    const auto detections = READ_SETTING(detect_precomputed_file, file::PathArray);
+    ASSERT_EQ(detections.resolve_if(), file::PathArray::from_files({first, second}));
+    {
+        track::PrecomputedDetectionCache cache(detections);
+        EXPECT_TRUE(cache.get_frame_data(1_f).has_value());
+        EXPECT_TRUE(cache.get_frame_data(2_f).has_value());
+        EXPECT_FALSE(cache.get_frame_data(3_f).has_value());
+    }
+
+    write_settings(second, "frame,x,y,w,h\n2,30,40,8,8\n3,50,60,8,8\n");
+    track::PrecomputedDetectionCache reopened(detections);
+    EXPECT_TRUE(reopened.get_frame_data(1_f).has_value());
+    const auto added = reopened.get_frame_data(3_f);
+    ASSERT_TRUE(added.has_value());
+    ASSERT_EQ(added->size(), 1u);
+    EXPECT_EQ(added->front().pos(), Vec2(50, 60));
 }
 
 TEST_F(SettingsPrecedenceTest, SettingsReadStringEncodedMetaSourceSequence) {
@@ -2017,6 +2573,7 @@ TEST_P(OutputSettingsDeltaTest, WritesOutputValuesToSettingsFile) {
         EXPECT_EQ(saved.at("output_prefix").value<file::RelativePath>(), file::RelativePath(test.prefix));
     for(const auto* key : {"detect_iou_threshold", "detect_skeleton", "detect_conf_threshold",
                           "detect_keypoint_threshold", "detect_model", "detect_format",
+                          "detect_resolution", "detect_requires_exact_input_size",
                           "detect_classes", "detect_keypoint_format", "detect_keypoint_names"})
     {
         SCOPED_TRACE(key);
@@ -3393,6 +3950,49 @@ TEST_F(SettingsPrecedenceTest, DefaultSettingsUseTheApplicationDirectory) {
     EXPECT_EQ(context.combined.at("individual_prefix").value<std::string>(), "application");
 }
 
+TEST_F(SettingsPrecedenceTest, BackgroundSizeFiltersUseCalibrationFromTheRecordingSettings) {
+    const auto movie = guppies_video_fixture();
+    write_settings(output_dir / basename_without_extension(movie).add_extension("settings"),
+                   "cm_per_pixel = 0.5\n");
+
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::background_subtraction,
+        .source_map = {"output_dir", output_dir},
+        .quiet = true
+    });
+
+    const auto expected = SizeFilters::fromStr("[2.5,25000]");
+    EXPECT_EQ(READ_SETTING(detect_size_filter, SizeFilters), expected);
+    EXPECT_EQ(READ_SETTING(track_size_filter, SizeFilters), expected);
+}
+
+TEST_F(SettingsPrecedenceTest, GuiCalibrationPreservesExplicitSizeFiltersAndUpdatesTheirDefaults) {
+    const auto movie = guppies_video_fixture();
+    write_settings(output_dir / basename_without_extension(movie).add_extension("settings"),
+                   "detect_size_filter = []\n");
+    sprite::Map overrides;
+    overrides["output_dir"] = output_dir;
+    overrides["cm_per_pixel"] = Float2_t(0.25);
+    overrides["track_size_filter"] = SizeFilters::fromStr("[10,100000]");
+    auto snapshot = GlobalSettings::mutable_snapshot();
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_file(movie),
+        .task = default_config::TRexTask_t::convert,
+        .type = track::detect::ObjectDetectionType::background_subtraction,
+        .source_map = std::move(overrides),
+        .quiet = true,
+        .output_map = snapshot
+    });
+
+    EXPECT_TRUE(snapshot->config.at("detect_size_filter").value<SizeFilters>().empty());
+    EXPECT_EQ(snapshot->config.at("track_size_filter").value<SizeFilters>(), SizeFilters::fromStr("[10,100000]"));
+    const auto expected = SizeFilters::fromStr("[0.625,6250]");
+    EXPECT_EQ(snapshot->current_defaults.at("detect_size_filter").value<SizeFilters>(), expected);
+    EXPECT_EQ(snapshot->current_defaults.at("track_size_filter").value<SizeFilters>(), expected);
+}
+
 // Policy: Initial command-line values override GUI values, GUI values override
 // the video settings file, and that file overrides default.settings.
 // Values omitted by later layers retain their applicable defaults.
@@ -3924,6 +4524,29 @@ TEST_F(SettingsPrecedenceTest, BackgroundSettingsPreserveUnusedModelValuesWithou
             }
         }
     }
+}
+
+TEST_F(SettingsPrecedenceTest, TrackingRestoresSquareDetectorTilesFromPv) {
+    const ScopedCurrentPath current_path(root);
+    const auto video_base = input_dir / "square-tiles";
+    sprite::Map metadata;
+    metadata["detect_type"] = track::detect::ObjectDetectionType_t{track::detect::ObjectDetectionType::yolo};
+    metadata["detect_resolution"] = track::detect::DetectResolution{576, 576};
+    metadata["detect_requires_exact_input_size"] = true;
+    metadata["detect_tile_image"] = uchar(2);
+    write_pv(video_base, guppies_video_fixture(), metadata);
+    write_settings(video_base.add_extension("settings"), "detect_tile_image = 2\n");
+
+    reset_global_settings();
+    settings::load(settings::LoadContext{
+        .source = file::PathArray::from_files({video_base.add_extension("pv")}),
+        .task = default_config::TRexTask_t::track,
+        .quiet = true
+    });
+
+    SETTING(meta_video_size) = Size2(720, 1280);
+    EXPECT_EQ(track::detect::get_model_image_size(), Size2(576, 576));
+    EXPECT_EQ(READ_SETTING(detect_tile_target_width, uint16_t), 0);
 }
 
 // Policy: Explicitly empty skeleton/format/keypoint values in a settings file

@@ -8,6 +8,7 @@ result conversion. Test orchestration and diagnostic rendering live in the
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from math import isqrt
 from pathlib import Path
 from typing import Any, List, Optional
@@ -112,7 +113,7 @@ def _tensor_ending_with(
     return None
 
 
-def _checkpoint_model_overrides(model_path: str) -> dict[str, int]:
+def _checkpoint_model_overrides(checkpoint: Mapping[str, Any]) -> dict[str, int]:
     """
     Recover omitted KeypointPreview spatial metadata from its saved weights.
 
@@ -121,10 +122,6 @@ def _checkpoint_model_overrides(model_path: str) -> dict[str, int]:
     custom resolution. RF-DETR then falls back to the 576px class default and
     interpolates the learned positional table to that incorrect size.
     """
-    checkpoint = _load_checkpoint_mapping(model_path)
-    if checkpoint is None:
-        return {}
-
     model_config = checkpoint.get("model_config")
     if _checkpoint_arg(model_config, "resolution") is not None:
         return {}
@@ -197,7 +194,7 @@ def is_rfdetr_checkpoint(model_path: str) -> bool:
     before RF-DETR loads the selected checkpoint for real.
     """
     path = Path(model_path)
-    lowered_name = path.name.lower()
+    lowered_name = path.name.lower().replace("_", "-")
     filename_match = "rf-detr" in lowered_name or "rfdetr" in lowered_name
     extension_match = path.suffix.lower() == ".pth"
     if not path.is_file():
@@ -207,12 +204,19 @@ def is_rfdetr_checkpoint(model_path: str) -> bool:
     if checkpoint is None:
         return filename_match or extension_match
 
-    model_name = checkpoint.get("model_name")
-    if isinstance(model_name, str) and model_name.strip().upper().startswith("RFDETR"):
+    if "rfdetr_version" in checkpoint:
         return True
 
+    model_name = checkpoint.get("model_name") or _checkpoint_arg(
+        checkpoint.get("model_config"), "model_name"
+    )
+    if isinstance(model_name, str) and model_name.strip().upper().startswith("RFDETR"):
+        return True
+    if path.suffix.lower() == ".pt" and isinstance(checkpoint.get("train_args"), Mapping):
+        return False  # Ultralytics training metadata takes precedence over filename hints.
+
     args = checkpoint.get("args")
-    pretrain_weights = str(_checkpoint_arg(args, "pretrain_weights", "")).lower()
+    pretrain_weights = str(_checkpoint_arg(args, "pretrain_weights", "")).lower().replace("_", "-")
     return (
         filename_match
         or extension_match
@@ -228,6 +232,7 @@ def _filter_result(
     classes: Optional[List[int]] = None,
     valid_class_ids: Optional[List[int]] = None,
     iou_threshold: Optional[float] = None,
+    geometry=None,
 ) -> dict[str, torch.Tensor]:
     scores = result["scores"]
     ranking_scores = result.get("raw_scores", scores)
@@ -246,6 +251,22 @@ def _filter_result(
     )
     selection_labels = labels.detach().cpu() if select_on_cpu else labels
     keep = selection_scores > threshold
+
+    if geometry is not None:
+        # Clip before NMS and max_det so padding cannot displace real detections.
+        x, y = geometry.tile_x, geometry.tile_y
+        right, bottom = x + geometry.tile_width, y + geometry.tile_height
+        boxes = result["boxes"].clone()
+        boxes[:, 0::2].clamp_(x, right)
+        boxes[:, 1::2].clamp_(y, bottom)
+        result = dict(result, boxes=boxes)
+        bounds = boxes.cpu() if select_on_cpu else boxes
+        keep &= (bounds[:, 2] > bounds[:, 0]) & (bounds[:, 3] > bounds[:, 1])
+        if "keypoints" in result:
+            points = result["keypoints"]
+            px, py = points[..., 0], points[..., 1]
+            inside = (px >= x) & (px < right) & (py >= y) & (py < bottom)
+            result["keypoints"] = points.masked_fill(~inside[..., None], 0)
 
     if valid_class_ids is not None:
         valid = torch.as_tensor(
@@ -471,7 +492,9 @@ class RFDETRModel(DetectionModel):
         self.mean: Optional[torch.Tensor] = None
         self.std: Optional[torch.Tensor] = None
         self.optimization_mode: Optional[str] = None
-        self._torchscript_batch_size: Optional[int] = None
+        self._compiled_batch_size: Optional[int] = None
+        self._input_dtype = torch.float32
+        self._autocast = nullcontext()
 
     def _valid_class_ids(self) -> list[int]:
         return [
@@ -536,6 +559,11 @@ class RFDETRModel(DetectionModel):
                 index for index, count in enumerate(keypoint_counts)
                 if count > 0
             ]
+            # Checkpoints can name each slot (including background) or only active classes.
+            if len(names) == len(keypoint_counts) or (
+                embedded_names is not None and len(names) == num_logit_slots > len(keypoint_counts)
+            ):
+                names = [names[slot] for slot in foreground_slots]
             result = {0: "__background__"}
             result.update(
                 {
@@ -548,12 +576,15 @@ class RFDETRModel(DetectionModel):
 
         return dict(enumerate(names))
 
-    def _finish_load(self, wrapper: Any) -> None:
+    def _finish_load(self, wrapper: Any, saved_mode: Optional[str] = None) -> None:
         self.ptr = wrapper
         self.context = wrapper.model
         self.network = self.context.model
         self.postprocess = self.context.postprocess
         self.model_config = wrapper.model_config
+        # RF-DETR 1.9 introduced the predictor API and normalized pose scores.
+        # The installed postprocessor determines the scale, regardless of checkpoint age.
+        self._legacy_pose_scores = not hasattr(wrapper, "inference")
 
         resolution = int(self.context.resolution)
         configured_resolution = int(self.model_config.resolution)
@@ -573,6 +604,18 @@ class RFDETRModel(DetectionModel):
                 f"patch_size * num_windows ({block_size})."
             )
 
+        mode = TRex.setting("detect_rfdetr_resize_mode")
+        if mode == "automatic":
+            mode = saved_mode if saved_mode is not None else "native"
+        steps = {"native": 0, "letterbox": resolution, "rectangular": block_size}
+        if mode not in steps:
+            raise ValueError(
+                f"Unknown RF-DETR resize mode {mode!r}. Set detect_rfdetr_resize_mode "
+                "to native, letterbox or rectangular."
+            )
+        self.config.resize_step = steps[mode]
+        TRex.log(f"RF-DETR resize mode: {mode}")
+
         self.input_height = resolution
         self.input_width = resolution
         self.input_channels = int(self.model_config.num_channels)
@@ -583,11 +626,34 @@ class RFDETRModel(DetectionModel):
             )
 
         self.reinit_device()
-        self.network = self.network.to(self.device)
-        self.network.eval()
-        self.context.model = self.network
+        self.config.classes = self._class_map()
+        if mode == "rectangular" or not hasattr(wrapper, "inference"):
+            self.network = self.network.to(self.device)
+            self.network.eval()
+            self.context.model = self.network
         self.context.device = self.device
-        self._apply_inference_optimization(wrapper)
+
+        force_fp32 = TRex.setting("detect_rfdetr_force_fp32")
+        cuda = self.device.type == "cuda"
+        available = getattr(torch.amp.autocast_mode, "is_autocast_available", None)
+        self._input_dtype = torch.float32
+        self._autocast = nullcontext()
+        # Dynamic weights stay in FP32. The override also suspends an outer autocast.
+        if cuda or (self.device.type == "mps" and available and available("mps")):
+            self._autocast = torch.autocast(
+                self.device.type, dtype=torch.float16,
+                enabled=mode == "rectangular" and not force_fp32,
+            )
+
+        if mode == "rectangular":
+            # Even the uncompiled RF-DETR predictor exports square positional embeddings.
+            self.optimization_mode = "dynamic"
+            self._compiled_batch_size = None
+            TRex.log("RF-DETR rectangular inputs use dynamic inference.")
+        else:
+            if self.device.type in ("cuda", "mps") and not force_fp32:
+                self._input_dtype = torch.float16
+            self._apply_inference_optimization(wrapper)
 
         self.mean = torch.tensor(
             _RFDETR_MEAN,
@@ -604,8 +670,7 @@ class RFDETRModel(DetectionModel):
             self.input_width,
             self.input_height,
         )
-        self.config.requires_exact_input_size = True
-        self.config.classes = self._class_map()
+        self.config.requires_exact_input_size = mode == "native"
 
         if bool(self.model_config.use_grouppose_keypoints):
             self.config.output_format = ObjectDetectionFormat.poses
@@ -629,43 +694,65 @@ class RFDETRModel(DetectionModel):
             self.config.keypoint_format = TRex.KeypointFormat(0, 0)
 
     def _apply_inference_optimization(self, wrapper: Any) -> None:
-        selected = "torchscript" if self.config.try_optimize else "memory"
+        selected = "memory"
+        batch_size = 1
+        if self.config.try_optimize and self.device.type != "mps":
+            if not hasattr(wrapper, "inference"):
+                selected = "torchscript"  # Legacy RF-DETR 1.8.3
+            elif self.device.type == "cuda":
+                selected = "inductor"
+                batch_size = max(1, int(TRex.setting("detect_batch_size")))
 
         def optimize(mode: str) -> None:
             with torch.no_grad():
+                if hasattr(wrapper, "inference"):
+                    # The predictor owns its weights. TRex needs raw tile outputs
+                    # to filter detections before resizing segmentation masks.
+                    predictor = wrapper.inference(
+                        compile=mode == "inductor",
+                        compile_backend="inductor" if mode == "inductor" else None,
+                        batch_size=batch_size,
+                        dtype=self._input_dtype,
+                    )
+                    context = predictor._prediction_context()
+                    self.ptr = predictor
+                    self.context = context
+                    self.network = context.run
+                    self.postprocess = context.postprocess
+                    return
+
                 wrapper.optimize_for_inference(
                     compile=mode == "torchscript",
                     batch_size=1,
-                    dtype=torch.float32,
+                    dtype=self._input_dtype,
                     inplace=mode == "memory",
                 )
 
         try:
             optimize(selected)
         except Exception as error:
-            if selected != "torchscript":
+            if selected == "memory":
                 raise
             TRex.warn(
-                "RF-DETR TorchScript optimization failed; retrying with the "
-                f"in-place memory path: {error}"
+                f"RF-DETR {selected} optimization failed; retrying with the "
+                f"uncompiled memory path: {error}"
             )
             if self.device.type == "cuda":
                 torch.cuda.empty_cache()
-            elif self.device.type == "mps":
-                torch.mps.empty_cache()
             optimize("memory")
             selected = "memory"
 
-        optimized = getattr(self.context, "inference_model", None)
-        if optimized is None:
-            raise RuntimeError(
-                "RF-DETR optimization completed without an inference model."
-            )
-        self.network = optimized.to(self.device)
-        self.network.eval()
-        self.context.device = self.device
+        if not hasattr(wrapper, "inference"):
+            optimized = getattr(self.context, "inference_model", None)
+            if optimized is None:
+                raise RuntimeError(
+                    "RF-DETR optimization completed without an inference model."
+                )
+            self.network = optimized.to(self.device)
+            self.network.eval()
+            self.context.device = self.device
         self.optimization_mode = selected
-        self._torchscript_batch_size = 1 if selected == "torchscript" else None
+        self._compiled_batch_size = batch_size if selected != "memory" else None
         TRex.log(f"RF-DETR inference optimization selected {selected}.")
 
     def _normalize_network_output(self, output: Any) -> dict[str, torch.Tensor]:
@@ -711,7 +798,7 @@ class RFDETRModel(DetectionModel):
         except ImportError as error:
             raise ImportError(
                 "RF-DETR checkpoint selected, but RF-DETR could not be imported. "
-                'Install or repair the pinned dependency with `pip install "rfdetr==1.8.3"`.'
+                'Install or repair the pinned dependency with `pip install "rfdetr==1.13.2"`.'
             ) from error
 
         loader_parameters = inspect.signature(RFDETR.from_checkpoint).parameters
@@ -724,7 +811,12 @@ class RFDETRModel(DetectionModel):
             parameter.kind is inspect.Parameter.VAR_KEYWORD
             for parameter in loader_parameters.values()
         )
-        model_overrides = _checkpoint_model_overrides(self.config.model_path)
+        if "device" in loader_parameters or accepts_model_overrides:
+            loader_kwargs["device"] = str(self.device)
+        checkpoint = _load_checkpoint_mapping(self.config.model_path) or {}
+        saved_mode = _checkpoint_arg(checkpoint.get("args"), "resize_mode")
+        model_overrides = _checkpoint_model_overrides(checkpoint)
+        del checkpoint
         unsupported_overrides = [
             name
             for name in model_overrides
@@ -734,14 +826,14 @@ class RFDETRModel(DetectionModel):
             raise RuntimeError(
                 "The installed RF-DETR loader cannot accept checkpoint-derived "
                 f"model parameters {unsupported_overrides}. "
-                'Install the pinned dependency with `pip install "rfdetr==1.8.3"`.'
+                'Install the pinned dependency with `pip install "rfdetr==1.13.2"`.'
             )
         loader_kwargs.update(model_overrides)
         wrapper = RFDETR.from_checkpoint(
             self.config.model_path,
             **loader_kwargs,
         )
-        self._finish_load(wrapper)
+        self._finish_load(wrapper, saved_mode)
         super().load()
 
     def _prepare_batch(
@@ -760,10 +852,15 @@ class RFDETRModel(DetectionModel):
                     f"RF-DETR input {index} must be RGB HWC, got shape {image.shape}."
                 )
             height, width, channels = image.shape
-            if (
-                height != self.input_height
-                or width != self.input_width
-            ):
+            step = self.config.resize_step
+            if step:
+                if (max(height, width) != self.input_width or min(height, width) <= 0
+                        or height % step or width % step):
+                    raise ValueError(
+                        f"RF-DETR expects a {self.input_width}px long edge and multiples "
+                        f"of {step}, got {width}x{height}. Check detect_tile_target_width."
+                    )
+            elif height != self.input_height or width != self.input_width:
                 raise ValueError(
                     "RF-DETR expects the C++ detector image size to match the loaded "
                     f"checkpoint ({self.input_width}x{self.input_height}), but input "
@@ -797,7 +894,7 @@ class RFDETRModel(DetectionModel):
             non_blocking=True,
         )
         batch = (batch - self.mean) / self.std
-        return batch, sizes
+        return batch.to(self._input_dtype), sizes
 
     def _postprocess_segmentation(
         self,
@@ -808,19 +905,11 @@ class RFDETRModel(DetectionModel):
         classes: Optional[List[int]],
         valid_class_ids: list[int],
         iou_threshold: Optional[float],
+        geometries=None,
     ) -> list[dict[str, torch.Tensor]]:
         logits = raw["pred_logits"]
         raw_masks = raw["pred_masks"]
 
-        probabilities = logits.sigmoid().flatten(1)
-        num_select = int(getattr(self.postprocess, "num_select", 300))
-        selected_count = min(num_select, probabilities.shape[1])
-        _, flat_indices = torch.topk(
-            probabilities,
-            selected_count,
-            dim=1,
-        )
-        query_indices = flat_indices // logits.shape[2]
         box_outputs = {
             key: value
             for key, value in raw.items()
@@ -830,24 +919,29 @@ class RFDETRModel(DetectionModel):
             box_outputs,
             target_sizes=target_sizes,
         )
+        if box_results and "query_indices" not in box_results[0]:
+            # RF-DETR 1.8.3 uses torch.topk and omits the selected query IDs.
+            probabilities = logits.sigmoid().flatten(1)
+            num_select = int(getattr(self.postprocess, "num_select", 300))
+            selected_count = min(num_select, probabilities.shape[1])
+            _, flat_indices = torch.topk(probabilities, selected_count, dim=1)
+            query_indices = flat_indices // logits.shape[2]
+            for index, box_result in enumerate(box_results):
+                box_result["query_indices"] = query_indices[index, :box_result["scores"].shape[0]]
 
         results: list[dict[str, torch.Tensor]] = []
         for index, box_result in enumerate(box_results):
             height, width = target_sizes[index]
-            result_with_queries = dict(box_result)
-            result_with_queries["queries"] = query_indices[
-                index,
-                :box_result["scores"].shape[0],
-            ]
             result = _filter_result(
-                result_with_queries,
+                box_result,
                 threshold,
                 max_det,
                 classes,
                 valid_class_ids,
                 iou_threshold,
+                geometries[index] if geometries is not None else None,
             )
-            retained_queries = result.pop("queries")
+            retained_queries = result.pop("query_indices")
             selected_masks = raw_masks[index, retained_queries]
             chunks = [
                 F.interpolate(
@@ -876,13 +970,14 @@ class RFDETRModel(DetectionModel):
     ) -> list[dict[str, torch.Tensor]]:
         if len(images) == 0:
             return []
-        if (
-            self._torchscript_batch_size is not None
-            and len(images) != self._torchscript_batch_size
-        ):
+        geometries = kwargs.pop("geometries", None)
+        batch_size = self._compiled_batch_size
+        if batch_size and len(images) > batch_size:
             results: list[dict[str, torch.Tensor]] = []
-            for image in images:
-                results.extend(self._predict_tile_results([image], **kwargs))
+            for index in range(0, len(images), batch_size):
+                chunk = slice(index, index + batch_size)
+                geometry_chunk = geometries[chunk] if geometries is not None else None
+                results.extend(self._predict_tile_results(images[chunk], geometries=geometry_chunk, **kwargs))
             return results
 
         threshold = float(kwargs.get("conf", 0.1))
@@ -893,9 +988,16 @@ class RFDETRModel(DetectionModel):
             iou_threshold = float(iou_threshold)
         valid_class_ids = self._valid_class_ids()
 
-        batch, sizes = self._prepare_batch(images)
         with torch.inference_mode():
+            batch, sizes = self._prepare_batch(images)
+            # Compiled predictors need a full batch even for the final tiles.
+            padding = batch_size - len(images) if batch_size else 0
+            if padding:
+                batch = torch.cat((batch, batch[-1:].expand(padding, -1, -1, -1)))
+        with torch.inference_mode(), self._autocast:
             raw = self._normalize_network_output(self.network(batch))
+            if padding:
+                raw = {key: value[:len(images)] for key, value in raw.items()}
 
         target_sizes = torch.tensor(
             sizes,
@@ -911,6 +1013,7 @@ class RFDETRModel(DetectionModel):
                 classes,
                 valid_class_ids,
                 iou_threshold,
+                geometries,
             )
 
         results = self.postprocess(
@@ -919,14 +1022,15 @@ class RFDETRModel(DetectionModel):
         )
         return [
             _filter_result(
-                _with_bounded_keypoint_scores(result),
+                _with_bounded_keypoint_scores(result) if self._legacy_pose_scores else result,
                 threshold,
                 max_det,
                 classes,
                 valid_class_ids,
                 iou_threshold,
+                geometries[index] if geometries is not None else None,
             )
-            for result in results
+            for index, result in enumerate(results)
         ]
 
     def predict_boxes(

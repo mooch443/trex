@@ -22,6 +22,7 @@ using ::cmn::blob::Pair;
 using ::cmn::blob::Pose;
 using ::cmn::blob::Prediction;
 using ::cmn::blob::SegmentedOutlines;
+using ::cmn::blob::dimensions_of;
 using ::cmn::blob::line_ptr_t;
 using ::cmn::blob::lines_t;
 using ::cmn::blob::pixel_ptr_t;

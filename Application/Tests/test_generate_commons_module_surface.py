@@ -4,6 +4,16 @@ from generate_commons_module_surface import parse_macro_invocations, parse_regul
 
 
 class CommonsModuleSurfaceTest(unittest.TestCase):
+    def test_namespace_alias_preserves_following_namespace(self):
+        source = """
+namespace fs = std::filesystem;
+namespace cmn::file {
+class Path {};
+}
+"""
+        regular, _ = parse_regular_symbols("misc/Path.h", "commons.misc", source)
+        self.assertIn("cmn::file::Path", {symbol.qualified for symbol in regular})
+
     def test_namespace_prefixed_enum_preserves_following_declarations(self):
         source = """
 ENUM_CLASS(cmn::gui::,

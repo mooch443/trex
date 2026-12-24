@@ -906,6 +906,36 @@ TEST_F(MLFailures, ProbeCleanupReleasesPythonModelsBeforeTheNextLoad) {
     expect_success(batch);
 }
 
+TEST_F(MLFailures, RectangularBufferMatchesIntegerVideoCrop) {
+    SETTING(meta_video_size) = Size2(1920, 1080);
+    SETTING(meta_video_scale) = 1.f;
+    SETTING(crop_offsets) = CropOffsets(0.f, 0.0105f, 0.f, 0.f);
+    ModelConfig model(ModelTaskType::detect, false, python_environment->model.string(), DetectResolution{576, 576});
+    model.resize_step = 32;
+
+    // The 1068.66px crop becomes a 1068px OpenCV ROI before detector resizing.
+    EXPECT_EQ(get_model_image_size(&model), Size2(576, 320));
+    EXPECT_EQ(get_model_image_size(&model, Size2(1920, 1068)), Size2(576, 320));
+}
+
+TEST_F(MLFailures, RectangularModelUsesSquareTilesWithLegacyMultiplier) {
+    SETTING(detect_tile_image) = uchar(2);
+    SETTING(meta_video_size) = Size2(720, 1280);
+    python_environment->write_bbx(
+        "configs[0].trained_resolution = TRex.DetectResolution(576, 576)\n"
+        "configs[0].resize_step = 32\n"
+        "return configs", "return []");
+
+    const Detection detector;
+    ASSERT_TRUE(detector.model);
+    EXPECT_EQ(get_model_image_size(), Size2(576, 576));
+    sprite::Map metadata;
+    ::default_config::generate_delta_config(AccessLevelType::LOAD).write_to(metadata);
+    EXPECT_EQ(metadata.at("detect_resolution").value<DetectResolution>(), (DetectResolution{576, 576}));
+    EXPECT_TRUE(metadata.at("detect_requires_exact_input_size").value<bool>());
+    EXPECT_EQ(READ_SETTING(detect_tile_target_width, uint16_t), 0);
+}
+
 TEST_F(MLFailures, ConversionAppliesModelMetadataAndPreservesConfiguredAnnotations) {
     const blob::MaybeObjectClass_t classes{blob::ObjectClass_t{{0, "animal"}}};
     const std::optional<blob::Pose::Skeletons> skeleton{
@@ -936,10 +966,15 @@ TEST_F(MLFailures, ConversionAppliesModelMetadataAndPreservesConfiguredAnnotatio
                 "    assert config.classes == {0: 'box-animal'}\n"
                 "    config.output_format = TRex.ObjectDetectionFormat.boxes\n"
                 "    config.trained_resolution = TRex.DetectResolution(96, 96)\n"
+                "    config.resize_step = 32\n"
                 "return configs",
             "return []");
 
-        ASSERT_NO_THROW(Detection::init());
+        const Detection detector;
+        ASSERT_TRUE(detector.model);
+        EXPECT_EQ(detector.model->resize_step, poses ? 0 : 32);
+        EXPECT_EQ(get_model_image_size(&*detector.model, Size2(160, 90)),
+                  poses ? Size2(64, 64) : Size2(96, 64));
         EXPECT_EQ(READ_SETTING(detect_format, ObjectDetectionFormat_t),
                   poses ? ObjectDetectionFormat::poses : ObjectDetectionFormat::boxes);
         EXPECT_EQ(READ_SETTING(detect_resolution, DetectResolution),

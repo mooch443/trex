@@ -91,7 +91,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/BlurryVideoLoop.h",
-      "sha256": "774fe67c089aed493216ad098306f5201390bd73e8a2e71dc69a0e9c9fa3e074",
+      "sha256": "9ddccbdcabb39c621d7fefec6d91dda2f71c6c3e0a6650e3386fc336242a9cad",
       "symbols": [
         {
           "kind": "class",
@@ -151,112 +151,119 @@
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "59",
+          "line": "73",
           "name": "default_config::heatmap_normalization_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "62",
+          "line": "76",
           "name": "default_config::individual_image_normalization_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "66",
+          "line": "80",
           "name": "default_config::gpu_verbosity_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "69",
+          "line": "83",
           "name": "default_config::gui_recording_format_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "72",
+          "line": "86",
           "name": "default_config::peak_mode_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "75",
+          "line": "89",
           "name": "default_config::matching_mode_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "78",
+          "line": "92",
           "name": "default_config::output_format_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "81",
+          "line": "95",
           "name": "default_config::output_invalid_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "84",
+          "line": "98",
           "name": "default_config::app_update_check_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "87",
+          "line": "101",
           "name": "default_config::blob_split_algorithm_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "90",
+          "line": "104",
           "name": "default_config::visual_identification_version_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "93",
+          "line": "107",
           "name": "default_config::TRexTask_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "96",
+          "line": "110",
           "name": "default_config::gpu_torch_device_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "99",
+          "line": "113",
           "name": "default_config::detect_pose_bbx_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         },
         {
           "header": "core/default_config.h",
           "kind": "group",
-          "line": "136",
+          "line": "116",
+          "name": "default_config::detect_rfdetr_resize_mode_t::helpers",
+          "reason": "internal_linkage_enum_helpers"
+        },
+        {
+          "header": "core/default_config.h",
+          "kind": "group",
+          "line": "153",
           "name": "cmn::gui::mode_t::helpers",
           "reason": "internal_linkage_enum_helpers"
         }
       ],
       "module": "trex.core",
       "path": "core/default_config.h",
-      "sha256": "cef9e0329ffcb57c921383334875fe056f1dd451fde23f998dd051e7a9a18bef",
+      "sha256": "40e866918a80352c31b6a856dbabcc7e8f2d2386d8733dea0cd1c5553a72fd92",
       "symbols": [
         {
           "kind": "enum_class",
@@ -306,7 +313,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/DetectionTypes.h",
-      "sha256": "72079aba0b074a83d139f909ed9b037220853402c06ed94a4cb70b1d0ce83cb9",
+      "sha256": "3c84fcdb8d19cfb5c2ec966abc8c74628a5eefc3ecb368ce1194c7149adec084",
       "symbols": [
         {
           "kind": "alias",
@@ -733,7 +740,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/GPURecognitionTypes.h",
-      "sha256": "b8930ce0669d5b4c243ba61c9ed5651038c35e37b8ee411c126f9cb9e4afc9dc",
+      "sha256": "c9cfcb1737dbc30926dcdcd7a15e84a79e6adb5d950b61f4e2b867fe659d3b5c",
       "symbols": [
         {
           "kind": "class",
@@ -856,7 +863,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/SettingsPaths.h",
-      "sha256": "0cf09c95acd0211d009d6671e3fb2c0484fdd41f9a79c2f2a3caaa436f883c1a",
+      "sha256": "62194ecba5d4b99fcaa1cbe34b99a8f74abdb5bfcbcc61e99ebceb4cec1c2bb2",
       "symbols": [
         {
           "kind": "function",
@@ -888,6 +895,34 @@
         },
         {
           "kind": "function",
+          "name": "retrieve_video_info",
+          "namespace": "cmn::settings",
+          "qualified": "cmn::settings::retrieve_video_info",
+          "smoke": "using"
+        },
+        {
+          "kind": "function",
+          "name": "resolve_video_source",
+          "namespace": "cmn::settings",
+          "qualified": "cmn::settings::resolve_video_source",
+          "smoke": "using"
+        },
+        {
+          "kind": "function",
+          "name": "resolve_precomputed_csv",
+          "namespace": "cmn::settings",
+          "qualified": "cmn::settings::resolve_precomputed_csv",
+          "smoke": "using"
+        },
+        {
+          "kind": "function",
+          "name": "resolve_next_to_source",
+          "namespace": "cmn::settings",
+          "qualified": "cmn::settings::resolve_next_to_source",
+          "smoke": "using"
+        },
+        {
+          "kind": "function",
           "name": "infer_cm_per_pixel",
           "namespace": "cmn::settings",
           "qualified": "cmn::settings::infer_cm_per_pixel",
@@ -906,7 +941,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/SettingsInitializer.h",
-      "sha256": "0cb7a5818c54867edae81f8ddf7edd91ff1014ef9de174dc67cd702d4d6cc713",
+      "sha256": "86614c4e89903b55b543dc00a9f9671b07711a028871148e3d0d7a84bba7932e",
       "symbols": [
         {
           "kind": "class",
@@ -1057,7 +1092,7 @@
       ],
       "module": "trex.core",
       "path": "core/TrackingSettings.h",
-      "sha256": "53b09ed86303ae809b252177ba3e1e39d0cffe4d58919f00ceb220ec6397374a",
+      "sha256": "13e7fab1dade2a11b1ee0088d3608163f5dba7ca5f8c471d789b276902c0de4c",
       "symbols": [
         {
           "kind": "enum_class",
@@ -1100,7 +1135,7 @@
       "excluded": [],
       "module": "trex.core",
       "path": "core/VideoInfo.h",
-      "sha256": "7e90c84291789692a6dd967b488865173030498358d33a14636e2064a09a561f",
+      "sha256": "97efa3585eb9a14cf465bbb23e0feabc8c50340269257728223f0deca121e042",
       "symbols": [
         {
           "kind": "struct",
@@ -1709,7 +1744,7 @@
       "excluded": [],
       "module": "trex.tracking",
       "path": "tracking/CategorizeDatastore.h",
-      "sha256": "5a2dbb2895b7256c2969730dcb6bdaef57df37f1ea8533b734b086f6c6991879",
+      "sha256": "e5a1205fc48700e0ea924240d02b90ab7a80432a7c275e50b7d58927fc561356",
       "symbols": [
         {
           "kind": "struct",
@@ -1734,13 +1769,6 @@
         },
         {
           "kind": "struct",
-          "name": "DataStore",
-          "namespace": "track::Categorize",
-          "qualified": "track::Categorize::DataStore",
-          "smoke": "using"
-        },
-        {
-          "kind": "struct",
           "name": "Sample",
           "namespace": "track::Categorize",
           "qualified": "track::Categorize::Sample",
@@ -1752,6 +1780,13 @@
           "namespace": "track::Categorize",
           "qualified": "track::Categorize::BlobLabel",
           "smoke": "using"
+        },
+        {
+          "kind": "struct",
+          "name": "DataStore",
+          "namespace": "track::Categorize",
+          "qualified": "track::Categorize::DataStore",
+          "smoke": "using"
         }
       ]
     },
@@ -1759,7 +1794,7 @@
       "excluded": [],
       "module": "trex.tracking",
       "path": "tracking/FilterCache.h",
-      "sha256": "2bd0ff8d457992919bb729c34f05c156c07df7481f224f7b84828e490f2a581b",
+      "sha256": "7b71f2036dbfe8e7a4cdb9fc3525da68396a7634c9576a9aae127d677d9b3d79",
       "symbols": [
         {
           "kind": "class",
@@ -2528,7 +2563,7 @@
       "excluded": [],
       "module": "trex.ml",
       "path": "ml/UniquenessProvider.h",
-      "sha256": "fb52bffc8766ba99265b12843e59efbce5ee7a110b865808498203e87e646a32",
+      "sha256": "1501f654c70ac195310520d330ad77519ec2423553f6a82601f5e53a379ab1de",
       "symbols": [
         {
           "kind": "class",
@@ -2630,7 +2665,7 @@
       ],
       "module": "trex.ml",
       "path": "ml/VisualIdentification.h",
-      "sha256": "2f1b776b27ecd93917b780e9fea61bccc9aaac43a8a52677c1659cd0f790fb6d",
+      "sha256": "278d25e9d45e7caf2103d7e2015a2a5372e9ab1b319d51159e0d6cc013660051",
       "symbols": [
         {
           "kind": "enum_class",
@@ -2681,7 +2716,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/AnimatedBackground.h",
-      "sha256": "0efc3efb9de86da5377045604821d610b80c99ff48d0ec29d08e8a31f18499dd",
+      "sha256": "4683bc7a705324a858681fa6040ad568da3674dd2bc6238ad83a4b7493d82de8",
       "symbols": [
         {
           "kind": "struct",
@@ -3290,7 +3325,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/DrawDetectAnnotationImportOptions.h",
-      "sha256": "f356e4e06ad20653c3c64ba46855f453432e852094971690897c33fda7152bbb",
+      "sha256": "801c71b469b499acd3b23da07a761cc879444f0032c7b97ce252d76c4c79f125",
       "symbols": [
         {
           "kind": "class",
@@ -3585,20 +3620,13 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/DrawUniqueness.h",
-      "sha256": "47610d29d858c746b529970dbcab1a47ae027ea38c13379ea03a605c833c07ba",
+      "sha256": "240ca6213444706c182055f321a052f71caed48504dceb253af26114ddf10776",
       "symbols": [
         {
           "kind": "class",
-          "name": "Tracker",
+          "name": "UniquenessProvider",
           "namespace": "track",
-          "qualified": "track::Tracker",
-          "smoke": "using"
-        },
-        {
-          "kind": "class",
-          "name": "GUICache",
-          "namespace": "cmn::gui",
-          "qualified": "cmn::gui::GUICache",
+          "qualified": "track::UniquenessProvider",
           "smoke": "using"
         },
         {
@@ -3878,7 +3906,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/GUIProcessedVideoAdapter.h",
-      "sha256": "f1143c14ba95c8ad00b823898f519fc543073db82b89dd8dbe646afddc25572e",
+      "sha256": "e9dce049bca7f89f36a1d8ca54a8f55b9b69872927f4ccf5d9dbbeda1e3957d5",
       "symbols": [
         {
           "kind": "class",
@@ -4436,7 +4464,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/StartingScene.h",
-      "sha256": "58a85b5ed390c5bc4dafdc1427d090f75e0371aa79e098c5d36d1b4f2966c291",
+      "sha256": "aa58d436627dbe3b9c5aa427859dc266c17eb3f946323f1946ff5fe62c0d8aae",
       "symbols": [
         {
           "kind": "class",
@@ -4683,7 +4711,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/WorkProgress.h",
-      "sha256": "883cef5566623d3c344eb8cda4c104e816a2139ff124e7705f72af0960efe6c6",
+      "sha256": "fe49a02719290769f744dbcfa5db0991f3f6297a5d0f19fb10838eb71228474b",
       "symbols": [
         {
           "kind": "class",
@@ -4814,7 +4842,35 @@
           "smoke": "using"
         },
         {
-          "kind": "function",
+          "kind": "alias_template",
+          "name": "hash_map",
+          "namespace": "track",
+          "qualified": "track::hash_map",
+          "smoke": "using"
+        },
+        {
+          "kind": "alias_template",
+          "name": "hash_set",
+          "namespace": "track",
+          "qualified": "track::hash_set",
+          "smoke": "using"
+        },
+        {
+          "kind": "alias",
+          "name": "CallbackType",
+          "namespace": "track",
+          "qualified": "track::CallbackType",
+          "smoke": "using"
+        },
+        {
+          "kind": "class",
+          "name": "Accumulation",
+          "namespace": "track",
+          "qualified": "track::Accumulation",
+          "smoke": "using"
+        },
+        {
+          "kind": "struct",
           "name": "AccumulationLock",
           "namespace": "track",
           "qualified": "track::AccumulationLock",
@@ -5037,7 +5093,7 @@
       "excluded": [],
       "module": "trex.ui",
       "path": "ui/CategorizeInterface.h",
-      "sha256": "3e6779888aef2e193aba83c07eadfd4682eb2f5b570def85d6ebc5ffc81737cf",
+      "sha256": "e9ea36758f4f16c97c2c08b2a37299ae617c90951bcad12de09915a65104e27f",
       "symbols": [
         {
           "kind": "class",
@@ -5080,9 +5136,9 @@
   "macros": [],
   "source": "tracker_public_headers",
   "summary": {
-    "excluded": 59,
+    "excluded": 60,
     "headers": 132,
-    "symbols": 519
+    "symbols": 526
   },
   "version": 1
 }

@@ -125,6 +125,11 @@ jobs:
         test -x "$checkpoint_dir/test_torch_checkpoint"
         test -x "$checkpoint_dir/test_torch_checkpoint_shared"
         python -B "$checkpoint_dir/run.py" --require-torch-first
+        python -B Application/Tests/python/test_trex_checkpoints.py \
+          CheckpointTests.test_legacy_torchscript_metadata_and_predictions \
+          CheckpointTests.test_legacy_weights_do_not_enter_jit_loader \
+          CheckpointTests.test_discovers_legacy_files_in_the_output_prefix \
+          CheckpointTests.test_dino_checkpoint_restores_offline_for_grayscale_edge_patches
         python $GITHUB_WORKSPACE/conda/validate_post_link_installation.py
         pvinfo -opencv_ffmpeg_support
         if pvinfo -opencv_opencl_support; then

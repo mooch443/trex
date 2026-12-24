@@ -16,6 +16,18 @@ using namespace default_config;
 
 namespace cmn::settings {
 
+#if COMMONS_NO_PYTHON
+static constexpr auto default_detection_type = detect::ObjectDetectionType::background_subtraction;
+#else
+static constexpr auto default_detection_type = detect::ObjectDetectionType::yolo;
+#endif
+
+static SizeFilters background_size_filter(Float2_t cm_per_pixel) {
+    if(cm_per_pixel <= 0)
+        cm_per_pixel = 1;
+    return SizeFilters({Ranged(10 * SQR(cm_per_pixel), 100000 * SQR(cm_per_pixel))});
+}
+
 std::unordered_set<std::string_view>
 set_defaults_for(detect::ObjectDetectionType_t detect_type,
                  cmn::sprite::Map& output,
@@ -25,7 +37,7 @@ set_defaults_for(detect::ObjectDetectionType_t detect_type,
     std::unordered_set<std::string_view> changed_keys;
 
     if(not detect_type)
-        detect_type = detect::ObjectDetectionType::yolo;
+        detect_type = default_detection_type;
     
     /// set or default the *detect_type*
     output["detect_type"] = detect_type;
@@ -46,24 +58,22 @@ set_defaults_for(detect::ObjectDetectionType_t detect_type,
     };
     
     if(detect_type == track::detect::ObjectDetectionType::background_subtraction) {
-        if(cm_per_pixel <= 0) {
-            cm_per_pixel = 1;
-        }
-        
+        const auto sizes = background_size_filter(cm_per_pixel);
         const sprite::Map values {
             "track_threshold", 15,
             "detect_threshold", 15,
             "track_posture_threshold", 15,
             "track_background_subtraction", true,
             "calculate_posture", true,
-            //"track_size_filter", SizeFilters(),
-            "detect_size_filter", SizeFilters({Ranged(10 * SQR(cm_per_pixel),
-                                                      100000 * SQR(cm_per_pixel))}),
+            "track_size_filter", sizes,
+            "detect_size_filter", sizes,
             //"meta_encoding", meta_encoding_t::rgb8,
             //"track_do_history_split", true,
             "detect_classes", cmn::blob::MaybeObjectClass_t{},
             "individual_image_normalization", individual_image_normalization_t::posture,
+            "individual_image_scale", std::optional<double>{1.0},
             "blob_split_algorithm", blob_split_algorithm_t::threshold,
+            "track_history_split_threshold", Frame_t{},
             "track_max_reassign_time", 0.5f,
             "detect_skeleton", std::optional<blob::Pose::Skeletons>{},
             "detect_format", track::detect::ObjectDetectionFormat::none
@@ -78,14 +88,16 @@ set_defaults_for(detect::ObjectDetectionType_t detect_type,
             "track_posture_threshold", 0,
             "track_background_subtraction", false,
             "detect_size_filter", SizeFilters(),
-            //"track_size_filter", SizeFilters(),
+            "track_size_filter", SizeFilters(),
             "calculate_posture", false,
             //"outline_resample", 1.f,
             //"outline_approximate", uchar(3),
             //"track_do_history_split", true,
             "individual_image_normalization", individual_image_normalization_t::moments,
+            "individual_image_scale", std::optional<double>{},
             //"detect_model", file::Path(detect::yolo::default_model()),
-            //"blob_split_algorithm", blob_split_algorithm_t::none,
+            "blob_split_algorithm", blob_split_algorithm_t::none,
+            "track_history_split_threshold", Frame_t(10),
             "track_max_reassign_time", 1.f,
             "detect_format", track::detect::ObjectDetectionFormat::none,
         };
@@ -99,14 +111,16 @@ set_defaults_for(detect::ObjectDetectionType_t detect_type,
             "track_posture_threshold", 0,
             "track_background_subtraction", false,
             "detect_size_filter", SizeFilters(),
-            //"track_size_filter", SizeFilters(),
+            "track_size_filter", SizeFilters(),
             "calculate_posture", true,
             "outline_resample", 1.f,
             "outline_approximate", uchar(3),
             //"track_do_history_split", true,
             "individual_image_normalization", individual_image_normalization_t::posture,
+            "individual_image_scale", std::optional<double>{},
             "detect_model", file::Path(detect::yolo::default_model()),
-            //"blob_split_algorithm", blob_split_algorithm_t::none,
+            "blob_split_algorithm", blob_split_algorithm_t::none,
+            "track_history_split_threshold", Frame_t(10),
             "track_max_reassign_time", 1.f,
             "detect_format", track::detect::ObjectDetectionFormat::none,
             "detect_skeleton", std::optional<blob::Pose::Skeletons>{
@@ -158,7 +172,7 @@ Configuration reset(const cmn::sprite::Map& extra_map, cmn::sprite::Map& output)
        not detect_type.valid()
        || not detect_type.value<detect::ObjectDetectionType_t>().has_value())
     {
-        combined.values["detect_type"] = detect::ObjectDetectionType_t{ detect::ObjectDetectionType::yolo };
+        combined.values["detect_type"] = detect::ObjectDetectionType_t{ default_detection_type };
     }
     
     set_defaults_for(combined.at("detect_type").value<detect::ObjectDetectionType_t>(),
@@ -539,6 +553,8 @@ void LoadContext::load_settings_from_source() {
                 "cm_per_pixel",
                 "detect_type",
                 "detect_format",
+                "detect_resolution",
+                "detect_requires_exact_input_size",
                 "detect_classes",
                 "detect_keypoint_format"
             };
@@ -784,6 +800,8 @@ void LoadContext::load_settings_file() {
             //combined.map.set_print_by_default(false);
             //Print("// map contains ", map.keys());
             for(auto &key : map.keys()) {
+                if(is_in(key, "detect_size_filter", "track_size_filter"))
+                    exclude_from_default.push_back((std::string)key);
                 if(not set_config_if_different(key, map)) {
                     //Print("// ", key, " was already set to ", no_quotes(map.at(key).get().valueString()));
                 }
@@ -900,6 +918,22 @@ void LoadContext::estimate_meta_variables() {
         } else if(not quiet) {
             if(not source.empty_or_invalid())
                 FormatWarning("Cannot retrieve video info for source ", source);
+        }
+    }
+    
+    if(auto original = combined.values.value_with_default("detect_precomputed_file", file::PathArray{});
+       not original.empty_or_invalid())
+    {
+        if(auto resolved = resolve_precomputed_csv(original, combined, info);
+           resolved)
+        {
+            combined.values["detect_precomputed_file"] = *resolved;
+#ifndef NDEBUG
+            if(not quiet)
+                Print("// Successfully found detect_precomputed_file at ", no_quotes(utils::ShortenText(combined.values["detect_precomputed_file"].value<file::PathArray>().toStr(), 250)));
+#endif
+        } else if(not quiet) {
+            FormatWarning(no_quotes(resolved.error()));
         }
     }
     
@@ -1227,6 +1261,8 @@ void load(LoadContext ctx) {
 
     // Step 8: Apply task-specific defaults based on 'detect_type'.
     ctx.load_task_defaults();
+    const auto task_type = ctx.type;
+    const auto task_scale = infer_cm_per_pixel(&ctx.combined);
 
     // Commit current defaults to GlobalSettings before loading external settings.
     if(ctx.output_map)
@@ -1243,14 +1279,32 @@ void load(LoadContext ctx) {
     // Step 11: Estimate and set metadata (video size, real-world scale, max speed).
     ctx.estimate_meta_variables();
 
-    // Step 12: Ensure a valid 'detect_type'; default to YOLO if still unset.
+    // Step 12: Ensure a valid 'detect_type' when the input supplies no detection method.
     if(not ctx.type.has_value())
     {
         /// we need to have some kind of default.
-        /// use the new technology first:
-        ctx.type = detect::ObjectDetectionType::yolo;
+        ctx.type = default_detection_type;
     }
     ctx.combined.values["detect_type"] = ctx.type;
+
+    // Recording settings and GUI overrides can change the detector or calibration.
+    const bool background = ctx.type == detect::ObjectDetectionType::background_subtraction;
+    if(const auto scale = infer_cm_per_pixel(&ctx.combined);
+       ctx.type != task_type || (background && scale != task_scale))
+    {
+        const auto sizes = background ? background_size_filter(scale) : SizeFilters{};
+        const sprite::Map filters{"detect_size_filter", sizes, "track_size_filter", sizes};
+        for(const auto& key : filters.keys()) {
+            if(not contains(ctx.exclude.toVector(), key)) {
+                if(ctx.output_map)
+                    filters.at(key).get().copy_to(ctx.output_map->current_defaults);
+                else
+                    GlobalSettings::current_defaults(key, filters);
+            }
+            if(not ctx.source_map.has(key) && not contains(ctx.exclude_from_default.toVector(), key))
+                ctx.set_config_if_different(key, filters);
+        }
+    }
 
     // Step 13: For pure detection format (boxes), disable posture estimation.
     /*if(auto detect_format = ctx.combined.map.at("detect_format").value<track::detect::ObjectDetectionFormat_t>();

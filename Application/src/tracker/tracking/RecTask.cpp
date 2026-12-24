@@ -11,6 +11,8 @@
 
 namespace track {
 
+#if !COMMONS_NO_PYTHON
+
 inline static std::atomic<bool> _initialized = false;
 inline static std::atomic_bool _terminate = false;
 static auto& mutex() {
@@ -22,8 +24,6 @@ inline static std::vector<RecTask> _queue;
 inline static std::atomic<double> _average_time_per_task{0.0};
 inline static Timer _time_last_added;
 inline static std::unique_ptr<std::thread> _update_thread;
-
-#if !COMMONS_NO_PYTHON
 
 static RecTaskBackend& rec_task_backend() {
     static RecTaskBackend backend;

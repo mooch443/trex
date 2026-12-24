@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TRex</title>
+    <style>
+        html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; }
+        body {
+            background: black;
+            color: white;
+            display: grid;
+            grid-template-rows: minmax(0, 1fr) auto;
+        }
+        #status { position: absolute; margin: 1em; font-family: sans-serif; }
+        footer {
+            text-align: right;
+            padding: 0.35em 0.75em;
+            font: 0.875rem sans-serif;
+        }
+        footer a { color: #d3dded; margin-left: 1em; }
+        footer:not(:has(a:not([hidden]))) { display: none; }
+    </style>
+</head>
+<body>
+    <div id="status" role="status">Loading TRex…</div>
+    <canvas id="canvas"></canvas>
+    <footer>
+        <a id="python-link" href="../python/index.html" hidden>Python version</a>
+        <a id="source-link" href="@web_source_url@" target="_blank" rel="noopener" @web_source_hidden@>Source code and licenses</a>
+    </footer>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const statusText = document.getElementById('status');
+        function resize() {
+            if (!canvas.clientWidth || !canvas.clientHeight) return;
+            const scale = window.matchMedia('(pointer: coarse)').matches ? devicePixelRatio
+                : Math.max(devicePixelRatio, 2240 / canvas.clientWidth, 2048 / canvas.clientHeight);
+            const width = Math.round(canvas.clientWidth * scale);
+            const height = Math.round(canvas.clientHeight * scale);
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+        }
+        new ResizeObserver(resize).observe(canvas);
+        new MutationObserver(resize).observe(canvas, {attributes: true, attributeFilter: ['width', 'height']});
+        resize();
+        // WebKit can reload a failed tab before its worker stack is inspected.
+        const errorKey = 'trex-last-browser-error';
+        function rememberError(error) {
+            try {
+                sessionStorage.setItem(errorKey, String(error?.stack || error).slice(0, 16384));
+            } catch {}
+        }
+        try {
+            const previousError = sessionStorage.getItem(errorKey);
+            if (previousError) console.error('Previous TRex page error', previousError);
+            sessionStorage.removeItem(errorKey);
+        } catch {}
+        window.addEventListener('error', event => rememberError(event.error || event.message));
+        window.addEventListener('unhandledrejection', event => rememberError(event.reason));
+        const workspace = '@web_workspace@';
+        if (workspace === '/app-standard' && new URLSearchParams(location.search).has('switch-edition')) {
+            document.getElementById('python-link').hidden = false;
+        }
+        const bootstrapSizes = new Map([
+            ['trex.wasm', Number('@web_wasm_bytes@')],
+            ['trex.data', Number('@web_data_bytes@')]
+        ]);
+        const bootstrapProgress = new Map();
+        const browserFetch = window.fetch;
+        async function fetchWithProgress(input, options) {
+            const url = new URL(input instanceof Request ? input.url : input, document.baseURI);
+            const name = url.pathname.split('/').pop();
+            if (!bootstrapSizes.has(name) || url.href !== new URL(name, document.baseURI).href)
+                return browserFetch.call(window, input, options);
+
+            let loaded = 0;
+            let total = bootstrapSizes.get(name);
+            function report(done) {
+                if (window.fetch !== fetchWithProgress) return;
+                const progress = done ? '100%' : total > 0 ? Math.min(99, Math.floor(100 * loaded / total)) + '%'
+                    : (loaded / 1048576).toFixed(1) + ' MiB';
+                if (bootstrapProgress.get(name) === progress) return;
+                bootstrapProgress.set(name, progress);
+                statusText.textContent = [...bootstrapSizes.keys()].every(file => bootstrapProgress.get(file) === '100%')
+                    ? 'Starting TRex…'
+                    : 'Downloading ' + [...bootstrapProgress].map(([file, value]) => file + ' ' + value).join(' · ');
+            }
+            report(false);
+            const response = await browserFetch.call(window, input, options);
+            if (!response.ok || !response.body) return response;
+            if (!total && !response.headers.get('Content-Encoding'))
+                total = Number(response.headers.get('Content-Length'));
+            const body = response.body.pipeThrough(new TransformStream({
+                transform(chunk, controller) {
+                    loaded += chunk.byteLength;
+                    report(false);
+                    controller.enqueue(chunk);
+                },
+                flush() { report(true); }
+            }));
+            return new Response(body, {headers: response.headers, status: response.status, statusText: response.statusText});
+        }
+        var Module = {
+            canvas,
+            trexWorkspace: workspace,
+            onRuntimeInitialized() {
+                window.fetch = browserFetch;
+                statusText.hidden = true;
+            },
+            onAbort(reason) {
+                window.fetch = browserFetch;
+                rememberError(reason);
+                statusText.hidden = false;
+                statusText.textContent = 'TRex stopped. ' + reason;
+            }
+        };
+        if (window.crossOriginIsolated) {
+            window.fetch = fetchWithProgress;
+            const script = document.createElement('script');
+            script.src = 'trex.js';
+            script.onerror = () => Module.onAbort('Could not load ' + script.src);
+            document.head.appendChild(script);
+        } else {
+            statusText.textContent = 'TRex requires cross-origin isolation for WebAssembly threads.';
+        }
+    </script>
+</body>
+</html>

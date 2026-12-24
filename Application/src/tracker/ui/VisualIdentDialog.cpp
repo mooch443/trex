@@ -22,6 +22,7 @@ namespace cmn::gui::vident {
 namespace py = Python;
 using namespace track;
 
+#if !COMMONS_NO_PYTHON
 template<typename T>
 concept AccumulateController = requires (T t) {
     { t.auto_quit((GUITaskQueue_t*)nullptr) };
@@ -488,6 +489,16 @@ void training_data_dialog(GUITaskQueue_t* gui, bool force_load, std::function<vo
         callback();
     });
 }
+
+#else
+void generate_training_data(GUITaskQueue_t*, bool, std::shared_ptr<VIController>) {
+    throw SoftException("Visual identification requires Python.");
+}
+
+void training_data_dialog(GUITaskQueue_t*, bool, std::function<void()>, std::shared_ptr<VIController>) {
+    throw SoftException("Visual identification requires Python.");
+}
+#endif
 
 void VIController::auto_correct(std::shared_ptr<VIController> controller, GUITaskQueue_t* gui, bool force_correct) {
     if(gui && not force_correct) {

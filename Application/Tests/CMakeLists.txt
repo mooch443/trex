@@ -44,10 +44,10 @@ if(APPLE AND CMAKE_GENERATOR STREQUAL "Xcode")
         if(TARGET ${_trex_parser_profile_target})
             get_target_property(_trex_parser_profile_type ${_trex_parser_profile_target} TYPE)
             if(NOT _trex_parser_profile_type STREQUAL "INTERFACE_LIBRARY")
-                target_compile_options(${_trex_parser_profile_target} PRIVATE -g)
+                target_compile_options(${_trex_parser_profile_target} PRIVATE "$<$<NOT:$<CONFIG:Release>>:-g>")
                 set_target_properties(${_trex_parser_profile_target} PROPERTIES
-                    XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS "YES"
-                    XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "dwarf-with-dsym"
+                    XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS "$<IF:$<CONFIG:Release>,NO,YES>"
+                    XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "$<$<NOT:$<CONFIG:Release>>:dwarf-with-dsym>"
                 )
             endif()
         endif()
@@ -243,7 +243,7 @@ set_target_properties(test_trex_modules PROPERTIES
 add_dependencies(test_trex_modules tracker_module_surface_check)
 endif()
 
-# always compile in debug mode
+# Compile Release tests at O1 without debug symbols. Keep other configurations unoptimized with symbols.
 set(TARGETS 
     test_matching 
     test_commandline 
@@ -283,11 +283,11 @@ if(TREX_ENABLE_MODULES AND NOT CMAKE_VERSION VERSION_LESS "3.28.0")
 endif()
 if(WIN32)
         foreach(target ${TARGETS})
-                target_compile_options(${target} PRIVATE /W4 /EHsc /Zi /Od)
+                target_compile_options(${target} PRIVATE /W4 /EHsc "$<IF:$<CONFIG:Release>,/O1,/Zi;/Od>")
         endforeach()
 else()
         foreach(target ${TARGETS})
-                target_compile_options(${target} PRIVATE -Wall -Wextra -pedantic -g -O0)
+                target_compile_options(${target} PRIVATE -Wall -Wextra -pedantic "$<IF:$<CONFIG:Release>,-O1,-g;-O0>")
         endforeach()
 endif()
 
@@ -739,7 +739,7 @@ endforeach()
 
 # Add a custom target to build and run all tests
 add_custom_target(runAllTests
-        COMMAND ${CMAKE_CTEST_COMMAND} -C $<CONFIG> --output-on-failure
+        COMMAND ${CMAKE_CTEST_COMMAND} -C $<CONFIG> "$<IF:$<CONFIG:Release>,--verbose,--output-on-failure>"
         DEPENDS ${TARGETS}
 )
 add_dependencies(runAllTests ${TEST_RUNTIME_TARGETS})
