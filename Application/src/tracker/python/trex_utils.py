@@ -125,7 +125,12 @@ def load_checkpoint_from_file(file_path: str, device: str):
 
     if is_script:
         files = {"metadata": ""}
-        cp = torch.jit.load(file_path, map_location=device, _extra_files=files)
+        # Torch 2.16 retains the archive reader without exposing torch.jit.load.
+        try:
+            from torch.jit import load as load_jit
+        except ImportError:
+            from torch.jit._serialization import load as load_jit
+        cp = load_jit(file_path, map_location=device, _extra_files=files)
 
         metadata = None
         try:

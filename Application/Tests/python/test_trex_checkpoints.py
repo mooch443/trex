@@ -15,7 +15,14 @@ from unittest import mock
 import numpy as np
 import torch
 
+try:
+    from torch.jit import save as save_jit, trace
+except ImportError:
+    from torch.jit._serialization import save as save_jit
+    from torch.jit._trace import trace
 
+
+jit_loader = torch.jit if hasattr(torch.jit, "load") else torch.jit._serialization
 RUNTIME_DIR = Path(__file__).resolve().parents[2] / "src" / "tracker" / "python"
 sys.path.insert(0, str(RUNTIME_DIR))
 
@@ -266,17 +273,17 @@ class CheckpointTests(unittest.TestCase):
                     "model": None, "state_dict": state, "metadata": self.metadata}
                 torch.save(checkpoint, path,
                            _use_new_zipfile_serialization=not old_serialization)
-                with mock.patch.object(torch.jit, "load", side_effect=AssertionError("Unexpected JIT load")):
+                with mock.patch.object(jit_loader, "load", side_effect=AssertionError("Unexpected JIT load")):
                     self.recognition.load_weights(path)
                 self.assert_weights_equal(self.recognition.model.state_dict(), state)
 
     def test_legacy_torchscript_metadata_and_predictions(self):
         self.model.eval()
         path = self.base + "_model.pth"
-        scripted = torch.jit.trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
+        scripted = trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
         metadata = self.metadata.copy()
         del metadata["model_type"]
-        torch.jit.save(scripted, path, _extra_files={"metadata": json.dumps(metadata)})
+        save_jit(scripted, path, _extra_files={"metadata": json.dumps(metadata)})
         checkpoint = self.utils.load_checkpoint_from_file(path, "cpu")
         self.assertEqual(checkpoint["metadata"], metadata)
         inputs = torch.rand(3, 16, 24, 1)
@@ -322,7 +329,7 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual([module.training for module in self.model.modules()], modes)
         self.assert_weights_equal(self.model.state_dict(), state)
 
-        with mock.patch.object(torch.jit, "load", side_effect=AssertionError("Unexpected JIT load")):
+        with mock.patch.object(jit_loader, "load", side_effect=AssertionError("Unexpected JIT load")):
             checkpoint = self.utils.load_checkpoint_from_file(path, "cpu")
         self.assertEqual(checkpoint["metadata"], self.metadata)
         self.assert_weights_equal(checkpoint["state_dict"], state)
@@ -371,8 +378,8 @@ class CheckpointTests(unittest.TestCase):
         weights = legacy_dir / "shoal_weights.pth"
         self.model.eval()
         self.utils.save_pytorch_model_as_export(self.model, export, self.metadata)
-        scripted = torch.jit.trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
-        torch.jit.save(scripted, graph, _extra_files={"metadata": json.dumps(self.metadata)})
+        scripted = trace(self.model, torch.zeros(2, 16, 24, 1), check_trace=False)
+        save_jit(scripted, graph, _extra_files={"metadata": json.dumps(self.metadata)})
         torch.save({"state_dict": self.model.state_dict(), "metadata": self.metadata}, dictionary)
         torch.save(self.model.state_dict(), weights, _use_new_zipfile_serialization=False)
         crops = torch.rand(3, 16, 24, 1)
@@ -524,10 +531,10 @@ class CheckpointTests(unittest.TestCase):
         for partial_write in (False, True):
             with self.subTest(partial_write=partial_write):
                 self.recognition.save_model_files(self.model, self.base, 0.75, suffix="_progress", epoch=4)
-                scripted = torch.jit.trace(copy.deepcopy(self.model).eval(),
-                                           torch.zeros(2, 16, 24, 1), check_trace=False)
-                torch.jit.save(scripted, base + "_model.pth",
-                               _extra_files={"metadata": json.dumps(self.metadata)})
+                scripted = trace(copy.deepcopy(self.model).eval(),
+                                 torch.zeros(2, 16, 24, 1), check_trace=False)
+                save_jit(scripted, base + "_model.pth",
+                         _extra_files={"metadata": json.dumps(self.metadata)})
                 with torch.no_grad():
                     self.model.model.fc2.bias.add_(1)
 
