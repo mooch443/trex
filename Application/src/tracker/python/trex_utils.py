@@ -86,6 +86,58 @@ class ExportedModel(nn.Module):
         return self
 
 
+def _load_legacy_weights(file_path, device):
+    # Torch 2.16 rejects non-ZIP files in torch.load(weights_only=True).
+    # TRex's old state dictionaries use a restricted pickle followed by
+    # length-prefixed raw storages. Never retry with unrestricted pickle.
+    from torch.serialization import MAGIC_NUMBER, PROTOCOL_VERSION, _weights_only_unpickler
+
+    with open(file_path, "rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        read = _weights_only_unpickler.load
+        if read(stream) != MAGIC_NUMBER or read(stream) != PROTOCOL_VERSION:
+            raise pickle.UnpicklingError("Invalid legacy Torch checkpoint header")
+        if not read(stream)["little_endian"]:
+            raise pickle.UnpicklingError("Unsupported big-endian legacy checkpoint")
+
+        buffers = {}
+        remaining = size - stream.tell()
+
+        def storage(identifier):
+            nonlocal remaining
+            kind, storage_type, key, location, count, view = identifier
+            if kind != "storage" or view is not None or type(count) is not int or count < 0:
+                raise pickle.UnpicklingError("Invalid legacy storage descriptor")
+            dtype = storage_type.dtype
+            if key not in buffers:
+                remaining -= count * dtype.itemsize + 8
+                if remaining < 0:
+                    raise pickle.UnpicklingError("Legacy storage exceeds checkpoint size")
+                buffers[key] = torch.zeros(count, dtype=dtype, device="cpu")
+            tensor = buffers[key]
+            if tensor.dtype != dtype or tensor.numel() != count:
+                raise pickle.UnpicklingError("Inconsistent legacy storage descriptor")
+            return tensor._typed_storage()
+
+        reader = _weights_only_unpickler.Unpickler(stream, encoding="utf-8")
+        reader.persistent_load = storage
+        checkpoint = reader.load()
+        keys = read(stream)
+        if sorted(buffers) != keys:
+            raise pickle.UnpicklingError("Invalid legacy storage index")
+        for key in keys:
+            tensor = buffers[key]
+            if stream.read(8) != tensor.numel().to_bytes(8, "little"):
+                raise pickle.UnpicklingError("Incorrect legacy storage length")
+            if stream.readinto(tensor.view(torch.uint8).numpy()) != tensor.nbytes:
+                raise pickle.UnpicklingError("Truncated legacy storage")
+
+    state = checkpoint.get("state_dict", checkpoint)
+    for key, tensor in state.items():
+        state[key] = tensor.to(device)
+    return checkpoint
+
+
 def load_checkpoint_from_file(file_path: str, device: str):
     """
     Loads a checkpoint from the specified file path.
@@ -118,7 +170,8 @@ def load_checkpoint_from_file(file_path: str, device: str):
 
     # TorchScript archives contain constants.pkl; weights-only archives do not.
     is_script = False
-    if zipfile.is_zipfile(file_path):
+    is_zip = zipfile.is_zipfile(file_path)
+    if is_zip:
         with zipfile.ZipFile(file_path) as archive:
             is_script = any(name == "constants.pkl" or name.endswith("/constants.pkl")
                             for name in archive.namelist())
@@ -151,6 +204,8 @@ def load_checkpoint_from_file(file_path: str, device: str):
         try:
             cp = torch.load(file_path, map_location=device, weights_only=True)
         except pickle.UnpicklingError:
+            if not is_zip:
+                return _load_legacy_weights(file_path, device)
             # Legacy dictionaries containing Python model objects need their classes.
             from torchvision import transforms
             from visual_identification_network_torch import (
