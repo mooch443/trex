@@ -78,6 +78,11 @@ else()
 endif()
 
 # ==============================================================================
+# The staging sources also own the C++ detection registry and pipelines.
+if(COMMONS_NO_PYTHON)
+    return()
+endif()
+
 # trex_python: pybind11-heavy implementation (GPURecognition + backends)
 # ==============================================================================
 
@@ -136,6 +141,20 @@ if(NOT pybind11_external)
 else()
     message(STATUS "not internal pybind11")
     target_link_libraries(trex_python PUBLIC ${PYTHON_LIBRARIES})
+endif()
+
+if(EMSCRIPTEN)
+    target_compile_definitions(trex_python PRIVATE TREX_WEB_RUNTIME_SDK)
+    target_include_directories(trex_python PRIVATE "${TREX_WEB_PYTHON_SDK}/include")
+    if(EMSCRIPTEN_STATIC_SITE_PACKAGES)
+        # Keep the host's pybind11 symbols separate from those in libtorch_python.
+        target_compile_definitions(trex_python PRIVATE pybind11=trex_pybind11)
+        foreach(slot clear getbuffer meta_call meta_dealloc meta_getattro meta_setattro
+                     object_dealloc object_init object_new releasebuffer static_get static_set traverse)
+            target_compile_definitions(trex_python PRIVATE "pybind11_${slot}=trex_pybind11_${slot}")
+        endforeach()
+    endif()
+    return()
 endif()
 
 # On Unix, staging should also link the heavy implementation so RPATH resolution works

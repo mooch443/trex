@@ -101,7 +101,16 @@ try:
             "Update the NVIDIA driver or install a PyTorch build compatible with the installed driver."
         )
 
-    if cuda_available:
+    webgpu = getattr(torch, 'webgpu', None) if sys.platform == 'emscripten' else None
+    if webgpu is not None:
+        if webgpu.is_available():
+            adapter = webgpu.get_device_name()
+            TRex.log(f"PyTorch WebGPU device 0: {adapter}")
+            set_version(sys.version, True, adapter)
+        else:
+            TRex.log('WebGPU unavailable. Automatic device selection will use the CPU.')
+
+    elif cuda_available:
         num_gpus = torch.cuda.device_count()
         for i in range(num_gpus):
             TRex.log(f"PyTorch CUDA Device {i}: {torch.cuda.get_device_name(i)}")

@@ -576,7 +576,11 @@ void ConvertScene::activate()  {
     }
     
     _data->output_size = _data->_segmenter->output_size();
-    buffers::TileBuffers::get().set_image_size(detect::get_model_image_size());
+    const auto detector_size = detect::get_model_image_size(segmenter().overlayed_video()->model_config());
+    buffers::TileBuffers::get().set_image_size(compute_tiling_dimensions(
+        _data->output_size, detector_size,
+        READ_SETTING(detect_tile_target_width, uint16_t),
+        READ_SETTING(detect_tile_image, uchar)).second);
     
     window()->set_title(settings::window_title());
     _data->bar.set_progress(0);

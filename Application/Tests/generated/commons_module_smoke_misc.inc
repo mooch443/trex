@@ -199,6 +199,12 @@ namespace commons_module_smoke::commons_misc::cmn {
 using ::cmn::TaskQueue;
 }
 
+// misc/AsyncDownloads.h
+namespace commons_module_smoke::commons_misc::AsyncDownloads {
+using ::AsyncDownloads::Download;
+using ::AsyncDownloads::downloads;
+}
+
 // misc/ThreadPool.h
 namespace commons_module_smoke::commons_misc::cmn {
 using ::cmn::GenericThreadPool;

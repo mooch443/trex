@@ -20,7 +20,8 @@ public:
     bool on_global_event(Event) override;
     
 private:
-    void update_recent_items();
+    void update_recent_items(bool clear = false);
+    void update_recent_list();
     void update_search_filters();
 };
 }

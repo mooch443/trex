@@ -39,6 +39,12 @@ def main():
                 print(f"PASS: CPU batched matmul {dtype}", flush=True)
     torch.set_num_threads(1)
 
+    try:
+        from torch.jit import load, save, trace
+    except ImportError:
+        from torch.jit._serialization import load, save
+        from torch.jit._trace import trace
+
     if args.create:
         args.create.mkdir(parents=True, exist_ok=True)
         model = torch.nn.Linear(1, 1).eval()
@@ -48,17 +54,20 @@ def main():
         metadata = {"probe": "torch-checkpoint"}
         torch.save({"state_dict": model.state_dict(), "metadata": metadata},
                    args.create / "weights_dict.pth")
-        traced = torch.jit.trace(model, torch.tensor([[3.0]]), check_trace=False)
-        torch.jit.save(traced, str(args.create / "weights_model.pth"),
-                       _extra_files={"metadata": json.dumps(metadata)})
-        print("PASS: created dictionary and TorchScript checkpoints.", flush=True)
+        inputs = torch.tensor([[3.0]])
+        torch.export.save(torch.export.export(model, (inputs,)), args.create / "weights_model.pt2",
+                          extra_files={"metadata": json.dumps(metadata)})
+        traced = trace(model, inputs, check_trace=False)
+        save(traced, str(args.create / "weights_model.pth"),
+             _extra_files={"metadata": json.dumps(metadata)})
+        print("PASS: created dictionary, exported and TorchScript checkpoints.", flush=True)
         return
 
     if args.load:
         dictionary = args.load / "weights_dict.pth"
         print(f"Trying dictionary as TorchScript: {dictionary}", flush=True)
         try:
-            torch.jit.load(str(dictionary), map_location="cpu")
+            load(str(dictionary), map_location="cpu")
         except RuntimeError:
             print("Expected JIT rejection; loading with torch.load...", flush=True)
         else:
@@ -67,10 +76,16 @@ def main():
         assert checkpoint["metadata"] == {"probe": "torch-checkpoint"}
         torch.testing.assert_close(checkpoint["state_dict"]["weight"], torch.tensor([[2.0]]))
 
+        extra = {"metadata": ""}
+        program = torch.export.load(args.load / "weights_model.pt2", extra_files=extra)
+        assert json.loads(extra["metadata"]) == {"probe": "torch-checkpoint"}
+        with torch.no_grad():
+            torch.testing.assert_close(program.module()(torch.tensor([[3.0]])), torch.tensor([[7.0]]))
+
     path = args.load_jit if args.load_jit else args.load / "weights_model.pth"
     print(f"Loading TorchScript: {path}", flush=True)
     extra = {"metadata": ""}
-    loaded = torch.jit.load(str(path), map_location="cpu", _extra_files=extra)
+    loaded = load(str(path), map_location="cpu", _extra_files=extra)
     if args.load:
         assert json.loads(extra["metadata"]) == {"probe": "torch-checkpoint"}
         with torch.no_grad():

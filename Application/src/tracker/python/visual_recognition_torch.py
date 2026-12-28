@@ -17,6 +17,7 @@ import gc
 import torch
 import json
 import os
+import sys
 import tempfile
 import threading
 import traceback
@@ -1060,14 +1061,8 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
     CrossEntropy over logits; periodically evaluates on `val_loader`; reports
     progress via `callback` and respects its early-stopping signal.
     """
-    import torchmetrics
-
     global get_abort_training
     num_classes = len(settings["classes"])
-
-    # Initialize metric placeholders (precision/recall currently disabled)
-    precision = torchmetrics.Precision(task='multiclass', num_classes=num_classes, average='macro').to(device)
-    recall = torchmetrics.Recall(task='multiclass', num_classes=num_classes, average='macro').to(device)
 
     best_val_acc = 0.0
     # No softmax for training metrics; argmax on logits is identical.
@@ -1114,8 +1109,11 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
         #import torch.autograd.profiler as profiler
 
         #with profiler.profile(with_stack=True, profile_memory=True) as prof:
-        # Wrap DataLoader with ThreadedLoader to prefetch in background
-        it_loader = ThreadedLoader(train_loader, max_prefetch=int(os.environ.get("TREX_PREFETCH", "2")))
+        if sys.platform == "emscripten":
+            # Keep batch preparation on the Python worker that already has Torch loaded.
+            it_loader = train_loader
+        else:
+            it_loader = ThreadedLoader(train_loader, max_prefetch=int(os.environ.get("TREX_PREFETCH", "2")))
         
         for batch, (inputs, targets) in TRex.tqdm(enumerate(it_loader), total=len(it_loader)):
             #inputs = transform(inputs.permute(0, 3, 1, 2) / 255).permute(0, 2, 3, 1) * 255
@@ -1233,10 +1231,6 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
                     total += static_targets.size(0)
                     correct += predicted.eq(static_targets).sum().item()
 
-                    # Update precision and recall
-                    #precision.update(predicted, static_targets.argmax(dim=1))
-                    #recall.update(predicted, static_targets.argmax(dim=1))
-
                     del outputs
                     del loss
                     del predicted
@@ -1249,8 +1243,8 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
             val_acc = correct / total
             
             # Precision/recall placeholders (computation disabled)
-            val_precision = 0#precision.compute().item()
-            val_recall = 0#recall.compute().item()
+            val_precision = 0
+            val_recall = 0
 
             # Save best model
             if val_acc > best_val_acc:
@@ -1296,9 +1290,6 @@ def train(model, train_loader, val_loader, criterion, optimizer : torch.optim.Ad
         
         #gc.collect()
     
-    del precision
-    del recall
-
     #tracemalloc.stop()
 
     clear_caches()
@@ -1387,10 +1378,10 @@ def start_learning(training_settings=None):
     X_test = X_val
     Y_test = trex_utils.asarray(Y_val, dtype=int)
 
-    # Keep integer class indices for training; build one-hot only for validation callback
+    # Keep integer labels for training. Validation uses a column for every model class.
     TRex.log(f"Y_test: {Y_test.shape}")
     onehot_encoder = OneHotEncoder(sparse_output=False)
-    Y_test_one_hot = onehot_encoder.fit_transform(Y_test.reshape(-1, 1).astype(np.float32))
+    Y_test_one_hot = onehot_encoder.fit(classes).transform(Y_test)
 
     def _len_images(arr):
         return len(arr) if not isinstance(arr, np.ndarray) else arr.shape[0]

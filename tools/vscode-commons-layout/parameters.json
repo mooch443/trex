@@ -80,6 +80,8 @@
   "detect_precomputed_file",
   "detect_requires_exact_input_size",
   "detect_resolution",
+  "detect_rfdetr_force_fp32",
+  "detect_rfdetr_resize_mode",
   "detect_sam3_model",
   "detect_sam3_prompt",
   "detect_size_filter",

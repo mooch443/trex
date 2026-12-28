@@ -168,7 +168,7 @@ STATEMENT_SKIP_KEYWORDS = {
 
 NO_SMOKE_KINDS = {"concept"}
 TYPE_LIKE_KINDS = {"class", "struct", "class_template"}
-ALLOWED_NAMESPACE_ROOTS = {"cmn", "pv", "EnumMeta"}
+ALLOWED_NAMESPACE_ROOTS = {"cmn", "pv", "EnumMeta", "AsyncDownloads"}
 IGNORED_SYMBOL_NAMES = {
     "ALIAS_NAME",
     "ALIAS_NAMETag",
@@ -200,6 +200,7 @@ MANUAL_SYMBOL_EXCLUSIONS = {
     ("gui/DrawSFBase.h", "cmn::gui::SpriteWithTexture"): "sfml_build_gated",
     ("gui/DrawSFBase.h", "cmn::gui::SpriteWithRenderTexture"): "sfml_build_gated",
     ("gui/DrawSFBase.h", "cmn::gui::SFBase"): "sfml_build_gated",
+    ("gui/Event.h", "cmn::gui::detail::uses_command_modifier"): "platform_build_gated",
     ("gui/HttpClient.h", "cmn::gui::HttpClient"): "http_build_gated",
     ("gui/LabeledField.h", "cmn::gui::has_set"): "wrong_namespace_parser_artifact",
     ("gui/dyn/Context.h", "cmn::gui::dyn::COMMONS_EXPORT"): "export_macro_parser_artifact",
@@ -647,7 +648,7 @@ def parse_regular_symbols(header: str, module: str, text: str) -> tuple[list[Sym
             namespace_alias = False
             while j < len(tokens):
                 nxt = tokens[j]
-                if nxt == "{":
+                if nxt in {"{", ";"}:
                     break
                 if nxt == "=":
                     namespace_alias = True

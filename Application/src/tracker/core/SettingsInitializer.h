@@ -57,6 +57,7 @@ struct LoadContext {
         "detect_model",
         "region_model",
         "detect_resolution",
+        "detect_requires_exact_input_size",
         "region_resolution"
     };
 

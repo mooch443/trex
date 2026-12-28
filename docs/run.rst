@@ -31,6 +31,25 @@ Most parameters (except system-variables) can be adjusted after loading a video.
 
 	There is the possibility of starting it directly using a desktop short-cut (or double-clicking the executable itself), but this requires either a manual compile or changes to your environment variables (see :ref:`run-by-clicking`) which are not officially supported at the moment. 
 
+RF-DETR checkpoints
+-------------------
+
+Use the ``yolo`` detection pipeline for RF-DETR detection, instance segmentation and pose checkpoints. For example, to convert a video with a local checkpoint::
+
+    trex -task convert -i example.mp4 -detect_type yolo -m animals.pth
+
+The default ``detect_rfdetr_resize_mode`` is ``automatic``. TRex reads the checkpoint's ``resize_mode`` and uses ``native`` when it is absent. To override it, add one of these options when loading the model.
+
+* ``-detect_rfdetr_resize_mode native`` stretches the frame to the checkpoint's square input.
+* ``-detect_rfdetr_resize_mode letterbox`` preserves the aspect ratio and pads to a square.
+* ``-detect_rfdetr_resize_mode rectangular`` fits the longest edge to the checkpoint resolution and pads the shorter edge to a multiple of the model's block size.
+
+RF-DETR letterbox and rectangular modes pad full frames with RGB (124, 116, 104), matching dataset-fixer. Native mode stretches the frame without padding. Tiling still uses square tiles. If you set ``detect_tile_target_width``, use the checkpoint's input edge in pixels.
+
+Native and letterboxed predictions default to FP16 on CUDA and Metal. Metal uses the uncompiled predictor even when ``detect_try_optimize_model`` is enabled. To force full precision in any resize mode, add ``-detect_rfdetr_force_fp32 true`` when loading the model.
+
+For rectangular inputs, RF-DETR 1.14 uses uncompiled predictors on CUDA and on Metal devices that support FP16 autocast. TRex loads a predictor for each padded height and width and keeps the two most recently used shapes. The first frame at a new shape can take longer. CPU, Metal with forced FP32, and older RF-DETR versions use dynamic rectangular inference.
+
 .. _command-line-paths:
 
 Input and output paths

@@ -66,31 +66,6 @@ struct RangedLabel {
     }
 };
 
-#if COMMONS_NO_PYTHON
-struct DataStore {
-    static void write(cmn::DataFormat&, int version); // read from file
-    static void read(cmn::DataFormat&, int version); // load from file
-    static bool wants_to_read(cmn::DataFormat&, int version); // see if the file contains recognition data
-
-    static std::mutex& mutex() {
-        static std::mutex _mutex;
-        return _mutex;
-    }
-    static std::shared_mutex& cache_mutex() {
-        static std::shared_mutex _mutex;
-        return _mutex;
-    }
-    static std::shared_mutex& range_mutex() {
-        static std::shared_mutex _mutex;
-        return _mutex;
-    }
-    static std::shared_mutex& frame_mutex() {
-        static std::shared_mutex _mutex;
-        return _mutex;
-    }
-};
-
-#else
 
 struct Sample {
     using Ptr = std::shared_ptr<Sample>;
@@ -240,7 +215,7 @@ struct DataStore {
     static Frame_t tracker_start_frame();
 };
 
-#endif
+
 
 
 struct BlobLabel {

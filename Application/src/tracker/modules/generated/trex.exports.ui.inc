@@ -229,8 +229,12 @@ using ::cmn::terminal::open_terminal;
 
 export namespace track {
 // ui/Accumulation.h
+using ::track::Accumulation;
 using ::track::AccumulationLock;
+using ::track::CallbackType;
 using ::track::Tracker;
+using ::track::hash_map;
+using ::track::hash_set;
 // ui/ConfirmedCrossings.h
 using ::track::ConfirmedCrossings;
 using ::track::DecisionStatus;
@@ -241,6 +245,8 @@ using ::track::Segmenter;
 using ::track::DetectionPreview;
 // ui/DrawFish.h
 using ::track::Individual;
+// ui/DrawUniqueness.h
+using ::track::UniquenessProvider;
 // ui/Export.h
 using ::track::export_data;
 using ::track::temporary_save;

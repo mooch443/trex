@@ -505,7 +505,7 @@ TEST(PrecomputeTest, LoadTable)
     file::Path csv_path{std::string(TREX_TEST_FOLDER)+"/sample_detections.csv"};
 
     // Build or open the binary cache.
-    track::PrecomputedDetectionCache cache(csv_path);
+    track::PrecomputedDetectionCache cache(file::PathArray::from_file(csv_path));
 
     // Access a frame that does not exist
     auto opt = cache.get_frame_data(100_f);

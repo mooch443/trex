@@ -1,5 +1,6 @@
 #include "DetectionTypes.h"
 
+#include <core/GPURecognitionTypes.h>
 #include <core/SoftException.h>
 #include <file/DataLocation.h>
 #include <misc/GlobalSettings.h>
@@ -384,7 +385,29 @@ ObjectDetectionFormat_t detection_format() {
     return READ_SETTING(detect_format, ObjectDetectionFormat_t);
 }
 
-Size2 get_model_image_size() {
+Size2 DetectResolution::padded_size(Size2 source, uint16_t step) const {
+    // RF-DETR fits the longest edge, then pads each dimension to a model block.
+    if(source.empty() || not step)
+        return Size2(width, height);
+
+    const double scale = double(width) / std::max(source.width, source.height);
+    return source.map([=](auto length) {
+        const int pixels = std::max(1, int(std::round(length * scale)));
+        return (pixels + step - 1) / step * step;
+    });
+}
+
+Size2 get_model_image_size(const ModelConfig* model, Size2 source_size) {
+    if(model && model->resize_step) {
+        if(source_size.empty()) {
+            // Match AbstractBaseVideoSource's integer resize and crop before the first frame.
+            const cv::Size scaled = READ_SETTING(meta_video_size, Size2) * READ_SETTING(meta_video_scale, float);
+            const cv::Rect crop = READ_SETTING_WITH_DEFAULT(crop_offsets, CropOffsets{}).toPixels(Size2(scaled));
+            source_size = Size2(crop.size());
+        }
+        return model->trained_resolution.padded_size(source_size, model->resize_step);
+    }
+
     const auto crop_offsets = READ_SETTING_WITH_DEFAULT(crop_offsets, CropOffsets{});
     const auto detect_resolution = READ_SETTING(detect_resolution, track::detect::DetectResolution);
     const auto meta_video_size = crop_offsets.toPixels(READ_SETTING(meta_video_size, Size2)).size();

@@ -22,7 +22,7 @@ public:
     }
 
     static void append_tracklet(Individual& individual, std::initializer_list<Frame_t> frames) {
-        assert(frames.size() > 0);
+        ASSERT_GT(frames.size(), 0u);
 
         auto& basic_stuff = individual.*&IndividualLookupTestDouble::_basic_stuff;
         auto& tracklets = individual.*&IndividualLookupTestDouble::_tracklets;

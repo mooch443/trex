@@ -1364,8 +1364,8 @@ std::optional<std::vector<Range<Frame_t>>> GUICache::update_slow_tracker_stuff()
 
                 auto tracklet = fish->_tracklet_for(frameIndex);
                 if (!GUI_SETTINGS(gui_show_inactive_individuals)
-                    && (!tracklet || (tracklet->end() != _tracker->frames().end_frame()
-                        && tracklet->length().get() < sign_cast<uint32_t>(GUI_SETTINGS(output_min_frames)))))
+                    && (!tracklet /*|| (tracklet->end() != _tracker->frames().end_frame()
+                        && tracklet->length().get() < sign_cast<uint32_t>(GUI_SETTINGS(output_min_frames)))*/))
                 {
                     continue;
                 }

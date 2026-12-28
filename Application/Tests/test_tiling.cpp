@@ -1389,8 +1389,19 @@ TEST(DetectorImageSizeTest, ExactInputMetadataDoesNotChangeYoloDefault) {
     EXPECT_FALSE(BOOL_SETTING(detect_requires_exact_input_size));
     EXPECT_EQ(track::detect::get_model_image_size(), Size2(640, 360));
 
+    SETTING(meta_video_size) = Size2(720, 1280);
+    SETTING(detect_tile_image) = uchar(2);
+    EXPECT_EQ(track::detect::get_model_image_size(), Size2(640, 1138));
+
     SETTING(detect_requires_exact_input_size) = true;
     EXPECT_EQ(track::detect::get_model_image_size(), Size2(640, 640));
+}
+
+TEST(DetectorImageSizeTest, RectangularInputsPadTheShortEdgeToModelBlocks) {
+    const track::detect::DetectResolution resolution{288, 288};
+    EXPECT_EQ(resolution.padded_size(Size2(320, 180), 32), Size2(288, 192));
+    EXPECT_EQ(resolution.padded_size(Size2(180, 320), 32), Size2(192, 288));
+    EXPECT_EQ(resolution.padded_size(Size2(180, 320), 288), Size2(288, 288));
 }
 
 TEST(OverlayedVideoTiling, TargetWidthGeneratesExpectedTiles) {
@@ -1464,6 +1475,47 @@ TEST(ImageResizeTest, LetterboxRectangularInputCentersPaddingAndReportsGeometry)
         (model_point.y + geometry.offset.y) * geometry.scale.y);
     EXPECT_FLOAT_EQ(source_point.x, 3.f);
     EXPECT_FLOAT_EQ(source_point.y, 1.f);
+}
+
+TEST(ImageResizeTest, RectangularCanvasLeavesOddPaddingOnTheBottom) {
+    const track::detect::DetectResolution resolution{288, 288};
+    cv::Mat source(181, 320, CV_8UC3, cv::Scalar(7, 9, 11));
+    useMat_t dst;
+    const auto size = resolution.padded_size(Size2(source), 32);
+    const auto geometry = resize_image_into(source, size, dst, ImageResizeMode::fit_long_edge,
+                                            resolution.padding_color(32));
+
+    EXPECT_EQ(size, Size2(288, 192));
+    EXPECT_EQ(geometry.content_size, Size2(288, 163));
+    EXPECT_EQ(geometry.offset, Vec2(0, -14));
+    EXPECT_EQ(dst.at<cv::Vec3b>(176, 0), cv::Vec3b(7, 9, 11));
+    EXPECT_EQ(dst.at<cv::Vec3b>(177, 0), cv::Vec3b(124, 116, 104));
+}
+
+TEST(ImageResizeTest, RectangularCanvasKeepsLongEdgeWhenShortEdgeRoundsDown) {
+    const track::detect::DetectResolution resolution{576, 576};
+    cv::Mat source(1068, 1920, CV_8UC3, cv::Scalar(7, 9, 11));
+    useMat_t dst;
+    const auto size = resolution.padded_size(Size2(source), 32);
+    const auto geometry = resize_image_into(source, size, dst, ImageResizeMode::fit_long_edge,
+                                            resolution.padding_color(32));
+
+    EXPECT_EQ(size, Size2(576, 320));
+    EXPECT_EQ(geometry.content_size, size);
+    EXPECT_EQ(dst.at<cv::Vec3b>(0, 575), cv::Vec3b(7, 9, 11));
+}
+
+TEST(ImageResizeTest, SquareLetterboxUsesDetectorPaddingColor) {
+    const track::detect::DetectResolution resolution{8, 8};
+    cv::Mat source(4, 8, CV_8UC3, cv::Scalar(7, 9, 11));
+    useMat_t dst;
+    resize_image_into(source, Size2(8, 8), dst, ImageResizeMode::letterbox,
+                      resolution.padding_color(resolution.width));
+    EXPECT_EQ(dst.at<cv::Vec3b>(0, 0), cv::Vec3b(124, 116, 104));
+
+    resize_image_into(source, Size2(8, 8), dst, ImageResizeMode::letterbox,
+                      resolution.padding_color(0));
+    EXPECT_EQ(dst.at<cv::Vec3b>(0, 0), cv::Vec3b(114, 114, 114));
 }
 
 TEST(ImageResizeTest, LetterboxReusesDestinationAllocationForMatchingTargetSize) {

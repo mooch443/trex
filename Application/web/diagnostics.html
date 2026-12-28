@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TRex diagnostics</title>
+    <style>
+        html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; }
+        body {
+            background: black;
+            color: white;
+            display: grid;
+            grid-template-rows: minmax(0, 1fr) auto;
+        }
+        #status { position: absolute; top: 3rem; margin: 1em; font-family: sans-serif; }
+        nav { position: fixed; top: 0; left: 0; right: 0; z-index: 2; display: flex; background: #101923; }
+        nav a { flex: 1 0 auto; padding: .8rem 0; text-align: center; color: white; font: 14px sans-serif; }
+        nav a[aria-current] { background: #176556; font-weight: bold; text-decoration: none; }
+        nav button { background: #334861; color: white; border: 0; padding: 0 .7rem; font: bold 14px sans-serif; }
+        #finish { background: #f4cb70; color: #172432; }
+        @media (max-width: 480px) {
+            nav a, nav button { font-size: clamp(10px, 2.8vw, 13px); }
+            nav button { padding: 0 .5em; }
+        }
+        #report {
+            position: fixed; inset: 3.25rem 5% 5%; z-index: 1; overflow: auto;
+            padding: 1em; background: #19212c; font: 1rem sans-serif;
+        }
+        #details { font: 10px/1.35 monospace; -webkit-text-size-adjust: 100%; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+        #report button { padding: .6em 1em; font: inherit; }
+        footer {
+            text-align: right;
+            padding: 0.35em 0.75em;
+            font: 0.875rem sans-serif;
+        }
+        footer a { color: #d3dded; margin-left: 1em; }
+        footer:not(:has(a:not([hidden]))) { display: none; }
+    </style>
+</head>
+<body>
+    <nav aria-label="Startup tests">
+        <a id="case-A" href="?test=A">A · 0 s · off</a>
+        <a id="case-B" href="?test=B">B · 10 s · on</a>
+        <a id="case-control" href="?test=control">Control · 10 s · off</a>
+        <button id="copy-all" type="button" aria-live="polite">Copy all</button>
+        <button id="finish" type="button" hidden>Stop &amp; show log</button>
+    </nav>
+    <div id="status" role="status">Loading TRex…</div>
+    <div id="counter" style="position:fixed;bottom:2rem;left:0;pointer-events:none;white-space:pre;background:#000c;font:11px monospace;padding:4px"></div>
+    <canvas id="canvas"></canvas>
+    <section id="report" role="alert" hidden>
+        <h2 id="heading"></h2>
+        <button id="copy-report" type="button" aria-live="polite">Copy all</button>
+        <button id="retry">Restart TRex</button>
+        <button id="dismiss">Dismiss</button>
+        <pre id="details"></pre>
+    </section>
+    <footer>
+        <a id="python-link" href="../python/index.html" hidden>Python version</a>
+        <a id="source-link" href="@web_source_url@" target="_blank" rel="noopener" @web_source_hidden@>Source code and licenses</a>
+    </footer>
+    <script>
+        const canvas = document.getElementById('canvas');
+        const statusText = document.getElementById('status');
+        function resize() {
+            if (!canvas.clientWidth || !canvas.clientHeight) return;
+            const scale = window.matchMedia('(pointer: coarse)').matches ? devicePixelRatio
+                : Math.max(devicePixelRatio, 2240 / canvas.clientWidth, 2048 / canvas.clientHeight);
+            const width = Math.round(canvas.clientWidth * scale);
+            const height = Math.round(canvas.clientHeight * scale);
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+        }
+        const workspace = '@web_workspace@';
+        const report = document.getElementById('report');
+        const retry = document.getElementById('retry');
+        const dismiss = document.getElementById('dismiss');
+        const finish = document.getElementById('finish');
+        let ended = false;
+        const runningLabel = 'Run in progress\n';
+        const selected = new URLSearchParams(location.search).get('test');
+        const scenario = selected === 'A' || selected === 'B' ? selected : 'control';
+        const mainDelaySeconds = scenario === 'A' ? 0 : 10;
+        const videos = scenario === 'B';
+        document.getElementById('case-' + scenario).ariaCurrent = 'page';
+        const settings = (scenario === 'control' ? 'Control' : 'Test ' + scenario)
+            + ' · main ' + mainDelaySeconds + ' s · videos ' + (videos ? 'on' : 'off');
+        // A terminated WebKit process may never deliver an error or pagehide event.
+        const errorKey = 'trex-diagnostics-startup:' + location.pathname + (scenario === 'control' ? '' : ':' + scenario);
+        const timelineKey = errorKey + ':samples';
+        const counter = document.getElementById('counter');
+        const title = (workspace === '/app-standard' ? 'Standard' : 'Python') + ' · 50 ms\n' + settings;
+        let decoder = 'No decoder activity', decoded = 0, failures = 0;
+        let phase = 'loading', widgets = '', tracing = 'waiting for runtime';
+        const events = [], live = new Map();
+        function record({time, message, stack = '', op, ptr, size, previous}) {
+            if (op === 'free' || (op === 'realloc' && ptr))
+                live.delete(op === 'free' ? ptr : previous);
+            if (ptr && size >= 262144) live.set(ptr, {size, stack});
+            events.push(((time - began) / 1000).toFixed(3) + 's ' + message + (stack ? '\n' + stack : ''));
+            if (events.length > 100) events.shift();
+        }
+        function eventReport() {
+            const sites = new Map();
+            for (const {size, stack} of live.values())
+                sites.set(stack, (sites.get(stack) || 0) + size);
+            return '\n' + widgets + '\n' + tracing + '\nOutstanding tracked allocations by stack (largest 10)\n'
+                + [...sites].sort((a,b) => b[1] - a[1]).slice(0,10)
+                    .map(([stack, bytes]) => mib(bytes) + ' MiB\n' + stack).join('\n')
+                + '\nLast ' + events.length + ' runtime events\n' + events.join('\n');
+        }
+        // Installed before Emscripten binds the imports, in both the page and pthreads.
+        function traceRuntime(channelName, origin) {
+            const channel = ENVIRONMENT_IS_PTHREAD ? new BroadcastChannel(channelName) : null;
+            function log(message, allocation) {
+                const event = {time: performance.timeOrigin - origin + performance.now(),
+                    message, stack: (new Error().stack || '').slice(0, 2048), ...allocation};
+                if (channel) channel.postMessage(event);
+                else globalThis.trexRecord(event);
+            }
+            globalThis.trexAllocation = (kind, ptr, size, previous) => {
+                const op = ['malloc','calloc','memalign','realloc','free'][kind];
+                log(op + ' ptr=' + ptr + ' bytes=' + size + (previous ? ' old=' + previous : '')
+                    + ' thread=' + (_pthread_self() >>> 0), {op, ptr, size, previous});
+            };
+            const create = ___pthread_create_js, enter = invokeEntryPoint;
+            globalThis.trexThreadExit = () => log('pthread exit ' + (_pthread_self() >>> 0));
+            const recycle = PThread.returnWorkerToPool, grow = _emscripten_resize_heap;
+            ___pthread_create_js = function(id, attr, entry, arg) {
+                log('pthread create ' + (id >>> 0) + ' entry=' + entry + ' parent=' + (_pthread_self() >>> 0));
+                const result = create(id, attr, entry, arg);
+                if (result) log('pthread create failed ' + (id >>> 0) + ' code=' + result);
+                return result;
+            };
+            invokeEntryPoint = function(entry, arg) {
+                const id = _pthread_self() >>> 0;
+                log('pthread start ' + id + ' entry=' + entry);
+                return enter(entry, arg);
+            };
+            PThread.returnWorkerToPool = function(worker) {
+                log('worker recycled ' + (worker.pthread_ptr >>> 0));
+                return recycle.call(this, worker);
+            };
+            _emscripten_resize_heap = function(requested) {
+                const before = wasmMemory.buffer.byteLength;
+                log('heap growth request ' + (requested >>> 0) + ' from ' + before);
+                const result = grow(requested);
+                log('heap growth result ' + result + ' bytes=' + wasmMemory.buffer.byteLength);
+                return result;
+            };
+        }
+        const decoderEvents = [];
+        function decoderStatus() {
+            return decoder + '\nWebCodecs frames ' + decoded + ' · failures ' + failures;
+        }
+        // Runs in the page and each Emscripten pthread before the imports are bound.
+        function traceDecoder(channelName) {
+            const channel = new BroadcastChannel(channelName);
+            const open = __asyncjs__wvc_open, receive = __asyncjs__wvc_receive, send = wvc_send;
+            __asyncjs__wvc_open = function(id, hevc, ...rest) {
+                const ok = open(id, hevc, ...rest);
+                if (Asyncify.state === Asyncify.State.Normal)
+                    channel.postMessage([id, 'open', ok, hevc ? 'HEVC' : 'H.264']);
+                return ok;
+            };
+            __asyncjs__wvc_receive = function(id, ...rest) {
+                const result = receive(id, ...rest);
+                // The initial Asyncify unwind has no result. Only count the resumed call.
+                if (Asyncify.state === Asyncify.State.Normal && result)
+                    channel.postMessage([id, 'receive', result]);
+                return result;
+            };
+            wvc_send = function(id, ...rest) {
+                const ok = send(id, ...rest);
+                if (!ok) channel.postMessage([id, 'send', -1]);
+                return ok;
+            };
+        }
+        async function decoderScript() {
+            const response = await browserFetch('./trex.js', {cache: 'no-store'});
+            if (!response.ok) throw Error('trex.js: ' + response.status);
+            const source = await response.text();
+            if (!window.BroadcastChannel) return 'trex.js';
+            const imports = 'function assignWasmImports(){';
+            if (![imports, '___pthread_create_js', 'invokeEntryPoint', '_emscripten_resize_heap', '__emscripten_thread_exit'].every(name => source.includes(name)))
+                throw Error('Unsupported trex.js runtime hooks. Upload the matching Standard bundle.');
+            const channel = new BroadcastChannel(crypto.randomUUID());
+            window.trexRecord = record;
+            const codecs = new Map();
+            channel.onmessage = ({data}) => {
+                if (!Array.isArray(data)) return record(data);
+                const [id, action, result, codec] = data;
+                if (action === 'open') codecs.set(id, codec);
+                const label = codecs.get(id) || 'video';
+                let next;
+                if (result <= 0) {
+                    failures++;
+                    next = 'WebCodecs failed · ' + label + ' · ' + action + ' ' + result;
+                } else if (action === 'open') {
+                    next = 'WebCodecs configured · ' + label;
+                } else {
+                    decoded++;
+                    next = 'WebCodecs · ' + label + (result === 2 ? ' NV12' : ' I420');
+                }
+                if (next !== decoder) {
+                    decoder = next;
+                    decoderEvents.push(((performance.now() - began) / 1000).toFixed(3) + 's #' + id + ' ' + next);
+                    if (decoderEvents.length > 12) decoderEvents.shift();
+                }
+            };
+            const name = JSON.stringify(channel.name);
+            const hook = ['__asyncjs__wvc_open','__asyncjs__wvc_receive','wvc_send'].every(fn => source.includes('function ' + fn + '('))
+                ? '(' + traceDecoder.toString() + ')(' + name + ');\n' : '';
+            const instrumented = source.replace(imports, () => imports + '(' + traceRuntime.toString()
+                + ')(' + name + ',' + performance.timeOrigin + ');')
+                .replaceAll('__emscripten_thread_exit(', '(globalThis.trexThreadExit(), __emscripten_thread_exit)(');
+            return URL.createObjectURL(new Blob([hook, instrumented], {type: 'text/javascript'}));
+        }
+        let wasmBytes = Number('@web_wasm_bytes@') || 0;
+        const samples = [];
+        let pageMemory = 'unavailable';
+        async function measurePage() {
+            if (typeof performance.measureUserAgentSpecificMemory !== 'function') return;
+            pageMemory = 'pending';
+            try {
+                const {bytes} = await performance.measureUserAgentSpecificMemory();
+                pageMemory = (bytes / 1048576).toFixed(1) + ' MiB at ' + ((performance.now() - began) / 1000).toFixed(3) + 's';
+                setTimeout(measurePage, 1000);
+            } catch { pageMemory = 'unavailable'; }
+        }
+        let began, frames = 0, draws = 0, textures = 0, buffers = 0, uploads = 0;
+        let runtimeReady = false, peakUsed = 0, peakBytes = 0, peakCount = 0;
+        const mib = bytes => (bytes / 1048576).toFixed(2);
+        function peaks() {
+            return 'Sampled peaks · allocated ' + mib(peakUsed) + ' MiB · ' + peakCount
+                + ' source buffers · ' + mib(peakBytes) + ' MiB';
+        }
+        function timeline() {
+            return title + '\n' + decoderStatus() + '\n' + decoderEvents.join('\n')
+                + '\nWasm bytes: ' + wasmBytes + '\nBrowser page estimate: ' + pageMemory
+                + '\n' + (peakUsed ? peaks() : '')
+                + '\nSeconds | Wasm MiB | active/total pthreads | canvas | frames with draws | textures | buffers | texture uploads | movie requests | WebCodecs frames | failures | allocated MiB | free MiB | source buffers | source MiB | startup\n'
+                + samples.join('\n') + eventReport();
+        }
+        function sample() {
+            if (ended) return;
+            const pool = window.PThread;
+            const active = pool ? Object.keys(pool.pthreads).length : 0;
+            const workers = pool ? active + pool.unusedWorkers.length : 0;
+            const memory = window.HEAPU8?.byteLength / 1048576 || 0;
+            const elapsed = ((performance.now() - began) / 1000).toFixed(3);
+            let stats = ['-', '-', '-', '-'];
+            let summary = runtimeReady ? 'missing memory probe' : 'loading';
+            // The compiled snapshot function also arms a ten-second preloader delay.
+            if (runtimeReady && videos) {
+                summary = 'Allocator snapshot off to avoid delaying videos';
+            } else if (runtimeReady && Module._trex_welcome_diagnostics) {
+                const ptr = Module._trex_welcome_diagnostics();
+                const [used, free, count, bytes] = new Uint32Array(window.HEAPU8.buffer, ptr, 4);
+                stats = [mib(used), mib(free), count, mib(bytes)];
+                peakUsed = Math.max(peakUsed, used);
+                peakCount = Math.max(peakCount, count);
+                peakBytes = Math.max(peakBytes, bytes);
+                summary = 'Allocated ' + mib(used) + ' MiB · free ' + mib(free)
+                    + ' MiB\n' + count + ' source buffers · ' + mib(bytes) + ' MiB\n' + peaks();
+            }
+            const movies = performance.getEntriesByType('resource').filter(r => /\/menu_[^/]+\.mov(\?|$)/i.test(r.name)).length;
+            const row = [elapsed, memory, active + '/' + workers, canvas.width + '×' + canvas.height,
+                frames, textures, buffers, uploads, movies, decoded, failures, ...stats, phase].join(' | ');
+            samples.push(row);
+            if (samples.length > 1200) samples.shift();
+            counter.textContent = title + '\n' + decoderStatus() + '\n' + elapsed + 's · Wasm ' + memory + ' MiB · frames ' + frames + ' · movies ' + movies
+                + '\n' + widgets + ' · ' + phase + '\n' + tracing
+                + '\n' + summary + '\nBrowser page estimate: ' + pageMemory + '\nWasm bytes: ' + wasmBytes;
+            try { localStorage.setItem(timelineKey, runningLabel + timeline()); }
+            catch { counter.textContent += ' · storage unavailable'; }
+        }
+        function beginProbe() {
+            console.info(title);
+            began = performance.now();
+            const gl = WebGL2RenderingContext.prototype;
+            for (const name of ['createTexture','deleteTexture','createBuffer','deleteBuffer','texImage2D','texSubImage2D','drawElements','drawArrays']) {
+                const original = gl[name];
+                gl[name] = function(...args) {
+                    const result = original.apply(this, args);
+                    if (this.canvas === canvas) {
+                        if (name === 'createTexture' && result) textures++;
+                        if (name === 'deleteTexture' && args[0]) textures--;
+                        if (name === 'createBuffer' && result) buffers++;
+                        if (name === 'deleteBuffer' && args[0]) buffers--;
+                        if (name.startsWith('tex')) uploads++;
+                        if (name.startsWith('draw')) draws++;
+                    }
+                    return result;
+                };
+            }
+            function frame() {
+                if (draws) frames++;
+                draws = 0;
+                requestAnimationFrame(frame);
+            }
+            requestAnimationFrame(frame);
+            measurePage();
+            sample();
+            setInterval(sample, 50);
+        }
+        let stage = 'Loading trex.js';
+        let failure = '';
+        let stderr = '';
+        function checkpoint() {
+            const details = stage + '\nCanvas ' + canvas.width + ' × ' + canvas.height
+                + '\n\n' + (failure || 'No error was reported by the browser.')
+                + (stderr ? '\n\nRecent stderr\n' + stderr : '');
+            try {
+                sessionStorage.setItem(errorKey, details);
+            } catch {}
+            return details;
+        }
+        function clearCheckpoint() {
+            try { sessionStorage.removeItem(errorKey); } catch {}
+        }
+        const copyAll = document.getElementById('copy-all');
+        copyAll.onclick = document.getElementById('copy-report').onclick = async function () {
+            const details = document.getElementById('details');
+            const text = report.hidden ? timeline() + '\n\n' + checkpoint() : details.textContent;
+            try {
+                await navigator.clipboard.writeText(text);
+                this.textContent = 'Copied!';
+            } catch {
+                this.textContent = 'Copy failed';
+                if (!report.hidden) window.getSelection()?.selectAllChildren(details);
+            }
+            setTimeout(() => { this.textContent = 'Copy all'; }, 2000);
+        };
+        function saveReport(outcome, display = false) {
+            ended = true;
+            const text = outcome + '\n' + timeline() + '\n\n' + checkpoint();
+            try {
+                localStorage.setItem(timelineKey, text);
+                clearCheckpoint();
+            } catch {
+                display = true;
+            }
+            if (display) showReport(text, false, outcome);
+            return !display;
+        }
+        finish.onclick = () => {
+            sample();
+            if (saveReport('Stopped manually · no crash')) location.reload();
+        };
+        function showReport(details, previous, heading) {
+            document.getElementById('heading').textContent = heading;
+            document.getElementById('details').textContent = details;
+            report.hidden = false;
+            finish.hidden = true;
+            copyAll.hidden = true;
+            dismiss.hidden = previous;
+            retry.onclick = () => {
+                clearCheckpoint();
+                try { localStorage.removeItem(timelineKey); } catch {}
+                report.hidden = true;
+                copyAll.hidden = false;
+                if (previous) start();
+                else location.reload();
+            };
+        }
+        dismiss.onclick = () => {
+            report.hidden = true;
+            copyAll.hidden = false;
+            finish.hidden = false;
+            ended = false;
+            failure = '';
+            checkpoint();
+        };
+        function rememberError(error) {
+            if (failure || ended) return;
+            const message = String(error);
+            const stack = String(error?.stack || '');
+            failure = (stack.includes(message) ? stack : message + '\n' + stack).slice(0, 16384);
+            saveReport('Error reported', true);
+        }
+        window.addEventListener('error', event => rememberError(event.error ||
+            [event.message, event.filename, event.lineno, event.colno].filter(Boolean).join(' ')));
+        window.addEventListener('unhandledrejection', event => rememberError(event.reason));
+        new ResizeObserver(resize).observe(canvas);
+        new MutationObserver(resize).observe(canvas, {attributes: true, attributeFilter: ['width', 'height']});
+        resize();
+        window.addEventListener('webglcontextlost', event => {
+            if (event.target === canvas) rememberError(event.statusMessage || 'WebGL context lost');
+        }, true);
+        if (workspace === '/app-standard' && new URLSearchParams(location.search).has('switch-edition')) {
+            document.getElementById('python-link').hidden = false;
+        }
+        const bootstrapSizes = new Map([
+            ['trex.wasm', Number('@web_wasm_bytes@')],
+            ['trex.data', Number('@web_data_bytes@')]
+        ]);
+        const bootstrapProgress = new Map();
+        const browserFetch = window.fetch;
+        async function fetchWithProgress(input, options) {
+            const url = new URL(input instanceof Request ? input.url : input, document.baseURI);
+            const name = url.pathname.split('/').pop();
+            if (!bootstrapSizes.has(name) || url.href !== new URL(name, document.baseURI).href)
+                return browserFetch.call(window, input, options);
+
+            let loaded = 0;
+            let total = bootstrapSizes.get(name);
+            function report(done) {
+                if (window.fetch !== fetchWithProgress) return;
+                const progress = done ? '100%' : total > 0 ? Math.min(99, Math.floor(100 * loaded / total)) + '%'
+                    : (loaded / 1048576).toFixed(1) + ' MiB';
+                if (bootstrapProgress.get(name) === progress) return;
+                bootstrapProgress.set(name, progress);
+                statusText.textContent = [...bootstrapSizes.keys()].every(file => bootstrapProgress.get(file) === '100%')
+                    ? 'Starting TRex…'
+                    : 'Downloading ' + [...bootstrapProgress].map(([file, value]) => file + ' ' + value).join(' · ');
+                if (done || !loaded) {
+                    stage = statusText.textContent;
+                    checkpoint();
+                }
+            }
+            report(false);
+            const response = await browserFetch.call(window, input, {...options, cache: 'no-store'});
+            if (!response.ok || !response.body) return response;
+            if (!total && !response.headers.get('Content-Encoding'))
+                total = Number(response.headers.get('Content-Length'));
+            const body = response.body.pipeThrough(new TransformStream({
+                transform(chunk, controller) {
+                    loaded += chunk.byteLength;
+                    report(false);
+                    controller.enqueue(chunk);
+                },
+                flush() {
+                    if (name === 'trex.wasm') wasmBytes = loaded;
+                    report(true);
+                }
+            }));
+            return new Response(body, {headers: response.headers, status: response.status, statusText: response.statusText});
+        }
+        var Module = {
+            canvas,
+            noInitialRun: true,
+            trexWorkspace: workspace,
+            printErr(...args) {
+                console.error(...args);
+                stderr = (stderr + args.join(' ') + '\n').slice(-4096);
+                checkpoint();
+            },
+            onRuntimeInitialized() {
+                runtimeReady = true;
+                const bytes = window.HEAPU8?.byteLength;
+                window.fetch = browserFetch;
+                widgets = 'Welcome videos enabled';
+                if (!videos) {
+                    const file = '/assets/welcome_layout.json';
+                    let removed = 0;
+                    const layout = JSON.parse(FS.readFile(file, {encoding: 'utf8'}), (key, value) => {
+                        if (key !== 'objects' && key !== 'children') return value;
+                        return value.filter(item => {
+                            if (item.type !== 'video') return true;
+                            removed++;
+                            return false;
+                        });
+                    });
+                    if (removed !== 2) throw Error('Expected two welcome video widgets, found ' + removed);
+                    FS.writeFile(file, JSON.stringify(layout));
+                    widgets = removed + ' video widgets removed';
+                }
+                phase = 'before main';
+                tracing = window.trexAllocation ? 'Threads + heap · allocation hook missing' : 'Runtime hooks unavailable';
+                if (window.trexAllocation && Module._trex_trace_allocations) {
+                    Module._trex_trace_allocations();
+                    tracing = 'Threads + heap + allocations ≥ 256 KiB';
+                }
+                stage = 'Runtime initialized' + (bytes ? ' · Wasm memory ' + bytes / 1048576 + ' MiB' : '');
+                record({time: performance.now(), message: stage + ' · ' + settings + ' · ' + widgets});
+                statusText.textContent = 'Diagnostics · waiting ' + mainDelaySeconds + ' seconds before main()';
+                sample();
+                checkpoint();
+                function launch() {
+                    if (failure || ended) return;
+                    phase = 'main started';
+                    statusText.hidden = true;
+                    record({time: performance.now(), message: phase});
+                    sample();
+                    callMain();
+                }
+                if (mainDelaySeconds) setTimeout(launch, mainDelaySeconds * 1000);
+                else launch();
+            },
+            onAbort(reason) {
+                window.fetch = browserFetch;
+                rememberError(reason);
+                statusText.hidden = false;
+                statusText.textContent = 'TRex stopped. ' + reason;
+            }
+        };
+        async function start() {
+            finish.hidden = false;
+            beginProbe();
+            statusText.hidden = false;
+            checkpoint();
+            window.addEventListener('pagehide', () => {
+                if (!ended) saveReport('Page left or reloaded');
+            });
+            window.addEventListener('pageshow', event => {
+                if (event.persisted && report.hidden) {
+                    ended = false;
+                    sample();
+                    checkpoint();
+                }
+            });
+            window.fetch = fetchWithProgress;
+            const script = document.createElement('script');
+            script.src = await decoderScript();
+            script.onerror = () => Module.onAbort('Could not load ' + script.src);
+            document.head.appendChild(script);
+        }
+        if (window.crossOriginIsolated) {
+            let previous;
+            try { previous = sessionStorage.getItem(errorKey); } catch {}
+            let historyText;
+            try { historyText = localStorage.getItem(timelineKey); } catch {}
+            if (previous || historyText) {
+                statusText.hidden = true;
+                if (historyText?.startsWith(runningLabel))
+                    historyText = 'Interrupted · cause unknown\n' + historyText.slice(runningLabel.length);
+                const heading = historyText?.split('\n', 1)[0] || 'Previous TRex run';
+                showReport([historyText, previous].filter(Boolean).join('\n\n'), true, heading);
+            } else start();
+        } else {
+            statusText.textContent = 'TRex requires cross-origin isolation for WebAssembly threads.';
+        }
+    </script>
+</body>
+</html>

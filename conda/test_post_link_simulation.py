@@ -582,7 +582,7 @@ class PostLinkSimulationMixin:
                 "torchmetrics",
                 "tqdm",
                 "ultralytics>=8.4.52,<9",
-                "rfdetr==1.8.3",
+                "rfdetr==1.14.0",
                 "dill",
                 "scikit-learn",
                 "timm",

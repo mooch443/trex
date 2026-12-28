@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     auto& cmd = cmn::CommandLine::instance();
     cmd.load_settings();
 
-    SETTING(app_name) = std::string("TRex");
+    //SETTING(app_name) = std::string("TRex");
     /*SETTING(detect_sam3_prompt) = track::detect::Sam3Prompts{
         {Frame_t{}, track::detect::Sam3PromptList{
             track::detect::Sam3PromptPayload{ .value = "floor" }

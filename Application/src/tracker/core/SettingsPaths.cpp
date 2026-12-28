@@ -282,16 +282,19 @@ std::expected<file::PathArray, std::string> resolve_video_source(const Configura
 }
 
 std::expected<file::PathArray, std::string> resolve_video_source(const Configuration& values, const std::optional<VideoInfo>& info) {
-    const bool pv = info
-        && not info->base.needs_resolving()
-        && info->base.has_single_match("pv");
-
+    
     const auto requested = values.value_with_default("source", file::PathArray{});
-    if(not requested.empty_or_invalid() && not is_camera_source(requested)) {
+    if(not requested.empty_or_invalid()
+       && not is_camera_source(requested))
+    {
         const auto selected = file::DataLocation::parse("input", requested, &values);
         if(auto error = video_source_error(selected))
             return std::unexpected(*error);
 
+        const bool pv = info
+            && not info->base.needs_resolving()
+            && info->base.has_single_match("pv");
+        
         const bool recording_shorthand = pv && not requested.contains_patterns()
             && selected.has_single_match() && not selected[0].has_extension();
         if(not selected.has_single_match("pv") && not recording_shorthand) {
@@ -305,19 +308,67 @@ std::expected<file::PathArray, std::string> resolve_video_source(const Configura
             return std::unexpected(format<FormatterType::NONE>("Cannot open the selected video input ", requested, "."));
         }
     }
-
+    
     auto meta_source_path = values.value_with_default("meta_source_path", file::PathArray{});
     if(meta_source_path.empty_or_invalid() && info)
         meta_source_path = info->mp4_source;
     if(is_camera_source(meta_source_path))
         return meta_source_path;
+    
+    return resolve_next_to_source(meta_source_path, values, info, [](const file::PathArray& input) -> bool {
+        // The video probe can return cached information for files that have moved.
+        if(   input.any_files_are("pv")
+           || not std::ranges::all_of(input, [](const auto& path) { return path.is_regular(); }))
+        {
+            return false;
+        }
+        auto video_test = VideoSource::TestVideoSource(input);
+        if(not video_test) {
+            return false;
+        }
+        
+        try {
+            VideoSource video(input);
+            return true;
 
+        } catch (...) {
+            return false;
+        }
+    });
+}
+
+std::expected<file::PathArray, std::string> resolve_precomputed_csv(const file::PathArray& precomputed_csv, const Configuration& values, const std::optional<VideoInfo>& info)
+{
+    return resolve_next_to_source(precomputed_csv, values, info, [](auto& result) {
+        if( not std::ranges::all_of(result.resolve_if(), [](const auto& path) { return path.is_regular() && path.has_extension("csv"); }) ) {
+            return false;
+        }
+        for(auto &p : result) {
+            
+        }
+        return true;
+    });
+}
+
+std::expected<file::PathArray, std::string> resolve_next_to_source(const file::PathArray& meta_source_path, const Configuration& values, const std::optional<VideoInfo>& info, const std::function<bool(const file::PathArray&)>& is_valid) {
+    const bool pv = info
+        && not info->base.needs_resolving()
+        && info->base.has_single_match("pv");
+    
     std::vector<file::PathArray> tests;
     const auto add_candidate = [&](const char* purpose, const file::PathArray& paths, const Configuration& map) {
         auto candidate = file::DataLocation::parse(purpose, paths, &map);
         if(not candidate.empty() && not contains(tests, candidate))
             tests.push_back(std::move(candidate));
     };
+    
+    if(not meta_source_path.empty_or_invalid()) {
+        auto resolved = meta_source_path.resolve_if();
+        if(std::ranges::all_of(resolved, [](const auto& path) { return path.is_absolute() && path.is_regular(); }))
+        {
+            add_candidate("output", resolved, values);
+        }
+    }
     
     Configuration recorded_project;
     /// 0. if there is a single pv file we are opening as source
@@ -328,6 +379,49 @@ std::expected<file::PathArray, std::string> resolve_video_source(const Configura
         if(not meta_source_path.empty_or_invalid())
             add_candidate("output", meta_source_path, recorded_project);
     }
+    
+    if(not meta_source_path.empty_or_invalid()) {
+        auto resolved = file::DataLocation::parse("output", meta_source_path, &values);//meta_source_path.resolve_if();
+        if(std::ranges::all_of(resolved, [](const auto& path) { return path.is_absolute() && path.is_regular(); }))
+        {
+            add_candidate("output", resolved, values);
+        }
+    }
+    
+    const auto requested_source = values.value_with_default("source", file::PathArray{});
+    if(not requested_source.empty_or_invalid()
+       && not is_camera_source(requested_source)
+       && not pv)
+    {
+        const auto selected = file::DataLocation::parse("input", requested_source, &values);
+        if(   not selected.empty()
+           && std::ranges::all_of(selected, [](const auto& path) { return path.is_regular(); })
+           && ((info && info->base == selected) || retrieve_video_info(selected)))
+        {
+            if(auto parent = file::find_parent(selected)) {
+                auto r = meta_source_path.resolve_if(*parent);
+                recorded_project.values["output_dir"] = *parent;
+                
+                auto resolved = file::DataLocation::parse("output", r, &recorded_project);
+                if(auto result = resolved.filenames(*parent)) {
+                    auto &[base, filenames] = *result;
+                    
+                    Configuration recorded_project;
+                    if(not base.empty()
+                       && not base.is_absolute())
+                    {
+                        recorded_project.values["output_dir"] = *parent / base;
+                    } else {
+                        recorded_project.values["output_dir"] = *parent;
+                    }
+                    
+                    /// can resolve to relative filenames
+                    add_candidate("output", filenames, recorded_project);
+                }
+            }
+        }
+    }
+    
 
     /// 1. try the configured path relative to output_dir/output_prefix.
     /// if the path is absolute then both locations give the same candidate.
@@ -375,31 +469,15 @@ std::expected<file::PathArray, std::string> resolve_video_source(const Configura
 
     auto success = [&] -> std::optional<file::PathArray> {
         for(const auto& input : tests) {
-            // The video probe can return cached information for files that have moved.
-            if(   input.any_files_are("pv")
-               || not std::ranges::all_of(input, [](const auto& path) { return path.is_regular(); }))
-            {
-                continue;
-            }
-            auto video_test = VideoSource::TestVideoSource(input);
-            if(not video_test) {
-                continue;
-            }
-            
-            try {
-                VideoSource video(input);
+            if(is_valid(input))
                 return input;
-
-            } catch (...) {
-                continue;
-            }
         }
         return std::nullopt;
     }();
     
     if(success)
         return *success;
-    return std::unexpected("Was unable to find meta_source_path video, tried "+ Meta::toStr(tests));
+    return std::unexpected("Was unable to find "+meta_source_path.toStr()+", tried "+ Meta::toStr(tests));
 }
 
 }

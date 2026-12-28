@@ -539,11 +539,12 @@ TEST(SegmenterAverageGenerationTest, ShortRangeAllowsMoreSamplesThanFrames) {
     reset_global_settings();
 
     const TempWorkspace ws = make_workspace();
-    const cv::Mat expected(4, 6, CV_8UC3, cv::Scalar(40, 80, 120));
+    const cv::Mat input_bgr(4, 6, CV_8UC3, cv::Scalar(40, 80, 120));
+    const cv::Mat expected(input_bgr.size(), input_bgr.type(), cv::Scalar(120, 80, 40));
     std::vector<file::Path> source_paths;
     for(size_t i = 0; i < 3; ++i) {
         const auto path = ws.root / "source" / ("frame_" + std::to_string(i) + ".png");
-        ASSERT_TRUE(cv::imwrite(path.string(), expected));
+        ASSERT_TRUE(cv::imwrite(path.string(), input_bgr));
         source_paths.push_back(path.string());
     }
 

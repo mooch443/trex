@@ -76,6 +76,7 @@ struct TREX_EXPORT ModelConfig {
     detect::yolo::names::owner_map_t classes;
     std::optional<KeypointFormat> keypoint_format;
     bool requires_exact_input_size;
+    uint16_t resize_step{0};
 };
 
 struct TREX_EXPORT Rect {

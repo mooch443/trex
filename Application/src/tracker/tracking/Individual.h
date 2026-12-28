@@ -214,16 +214,16 @@ constexpr std::array<const char*, 8> ReasonsNames {
 
 #if !COMMONS_NO_PYTHON
         ska::bytell_hash_map<Frame_t, std::vector<QRCode>> _qrcodes;
+#endif
         mutable std::mutex _qrcode_mutex;
     protected:
         ska::bytell_hash_map<Frame_t, IDaverage> _qrcode_identities;
         Frame_t _last_requested_qrcode, _last_requested_tracklet;
-#endif
         
     public:
-#if !COMMONS_NO_PYTHON
         IDaverage qrcode_at(Frame_t segment_start) const;
         ska::bytell_hash_map<Frame_t, IDaverage> qrcodes() const;
+#if !COMMONS_NO_PYTHON
         bool add_qrcode(Frame_t frameIndex, pv::BlobPtr&&);
 #endif
 

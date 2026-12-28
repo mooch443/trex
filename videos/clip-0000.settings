@@ -1,0 +1,6 @@
+detect_type = yolo
+detect_model = "yolo26n.pt"
+track_size_filter = [[5000,30000]]
+track_max_individuals = 6
+track_max_reassign_time = 0.25
+individual_image_scale = null
