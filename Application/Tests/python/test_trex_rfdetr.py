@@ -11,7 +11,7 @@ import types
 import unittest
 import warnings
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
@@ -311,7 +311,7 @@ class RFDETRAdapterTest(unittest.TestCase):
         model.reinit_device = lambda: None
         model.device = torch.device(device)
         with patch.object(torch, "tensor", side_effect=lambda values, **kw: torch.as_tensor(values)):
-            model._finish_load(wrapper, saved_mode=mode)
+            model._finish_load(wrapper, saved_mode=mode, loader_kwargs={"device": device})
         model.device = torch.device("cpu")
         return model
 
@@ -329,6 +329,57 @@ class RFDETRAdapterTest(unittest.TestCase):
         batch, _ = model._prepare_batch([image])
         self.assertEqual(wrapper.optimization_calls[0]["dtype"], torch.float32)
         self.assertEqual(batch.dtype, torch.float32)
+
+    def test_cuda_transfers_rgb_bytes_before_normalization(self):
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        model = self.load_with_cpu_tensors(wrapper, "cuda", "native")
+        image = np.full((8, 8, 3), [0, 128, 255], dtype=np.uint8)
+        expected, _ = model._prepare_batch([image])
+        model.device = torch.device("cuda")
+        transfer_types = []
+        stack = torch.stack
+
+        def stack_on_cpu(tensors):
+            batch = stack(tensors)
+            transfer_types.append(batch.dtype)
+            return Mock(to=Mock(return_value=batch))
+
+        with patch.object(torch, "stack", stack_on_cpu):
+            batch, _ = model._prepare_batch([image])
+            mixed, _ = model._prepare_batch([image, image.astype(np.float32) / 255])
+        self.assertEqual(transfer_types, [torch.uint8, torch.float32])
+        torch.testing.assert_close(batch, expected)
+        torch.testing.assert_close(mixed, expected.expand(2, -1, -1, -1))
+
+    def test_rectangular_snapshots_preserve_grid_and_reuse_padded_shapes(self):
+        class Config(types.SimpleNamespace):
+            model_fields = {"resolution": types.SimpleNamespace(annotation=int | tuple[int, int])}
+            positional_encoding_size = 6
+
+        wrapper = FakeWrapper(postprocess=FakePostprocess([]))
+        wrapper.model_config = Config(**vars(wrapper.model_config))
+        wrapper.from_checkpoint = Mock(return_value=wrapper)
+        wrapper.inference = Mock()
+        context = wrapper.inference.return_value._prediction_context
+        context.return_value.run = FakeNetwork()
+        model = self.load_with_cpu_tensors(wrapper, "cuda:0", "rectangular", try_optimize=True)
+        landscape = np.zeros((4, 8, 3), dtype=np.uint8)
+        portrait = np.zeros((8, 4, 3), dtype=np.uint8)
+        model._predict_tile_results([landscape, landscape])
+        self.assertEqual(wrapper.model.postprocess.raw["pred_boxes"].shape[0], 2)
+        wrapper.from_checkpoint.assert_called_once_with(
+            model.config.model_path, device="cuda:0", resolution=(4, 8), positional_encoding_size=6)
+        wrapper.inference.assert_called_once_with(compile=False, dtype=torch.float16)
+
+        model._predict_tile_results([portrait])
+        model._predict_tile_results([landscape])
+        self.assertEqual(context.call_count, 2)
+
+        # The square evicts the less recently used portrait.
+        model._predict_tile_results([np.zeros((8, 8, 3), dtype=np.uint8)])
+        model._predict_tile_results([portrait])
+        self.assertEqual([call.kwargs["resolution"] for call in wrapper.from_checkpoint.call_args_list],
+                         [(4, 8), (8, 4), (8, 8), (8, 4)])
 
     def test_rectangular_metal_autocast_and_explicit_fp32_inside_outer_autocast(self):
         available = getattr(torch.amp.autocast_mode, "is_autocast_available", None)

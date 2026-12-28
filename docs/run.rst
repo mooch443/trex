@@ -46,7 +46,9 @@ The default ``detect_rfdetr_resize_mode`` is ``automatic``. TRex reads the check
 
 RF-DETR letterbox and rectangular modes pad full frames with RGB (124, 116, 104), matching dataset-fixer. Native mode stretches the frame without padding. Tiling still uses square tiles. If you set ``detect_tile_target_width``, use the checkpoint's input edge in pixels.
 
-Native and letterboxed predictions default to FP16 on CUDA and Metal. Metal uses the uncompiled predictor even when ``detect_try_optimize_model`` is enabled. Rectangular prediction uses dynamic inference with FP16 autocast on CUDA and supported Metal devices. To force full precision in any resize mode, add ``-detect_rfdetr_force_fp32 true`` when loading the model.
+Native and letterboxed predictions default to FP16 on CUDA and Metal. Metal uses the uncompiled predictor even when ``detect_try_optimize_model`` is enabled. To force full precision in any resize mode, add ``-detect_rfdetr_force_fp32 true`` when loading the model.
+
+For rectangular inputs, RF-DETR 1.14 uses uncompiled predictors on CUDA and on Metal devices that support FP16 autocast. TRex loads a predictor for each padded height and width and keeps the two most recently used shapes. The first frame at a new shape can take longer. CPU, Metal with forced FP32, and older RF-DETR versions use dynamic rectangular inference.
 
 .. _command-line-paths:
 

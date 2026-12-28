@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import nullcontext
+from functools import lru_cache
 from math import isqrt
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Optional, get_args
 
 import numpy as np
 import torch
@@ -576,7 +577,7 @@ class RFDETRModel(DetectionModel):
 
         return dict(enumerate(names))
 
-    def _finish_load(self, wrapper: Any, saved_mode: Optional[str] = None) -> None:
+    def _finish_load(self, wrapper: Any, saved_mode: Optional[str] = None, loader_kwargs=None) -> None:
         self.ptr = wrapper
         self.context = wrapper.model
         self.network = self.context.model
@@ -627,33 +628,53 @@ class RFDETRModel(DetectionModel):
 
         self.reinit_device()
         self.config.classes = self._class_map()
-        if mode == "rectangular" or not hasattr(wrapper, "inference"):
-            self.network = self.network.to(self.device)
-            self.network.eval()
-            self.context.model = self.network
-        self.context.device = self.device
-
         force_fp32 = TRex.setting("detect_rfdetr_force_fp32")
         cuda = self.device.type == "cuda"
         available = getattr(torch.amp.autocast_mode, "is_autocast_available", None)
-        self._input_dtype = torch.float32
-        self._autocast = nullcontext()
-        # Dynamic weights stay in FP32. The override also suspends an outer autocast.
-        if cuda or (self.device.type == "mps" and available and available("mps")):
-            self._autocast = torch.autocast(
-                self.device.type, dtype=torch.float16,
-                enabled=mode == "rectangular" and not force_fp32,
-            )
+        metal_amp = self.device.type == "mps" and available is not None and available("mps")
+        self.context.device = self.device
+        self._compiled_batch_size = None
+        half = self.device.type in ("cuda", "mps") and not force_fp32
+        self._input_dtype = torch.float16 if half else torch.float32
+
+        field = getattr(type(self.model_config), "model_fields", {}).get("resolution")
+        if (mode == "rectangular" and loader_kwargs is not None and hasattr(wrapper, "inference")
+                and (cuda or (metal_amp and half))
+                and field is not None and tuple[int, int] in get_args(field.annotation)):
+            # Keep the trained positional grid. Only the forward pass depends
+            # on the canvas shape. Postprocessing receives target sizes per batch.
+            loader = wrapper.from_checkpoint
+            path = self.config.model_path
+            grid = self.model_config.positional_encoding_size
+            dtype = self._input_dtype
+
+            @lru_cache(maxsize=2)
+            def snapshot(shape):
+                options = dict(loader_kwargs, resolution=shape, positional_encoding_size=grid)
+                source = loader(path, **options)
+                return source.inference(compile=False, dtype=dtype)._prediction_context().run
+
+            self.ptr = snapshot
+            self.context = None
+            self.network = lambda batch: snapshot(tuple(batch.shape[-2:]))(batch)
+            self.optimization_mode = "fixed"
+        elif mode == "rectangular":
+            self._input_dtype = torch.float32
+            self.network = self.network.to(self.device).eval()
+            self.context.model = self.network
+            self.optimization_mode = "dynamic"
+        else:
+            self._apply_inference_optimization(wrapper)
 
         if mode == "rectangular":
-            # Even the uncompiled RF-DETR predictor exports square positional embeddings.
-            self.optimization_mode = "dynamic"
-            self._compiled_batch_size = None
-            TRex.log("RF-DETR rectangular inputs use dynamic inference.")
-        else:
-            if self.device.type in ("cuda", "mps") and not force_fp32:
-                self._input_dtype = torch.float16
-            self._apply_inference_optimization(wrapper)
+            TRex.log(f"RF-DETR rectangular inputs use {self.optimization_mode} inference.")
+
+        # Only dynamic inference uses autocast. Suspend any outer autocast otherwise.
+        self._autocast = nullcontext()
+        if cuda or metal_amp:
+            self._autocast = torch.autocast(
+                self.device.type, dtype=torch.float16, enabled=self.optimization_mode == "dynamic" and half,
+            )
 
         self.mean = torch.tensor(
             _RFDETR_MEAN,
@@ -721,6 +742,7 @@ class RFDETRModel(DetectionModel):
                     self.postprocess = context.postprocess
                     return
 
+                self.context.model = self.network.to(self.device).eval()
                 wrapper.optimize_for_inference(
                     compile=mode == "torchscript",
                     batch_size=1,
@@ -798,7 +820,7 @@ class RFDETRModel(DetectionModel):
         except ImportError as error:
             raise ImportError(
                 "RF-DETR checkpoint selected, but RF-DETR could not be imported. "
-                'Install or repair the pinned dependency with `pip install "rfdetr==1.13.2"`.'
+                'Install or repair the pinned dependency with `pip install "rfdetr==1.14.0"`.'
             ) from error
 
         loader_parameters = inspect.signature(RFDETR.from_checkpoint).parameters
@@ -826,14 +848,14 @@ class RFDETRModel(DetectionModel):
             raise RuntimeError(
                 "The installed RF-DETR loader cannot accept checkpoint-derived "
                 f"model parameters {unsupported_overrides}. "
-                'Install the pinned dependency with `pip install "rfdetr==1.13.2"`.'
+                'Install the pinned dependency with `pip install "rfdetr==1.14.0"`.'
             )
         loader_kwargs.update(model_overrides)
         wrapper = RFDETR.from_checkpoint(
             self.config.model_path,
             **loader_kwargs,
         )
-        self._finish_load(wrapper, saved_mode)
+        self._finish_load(wrapper, saved_mode, loader_kwargs)
         super().load()
 
     def _prepare_batch(
@@ -845,6 +867,11 @@ class RFDETRModel(DetectionModel):
 
         tensors: list[torch.Tensor] = []
         sizes: list[tuple[int, int]] = []
+        # Keep RGB bytes compact until the CUDA transfer. Mixed batches need
+        # per-image scaling before stacking so floats remain in [0, 1].
+        transfer_bytes = self.device.type == "cuda" and all(
+            np.asarray(image).dtype == np.uint8 for image in images
+        )
         for index, image_value in enumerate(images):
             image = np.asarray(image_value)
             if image.ndim != 3:
@@ -874,7 +901,8 @@ class RFDETRModel(DetectionModel):
 
             tensor = torch.from_numpy(image.transpose(2, 0, 1).copy(order="C"))
             if tensor.dtype == torch.uint8:
-                tensor = tensor.to(dtype=torch.float32).div_(255.0)
+                if not transfer_bytes:
+                    tensor = tensor.to(dtype=torch.float32).div_(255.0)
             elif tensor.is_floating_point():
                 tensor = tensor.to(dtype=torch.float32)
                 if bool(torch.any(tensor < 0)) or bool(torch.any(tensor > 1)):
@@ -893,7 +921,9 @@ class RFDETRModel(DetectionModel):
             device=self.device,
             non_blocking=True,
         )
-        batch = (batch - self.mean) / self.std
+        if transfer_bytes:
+            batch = batch.float().div_(255.0)
+        batch.sub_(self.mean).div_(self.std)
         return batch.to(self._input_dtype), sizes
 
     def _postprocess_segmentation(
